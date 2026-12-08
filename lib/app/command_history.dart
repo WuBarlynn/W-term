@@ -57,7 +57,17 @@ class SecureCommandHistoryCipher implements CommandHistoryCipher {
   final AesGcm _aead = AesGcm.with256bits();
 
   SecureCommandHistoryCipher({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage =
+          storage ??
+          const FlutterSecureStorage(
+            // Self-signed macOS builds have no Data Protection Keychain
+            // entitlement. The login keychain still protects the random
+            // history key without requiring an Apple provisioning profile.
+            mOptions: MacOsOptions(
+              accessibility: KeychainAccessibility.first_unlock_this_device,
+              usesDataProtectionKeychain: false,
+            ),
+          );
 
   Future<SecretKey> _secret() async {
     final stored = await _storage.read(key: _keyName);
@@ -207,8 +217,16 @@ class CommandHistory {
 
   Future<void> resolveLegacy({required bool migrate}) async {
     if (!legacyPlaintext) return;
+    if (!migrate) {
+      // Explicit deletion must not depend on a working encryption key.
+      final file = await _file();
+      entries.clear();
+      legacyPlaintext = false;
+      loadFailed = false;
+      if (await file.exists()) await file.delete();
+      return;
+    }
     final previous = List.of(entries);
-    if (!migrate) entries.clear();
     legacyPlaintext = false;
     try {
       await _save();

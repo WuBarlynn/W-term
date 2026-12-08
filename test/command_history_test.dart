@@ -4,6 +4,16 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/command_history.dart';
 
+class _ThrowingHistoryCipher implements CommandHistoryCipher {
+  @override
+  Future<String> encrypt(String plaintext) async =>
+      throw StateError('keychain unavailable');
+
+  @override
+  Future<String> decrypt(String encoded) async =>
+      throw StateError('keychain unavailable');
+}
+
 class _TestHistoryCipher implements CommandHistoryCipher {
   @override
   Future<String> encrypt(String plaintext) async =>
@@ -91,6 +101,67 @@ void main() {
       await dir.delete(recursive: true);
     }
   });
+
+  test(
+    'legacy delete succeeds even when the keychain is unavailable',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('wterm-history-');
+      final file = File('${dir.path}/history.json');
+      try {
+        await file.writeAsString(
+          jsonEncode({
+            'version': 1,
+            'entries': [
+              {
+                'command': 'legacy-secret-command',
+                'host': 'example.com',
+                'username': 'alice',
+                'at': DateTime.utc(2026, 1, 1).toIso8601String(),
+              },
+            ],
+          }),
+        );
+        final history = CommandHistory(
+          file: () async => file,
+          cipher: _ThrowingHistoryCipher(),
+        );
+        await history.load();
+        expect(history.legacyPlaintext, isTrue);
+        await history.resolveLegacy(migrate: false);
+        expect(history.legacyPlaintext, isFalse);
+        expect(history.entries, isEmpty);
+        expect(await file.exists(), isFalse);
+
+        await file.writeAsString(
+          jsonEncode({
+            'version': 1,
+            'entries': [
+              {
+                'command': 'keep-me',
+                'host': 'example.com',
+                'username': 'alice',
+                'at': DateTime.utc(2026, 1, 1).toIso8601String(),
+              },
+            ],
+          }),
+        );
+        final retry = CommandHistory(
+          file: () async => file,
+          cipher: _ThrowingHistoryCipher(),
+        );
+        await retry.load();
+        await expectLater(
+          retry.resolveLegacy(migrate: true),
+          throwsA(isA<StateError>()),
+        );
+        expect(retry.legacyPlaintext, isTrue);
+        expect(retry.entries.single.command, 'keep-me');
+        expect(await file.exists(), isTrue);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    },
+  );
 
   test('legacy plaintext history requires explicit migration', () async {
     final dir = await Directory.systemTemp.createTemp('wterm-history-');

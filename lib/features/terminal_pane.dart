@@ -744,7 +744,10 @@ class _TerminalPaneState extends State<TerminalPane> {
     children: [
       Icon(icon, size: 12, color: const Color(0xffa5adba)),
       const SizedBox(width: 3),
-      Text(text, style: const TextStyle(fontSize: 10)),
+      Text(
+        text,
+        style: const TextStyle(fontSize: 10.5, color: Color(0xffc7ced8)),
+      ),
     ],
   );
 

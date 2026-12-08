@@ -1231,13 +1231,48 @@ class _WorkspaceState extends State<Workspace>
       ),
     );
     if (!mounted || choice == null) return;
-    try {
-      await commandHistory.resolveLegacy(migrate: choice == 'migrate');
-      if (mounted) {
-        message(choice == 'migrate' ? '命令历史已加密迁移' : '旧命令历史已删除');
+    if (choice == 'delete') {
+      try {
+        await commandHistory.resolveLegacy(migrate: false);
+        if (mounted) message('旧命令历史已删除');
+      } catch (e) {
+        if (mounted) message('删除旧命令历史失败：${userFacingError(e)}');
       }
+      return;
+    }
+    try {
+      await commandHistory.resolveLegacy(migrate: true);
+      if (mounted) message('命令历史已加密迁移');
     } catch (e) {
-      if (mounted) message('命令历史迁移失败：${userFacingError(e)}');
+      if (!mounted) return;
+      final fallback = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('加密迁移失败'),
+          content: Text(
+            '系统钥匙串未能保存命令历史密钥。可以重试，或直接删除旧明文历史；'
+            '删除不依赖钥匙串。\n\n${userFacingError(e)}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'cancel'),
+              child: const Text('稍后处理'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, 'delete'),
+              child: const Text('删除旧历史'),
+            ),
+          ],
+        ),
+      );
+      if (fallback == 'delete' && mounted) {
+        try {
+          await commandHistory.resolveLegacy(migrate: false);
+          if (mounted) message('旧命令历史已删除');
+        } catch (error) {
+          if (mounted) message('删除旧命令历史失败：${userFacingError(error)}');
+        }
+      }
     }
   }
 
@@ -3128,27 +3163,40 @@ class _WorkspaceState extends State<Workspace>
     );
   }
 
-  Widget _favoritesBar() => SizedBox(
-    key: const ValueKey('favorites-bar'),
-    height: 34,
-    child: ListView.separated(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      itemCount: _favoriteHosts.length,
-      separatorBuilder: (_, _) => const SizedBox(width: 6),
-      itemBuilder: (context, index) {
-        final host = _favoriteHosts[index];
-        final shortcut = index < 9
-            ? (Platform.isMacOS ? '⌘${index + 1}' : 'Ctrl+Shift+${index + 1}')
-            : '';
-        return ActionChip(
-          avatar: const Icon(Icons.star, size: 14),
-          tooltip: shortcut.isEmpty ? host.host : '$shortcut · ${host.host}',
-          label: Text(host.name, style: const TextStyle(fontSize: 12)),
-          onPressed: connecting ? null : () => connect(host),
-        );
-      },
-    ),
+  Widget _favoriteMenu() => PopupMenuButton<String>(
+    key: const ValueKey('favorites-menu'),
+    tooltip: '收藏连接',
+    enabled: !connecting,
+    icon: const Icon(Icons.star_outline, size: 18),
+    onSelected: (id) {
+      for (final host in _favoriteHosts) {
+        if (host.id == id) {
+          connect(host);
+          return;
+        }
+      }
+    },
+    itemBuilder: (_) => [
+      for (var index = 0; index < _favoriteHosts.length; index++)
+        PopupMenuItem(
+          value: _favoriteHosts[index].id,
+          child: Row(
+            children: [
+              const Icon(Icons.star, size: 14),
+              const SizedBox(width: 8),
+              Text(_favoriteHosts[index].name),
+              const Spacer(),
+              if (index < 9)
+                Text(
+                  Platform.isMacOS
+                      ? '⌘${index + 1}'
+                      : 'Ctrl+Shift+${index + 1}',
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+            ],
+          ),
+        ),
+    ],
   );
 
   Widget _collapsedSidebar() => Container(
@@ -3501,6 +3549,8 @@ class _WorkspaceState extends State<Workspace>
                       _tabItem(tabs[index], index, wide),
                 ),
         ),
+        if (_favoriteHosts.isNotEmpty && pluginSettings.showFavoritesBar)
+          _favoriteMenu(),
         if (_syncProfile?.configured == true)
           IconButton(
             tooltip: _syncConflicts > 0
@@ -3669,11 +3719,6 @@ class _WorkspaceState extends State<Workspace>
                       child: Column(
                         children: [
                           if (!focusMode) ...[
-                            if (_favoriteHosts.isNotEmpty &&
-                                pluginSettings.showFavoritesBar) ...[
-                              _favoritesBar(),
-                              const Divider(height: 1),
-                            ],
                             sessionBar(wide),
                             const Divider(height: 1),
                           ],

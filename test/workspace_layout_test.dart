@@ -237,7 +237,7 @@ void main() {
     expect(find.text('API Server'), findsOneWidget);
   });
 
-  testWidgets('favorite hosts appear in the top favorites bar', (tester) async {
+  testWidgets('favorite hosts appear in the session bar menu', (tester) async {
     tester.view.physicalSize = const Size(1000, 700);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -260,20 +260,10 @@ void main() {
     ]);
     await tester.pumpWidget(MaterialApp(home: Workspace(hostStore: store)));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('favorites-bar')), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('favorites-bar')),
-        matching: find.text('Prod Web'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('favorites-bar')),
-        matching: find.text('Staging'),
-      ),
-      findsNothing,
-    );
+    final menu = find.byKey(const ValueKey('favorites-menu'));
+    expect(menu, findsOneWidget);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.text('Prod Web'), findsWidgets);
   });
 }
