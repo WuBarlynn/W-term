@@ -129,7 +129,38 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
-  testWidgets('connection details stay behind one toolbar action', (tester) async {
+  testWidgets('files and forwarding live in the terminal toolbar', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 520);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final session = _LiveSession();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TerminalPane(
+            session: session,
+            active: true,
+            onActivate: () {},
+            onOpenFiles: () {},
+            onToggleFiles: () {},
+            onOpenForwarding: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byTooltip('文件面板'), findsOneWidget);
+    expect(find.byTooltip('端口转发'), findsOneWidget);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('connection details stay behind one toolbar action', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(900, 500);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);

@@ -55,6 +55,8 @@ class TerminalPane extends StatefulWidget {
   final void Function(String action, int? index)? onShortcut;
   final VoidCallback? onReconnect;
   final VoidCallback? onOpenFiles;
+  final VoidCallback? onToggleFiles;
+  final VoidCallback? onOpenForwarding;
   final VoidCallback onActivate;
   final VoidCallback? onSplitHorizontal;
   final VoidCallback? onSplitVertical;
@@ -73,6 +75,8 @@ class TerminalPane extends StatefulWidget {
     this.onShortcut,
     this.onReconnect,
     this.onOpenFiles,
+    this.onToggleFiles,
+    this.onOpenForwarding,
     required this.onActivate,
     this.onSplitHorizontal,
     this.onSplitVertical,
@@ -102,6 +106,7 @@ class _TerminalPaneState extends State<TerminalPane> {
   CellOffset? _selectionDragAnchor;
   Offset? _selectionDragPointer;
   int _selectionScrollWaitTicks = 0;
+  bool _selectionRouteAdded = false;
   final _inputTracker = TerminalInputTracker();
   Timer? _highlightTimer;
   static const _imeChannel = MethodChannel('dev.wterm/biometrics');
@@ -910,9 +915,21 @@ class _TerminalPaneState extends State<TerminalPane> {
     }
   }
 
+  void _globalSelectionPointer(PointerEvent event) {
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _endSelectionDrag();
+    }
+  }
+
   void _startSelectionAutoScroll() {
     if (_selectionScrollTimer != null) return;
     _selectionScrollWaitTicks = 0;
+    if (!_selectionRouteAdded) {
+      GestureBinding.instance.pointerRouter.addGlobalRoute(
+        _globalSelectionPointer,
+      );
+      _selectionRouteAdded = true;
+    }
     _selectionScrollTimer = Timer.periodic(
       const Duration(milliseconds: 45),
       (_) => _selectionAutoScrollTick(),
@@ -920,6 +937,12 @@ class _TerminalPaneState extends State<TerminalPane> {
   }
 
   void _stopSelectionAutoScroll() {
+    if (_selectionRouteAdded) {
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(
+        _globalSelectionPointer,
+      );
+      _selectionRouteAdded = false;
+    }
     _selectionScrollTimer?.cancel();
     _selectionScrollTimer = null;
     _selectionScrollWaitTicks = 0;
@@ -1762,6 +1785,10 @@ class _TerminalPaneState extends State<TerminalPane> {
       await searchHistory();
     } else if (value == 'info') {
       await _showConnectionInfoDialog();
+    } else if (value == 'files-toggle') {
+      widget.onToggleFiles?.call();
+    } else if (value == 'forwarding') {
+      widget.onOpenForwarding?.call();
     } else if (value == 'snippets') {
       await openSnippets();
     } else if (value == 'zmodem-upload') {
@@ -2003,6 +2030,32 @@ class _TerminalPaneState extends State<TerminalPane> {
                 size: 17,
               ),
             ),
+          if (!compact && widget.onOpenForwarding != null)
+            IconButton(
+              tooltip: '端口转发',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              onPressed: widget.onOpenForwarding,
+              icon: const Icon(
+                Icons.settings_ethernet,
+                color: Color(0xffa5adba),
+                size: 17,
+              ),
+            ),
+          if (!compact && widget.onToggleFiles != null)
+            IconButton(
+              tooltip: '文件面板',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              onPressed: widget.onToggleFiles,
+              icon: const Icon(
+                Icons.folder_outlined,
+                color: Color(0xffa5adba),
+                size: 17,
+              ),
+            ),
           if (widget.onSplitBack != null)
             IconButton(
               tooltip: '拆分分屏（移到新标签）',
@@ -2110,6 +2163,13 @@ class _TerminalPaneState extends State<TerminalPane> {
                 const PopupMenuItem(value: 'info', child: Text('连接信息与运行状态')),
               if (compact) ...[
                 const PopupMenuItem(value: 'copy', child: Text('复制选中内容')),
+                if (widget.onToggleFiles != null)
+                  const PopupMenuItem(
+                    value: 'files-toggle',
+                    child: Text('文件面板'),
+                  ),
+                if (widget.onOpenForwarding != null)
+                  const PopupMenuItem(value: 'forwarding', child: Text('端口转发')),
                 if (!ended)
                   const PopupMenuItem(value: 'paste', child: Text('粘贴')),
                 if (widget.snippets != null && !ended)
@@ -2162,6 +2222,12 @@ class _TerminalPaneState extends State<TerminalPane> {
     _selectionMenuTimer?.cancel();
     _selectionMenuOverlay?.remove();
     _selectionScrollTimer?.cancel();
+    if (_selectionRouteAdded) {
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(
+        _globalSelectionPointer,
+      );
+      _selectionRouteAdded = false;
+    }
     _terminalScroll.dispose();
     _highlightTimer?.cancel();
     _shellProbeTimer?.cancel();

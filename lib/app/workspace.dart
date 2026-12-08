@@ -4027,6 +4027,31 @@ class _TabViewState extends State<_TabView> {
       hostId: active.hostId,
       rules: widget.ruleStore,
     );
+    final openForwarding = !active.terminal.isLocal && active.connected
+        ? () {
+            showDialog<void>(
+              context: context,
+              barrierDismissible: false,
+              builder: (_) => ForwardingDialog(
+                store: forwarding,
+                hostId: active.hostId.isEmpty ? null : active.hostId,
+                hostName: active.host,
+              ),
+            );
+          }
+        : null;
+    final toggleFiles = active.terminal.isLocal
+        ? null
+        : () => setState(() {
+            files = !files;
+            openedFiles = true;
+          });
+    final openFiles = active.terminal.isLocal
+        ? null
+        : () => setState(() {
+            files = true;
+            openedFiles = true;
+          });
     return LayoutBuilder(
       builder: (context, size) {
         final split = size.maxWidth >= 850;
@@ -4045,10 +4070,9 @@ class _TabViewState extends State<_TabView> {
           onSplitBack: widget.onSplitBack,
           onClosePane: widget.onClosePane,
           onDropTab: widget.onDropTab,
-          onOpenFiles: () => setState(() {
-            files = true;
-            openedFiles = true;
-          }),
+          onOpenFiles: openFiles,
+          onToggleFiles: toggleFiles,
+          onOpenForwarding: openForwarding,
           onLayoutChanged: () {
             if (mounted) setState(() {});
           },
@@ -4062,80 +4086,24 @@ class _TabViewState extends State<_TabView> {
           dropActive: widget.active && files && active.connected,
           followedPath: active.terminal.currentDirectory,
         );
-        return Column(
+        return Row(
           children: [
-            Container(
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              child: Row(
-                children: [
-                  const Icon(Icons.terminal, size: 18),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      '${active.username}@${active.host}',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '端口转发',
-                    icon: const Icon(Icons.settings_ethernet, size: 18),
-                    onPressed: !active.connected
-                        ? null
-                        : () => showDialog<void>(
-                            context: context,
-                            barrierDismissible: false,
-                            builder: (_) => ForwardingDialog(
-                              store: forwarding,
-                              hostId: active.hostId.isEmpty
-                                  ? null
-                                  : active.hostId,
-                              hostName: active.host,
-                            ),
-                          ),
-                  ),
-                  if (!active.terminal.isLocal)
-                    TextButton.icon(
-                      onPressed: () => setState(() {
-                        files = !files;
-                        openedFiles = true;
-                      }),
-                      icon: Icon(
-                        files ? Icons.terminal : Icons.folder_outlined,
-                        size: 17,
-                      ),
-                      label: Text(files ? '终端' : '文件'),
-                    ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
             Expanded(
-              child: Row(
+              child: Stack(
                 children: [
-                  Expanded(
-                    child: Stack(
-                      children: [
-                        Offstage(offstage: files && !split, child: panes),
-                        if (openedFiles && !split)
-                          Offstage(offstage: !files, child: filesPane),
-                      ],
-                    ),
-                  ),
-                  if (!active.terminal.isLocal && openedFiles && split) ...[
-                    if (files) _fileResizeHandle(),
-                    if (files)
-                      SizedBox(width: filePaneWidth, child: filesPane)
-                    else
-                      _fileRail(active.id),
-                  ],
+                  Offstage(offstage: files && !split, child: panes),
+                  if (openedFiles && !split)
+                    Offstage(offstage: !files, child: filesPane),
                 ],
               ),
             ),
+            if (!active.terminal.isLocal && openedFiles && split) ...[
+              if (files) _fileResizeHandle(),
+              if (files)
+                SizedBox(width: filePaneWidth, child: filesPane)
+              else
+                _fileRail(active.id),
+            ],
           ],
         );
       },
@@ -4164,6 +4132,8 @@ class _PaneTree extends StatelessWidget {
   )
   onDropTab;
   final VoidCallback? onOpenFiles;
+  final VoidCallback? onToggleFiles;
+  final VoidCallback? onOpenForwarding;
   final VoidCallback onLayoutChanged;
   final VoidCallback onLayoutCommitted;
   const _PaneTree({
@@ -4182,6 +4152,8 @@ class _PaneTree extends StatelessWidget {
     required this.onClosePane,
     required this.onDropTab,
     this.onOpenFiles,
+    this.onToggleFiles,
+    this.onOpenForwarding,
     required this.onLayoutChanged,
     required this.onLayoutCommitted,
   });
@@ -4221,6 +4193,8 @@ class _PaneTree extends StatelessWidget {
       onShortcut: onShortcut,
       onReconnect: () => onReconnect(session.id),
       onOpenFiles: onOpenFiles,
+      onToggleFiles: onToggleFiles,
+      onOpenForwarding: onOpenForwarding,
       onActivate: () => onActivate(session.id),
       onSplitHorizontal: () => onSplit(session.id, Axis.horizontal),
       onSplitVertical: () => onSplit(session.id, Axis.vertical),
@@ -4276,6 +4250,8 @@ class _PaneTree extends StatelessWidget {
             onClosePane: onClosePane,
             onDropTab: onDropTab,
             onOpenFiles: onOpenFiles,
+            onToggleFiles: onToggleFiles,
+            onOpenForwarding: onOpenForwarding,
             onLayoutChanged: onLayoutChanged,
             onLayoutCommitted: onLayoutCommitted,
           ),
@@ -4298,6 +4274,8 @@ class _PaneTree extends StatelessWidget {
             onClosePane: onClosePane,
             onDropTab: onDropTab,
             onOpenFiles: onOpenFiles,
+            onToggleFiles: onToggleFiles,
+            onOpenForwarding: onOpenForwarding,
             onLayoutChanged: onLayoutChanged,
             onLayoutCommitted: onLayoutCommitted,
           ),
