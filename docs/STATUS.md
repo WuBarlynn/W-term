@@ -10,6 +10,7 @@
 - 拖拽选区到边缘自动滚动时增加了全局指针释放监听，鼠标在窗口外松开也会停止滚动，避免视图继续漂移。
 - CI 合并为单一 `Build` 工作流：同一 tag 运行校验、Apple/Windows 构建和发布门禁，不再等待多个独立 Action。
 - 验证：Flutter 全量 **353 项**与 `flutter analyze` 通过；Rust **122 项**与 clippy 通过。
+- 发布：GitHub Actions 单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48040373917）一次完成校验、Windows/Apple 构建与发布；Release v1.1.4 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP，SHA256SUMS 已随附件发布。
 
 ## 1.1.3 macOS/Windows 双栏标题区（2026-12-08）
 
