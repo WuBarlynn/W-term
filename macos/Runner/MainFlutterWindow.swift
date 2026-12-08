@@ -21,6 +21,7 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
     self.setContentSize(NSSize(width: 1180, height: 760))
     self.minSize = NSSize(width: 620, height: 460)
+    self.isMovableByWindowBackground = true
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     mainFlutterController = flutterViewController

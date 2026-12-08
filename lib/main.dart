@@ -40,12 +40,24 @@ Map<String, String>? detachedPayload(List<String> args) {
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   Map<String, String>? detached = detachedPayload(args);
-  if (Platform.isWindows) {
+  if (Platform.isWindows || Platform.isMacOS) {
     try {
       await windowManager.ensureInitialized();
     } catch (_) {
       // The tray/window plugin is optional for the main window.
     }
+    if (Platform.isMacOS) {
+      try {
+        await windowManager.setTitleBarStyle(
+          TitleBarStyle.hidden,
+          windowButtonVisibility: true,
+        );
+      } catch (_) {
+        // Keep the native titlebar if the platform rejects the style change.
+      }
+    }
+  }
+  if (Platform.isWindows) {
     try {
       final controller = await WindowController.fromCurrentEngine();
       if (controller.arguments.isNotEmpty) {
@@ -124,9 +136,7 @@ class WTermApp extends StatelessWidget {
         surfaceContainerLowest: scheme.surfaceContainerLowest.withValues(
           alpha: 0.70,
         ),
-        surfaceContainerLow: scheme.surfaceContainerLow.withValues(
-          alpha: 0.74,
-        ),
+        surfaceContainerLow: scheme.surfaceContainerLow.withValues(alpha: 0.74),
         surfaceContainer: scheme.surfaceContainer.withValues(alpha: 0.78),
         surfaceContainerHigh: scheme.surfaceContainerHigh.withValues(
           alpha: 0.82,
@@ -178,8 +188,8 @@ class WTermApp extends StatelessWidget {
       final hasSkin = terminalAppearance.hasSkin;
       final themeMode = hasSkin
           ? terminalAppearance.activeSkinDark
-              ? ThemeMode.dark
-              : ThemeMode.light
+                ? ThemeMode.dark
+                : ThemeMode.light
           : terminalAppearance.uiToneFollowsTerminal
           ? terminalAppearance.activeTheme.background.computeLuminance() < 0.5
                 ? ThemeMode.dark

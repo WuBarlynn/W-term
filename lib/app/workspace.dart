@@ -3208,6 +3208,8 @@ class _WorkspaceState extends State<Workspace>
     ),
     child: Column(
       children: [
+        if (Platform.isMacOS)
+          const DragToMoveArea(child: SizedBox(height: 28, width: 48)),
         const SizedBox(height: 8),
         IconButton(
           tooltip: '展开主机列表',
@@ -3262,6 +3264,8 @@ class _WorkspaceState extends State<Workspace>
         final content = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (Platform.isMacOS && !drawer)
+              const DragToMoveArea(child: SizedBox(height: 28)),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 20, 8, 12),
               child: Row(
@@ -3528,6 +3532,8 @@ class _WorkspaceState extends State<Workspace>
     height: pluginSettings.compactTabs ? (wide ? 30 : 38) : (wide ? 36 : 44),
     child: Row(
       children: [
+        if (Platform.isMacOS && sidebarCollapsed && !focusMode)
+          const SizedBox(width: 32),
         if (!wide)
           IconButton(
             tooltip: '主机管理',
@@ -3672,6 +3678,7 @@ class _WorkspaceState extends State<Workspace>
             ? null
             : Drawer(width: 292, child: SafeArea(child: sidebar(drawer: true))),
         body: SafeArea(
+          top: !Platform.isMacOS,
           child: Column(
             children: [
               if (connecting && !preparing)
