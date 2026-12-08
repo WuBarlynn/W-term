@@ -1,0 +1,275 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.98.1'
+          components: rustfmt, clippy
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tests/requirements.txt
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: cargo fmt --manifest-path rust/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
+      - run: bash scripts/test-core.sh
+        env:
+          WTERM_TEST_PYTHON: python
+      - run: flutter test
+      - run: bash scripts/test-vault-bridge.sh
+      - name: Build macOS preview
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: flutter build macos --debug
+      - name: Build iOS simulator preview
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: flutter build ios --simulator --debug
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        with:
+          name: apple-preview
+          path: |
+            build/macos/Build/Products/Debug/*.app
+            build/ios/iphonesimulator/*.app
+
+  windows:
+    runs-on: windows-latest
+    env:
+      OPENSSL_DIR: 'C:\Program Files\OpenSSL'
+      OPENSSL_INCLUDE_DIR: 'C:\Program Files\OpenSSL\include'
+      OPENSSL_LIB_DIR: 'C:\Program Files\OpenSSL\lib\VC\x64\MD'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.98.1'
+          components: rustfmt, clippy
+      - run: flutter pub get --enforce-lockfile
+      - shell: pwsh
+        run: |
+          Write-Host "OPENSSL_DIR=$env:OPENSSL_DIR"
+          Get-Item "$env:OPENSSL_INCLUDE_DIR\openssl\ssl.h", "$env:OPENSSL_LIB_DIR\libcrypto.lib" -ErrorAction Stop |
+            Select-Object FullName
+      - run: flutter build windows --release --verbose
+      - shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:OPENSSL_LIB_DIR\libcrypto.lib")) {
+            Get-ChildItem "$env:OPENSSL_DIR" -Recurse -Filter libcrypto.lib | ForEach-Object { $_.FullName }
+            throw "OpenSSL libcrypto.lib not found at $env:OPENSSL_LIB_DIR"
+          }
+          Get-ChildItem "$env:OPENSSL_DIR\bin\*crypto*.dll", "$env:OPENSSL_DIR\bin\*ssl*.dll" |
+            Copy-Item -Destination "build\windows\x64\runner\Release"
+          Get-ChildItem "build\windows\x64\runner\Release\*.dll" | Select-Object Name
+      - shell: pwsh
+        run: ./scripts/verify-windows-version.ps1
+      - name: Smoke start Windows app
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "build\windows\x64\runner\Release\wterm.exe"
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) {
+            throw "wterm.exe exited early with code $($p.ExitCode)"
+          }
+          Write-Host "wterm.exe started successfully (PID $($p.Id))"
+          Stop-Process -Id $p.Id -Force
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $version = (Select-String -Path pubspec.yaml '^version:\s*(.+)$').Matches[0].Groups[1].Value.Trim()
+          $parts = $version.Split('+')
+          $short = $parts[0]
+          $build = if ($parts.Length -gt 1) { $parts[1] } else { '0' }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          & $iscc "/DAppVersion=$short" "/DAppBuild=$build" installer\wterm.iss
+          Get-ChildItem build\windows\installer
+      - name: Smoke test silent installer
+        shell: pwsh
+        run: ./scripts/test-windows-installer.ps1
+      - name: Upload native asset logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-assets-logs
+          path: |
+            .dart_tool/hooks_runner/**/stdout.txt
+            .dart_tool/hooks_runner/**/stderr.txt
+            build/native_assets/**
+          if-no-files-found: ignore
+      - run: cargo test --manifest-path rust/Cargo.toml --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wterm-windows-release
+          path: |
+            build/windows/x64/runner/Release/
+            build/windows/installer/*.exe
+
+  apple-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.98.1'
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-darwin
+      - run: flutter pub get --enforce-lockfile
+      - name: Create ephemeral self-signed signing identity
+        run: |
+          set -euo pipefail
+          keychain=build.keychain
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          cat > cert.cnf <<'EOF'
+          [req]
+          distinguished_name=dn
+          x509_extensions=ext
+          prompt=no
+          [dn]
+          CN=W Term Vault Code Signing
+          [ext]
+          keyUsage=critical,digitalSignature
+          extendedKeyUsage=critical,codeSigning
+          basicConstraints=critical,CA:false
+          EOF
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+            -keyout key.pem -out cert.pem -config cert.cnf
+          openssl pkcs12 -export -out cert.p12 -inkey key.pem -in cert.pem \
+            -passout pass:"$password"
+          security import cert.p12 -k "$keychain" -P "$password" \
+            -T /usr/bin/codesign
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain cert.pem
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$password" "$keychain"
+          security default-keychain -s "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain
+          security unlock-keychain -p "$password" "$keychain"
+          security find-identity -v -p codesigning
+      - name: Build Apple Silicon app
+        run: bash scripts/build-macos-signed.sh
+      - name: Build Intel app
+        run: WTERM_MACOS_ARCH=x86_64 bash scripts/build-macos-signed.sh
+      - name: Package macOS DMGs
+        run: |
+          bash scripts/package-macos-dmg.sh
+          WTERM_MACOS_ARCH=x86_64 bash scripts/package-macos-dmg.sh
+      - name: Package unsigned iOS IPA
+        run: bash scripts/package-ios-unsigned.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wterm-apple-release
+          path: |
+            build/macos/*.dmg
+            build/ios/*.ipa
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [validate, windows, apple-release]
+    runs-on: macos-15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: wterm-apple-release
+          path: stage/apple
+      - uses: actions/download-artifact@v4
+        with:
+          name: wterm-windows-release
+          path: stage/windows
+      - name: Assemble, verify and checksum
+        id: assemble
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw="$(grep '^version:' pubspec.yaml | awk '{print $2}')"
+          version="${raw%%+*}"
+          build="${raw##*+}"
+          if [[ "v$version" != "$TAG" ]]; then
+            printf 'Tag %s does not match pubspec %s\n' "$TAG" "$version" >&2
+            exit 1
+          fi
+          release="$PWD/release"
+          mkdir -p "$release"
+          while IFS= read -r -d '' file; do
+            cp "$file" "$release/"
+          done < <(find stage/apple -type f \( -name '*.dmg' -o -name '*.ipa' \) -print0)
+          while IFS= read -r -d '' file; do
+            cp "$file" "$release/"
+          done < <(find stage/windows -type f -path '*/installer/*.exe' -print0)
+          release_dir="$(dirname "$(find stage/windows -type f -path '*/x64/runner/Release/wterm.exe' -print -quit)")"
+          if [[ -z "$release_dir" || ! -d "$release_dir" ]]; then
+            printf 'Windows release directory not found.\n' >&2
+            exit 1
+          fi
+          (
+            cd "$release_dir"
+            zip -qr "$release/wterm-windows-$version-$build-portable.zip" .
+          )
+          bash scripts/verify-release-artifacts.sh "$version" "$build" "$release"
+          printf 'version=%s\nbuild=%s\n' "$version" "$build" >> "$GITHUB_OUTPUT"
+      - name: Publish verified release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ steps.assemble.outputs.version }}"
+          notes="docs/RELEASE_NOTES_$version.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
+            if [[ "$draft" != "true" ]]; then
+              printf 'Release %s is already published; refusing to overwrite.\n' "$TAG" >&2
+              exit 1
+            fi
+          elif [[ -f "$notes" ]]; then
+            gh release create "$TAG" --draft --title "W Term $version" --notes-file "$notes"
+          else
+            gh release create "$TAG" --draft --title "W Term $version" --generate-notes
+          fi
+          gh release upload "$TAG" release/* --clobber
+          gh release edit "$TAG" --draft=false --latest
+          gh release view "$TAG" --json url,assets --template '{{.url}}{{"\n"}}{{range .assets}}{{.name}} {{.size}}{{"\n"}}{{end}}'
