@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -360,10 +362,55 @@ class AiStreamAccumulator {
   }
 }
 
+class AiRequestCancelled implements Exception {
+  const AiRequestCancelled();
+}
+
+/// Cancels one logical AI request. Cancelling closes the in-flight socket and
+/// prevents later tool-call rounds; it cannot stop a remote command that has
+/// already started on the SSH host.
+class AiRequestController {
+  bool _cancelled = false;
+  void Function()? _abort;
+
+  bool get isCancelled => _cancelled;
+
+  void attach(void Function() abort) {
+    if (_cancelled) {
+      abort();
+      return;
+    }
+    _abort = abort;
+  }
+
+  void detach(void Function() abort) {
+    if (identical(_abort, abort)) _abort = null;
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final abort = _abort;
+    _abort = null;
+    abort?.call();
+  }
+
+  void check() {
+    if (_cancelled) throw const AiRequestCancelled();
+  }
+}
+
 class AiService {
   final AiSettings settings;
   final List<(String, String)> history;
-  const AiService({required this.settings, this.history = const []});
+  final Duration totalTimeout;
+  static const maxResponseBytes = 2 * 1024 * 1024;
+  static const maxAnswerCharacters = 512 * 1024;
+  const AiService({
+    required this.settings,
+    this.history = const [],
+    this.totalTimeout = const Duration(minutes: 10),
+  });
 
   static const _toolSpec = <Map<String, Object?>>[
     {
@@ -398,22 +445,56 @@ class AiService {
     return uri;
   }
 
+  void _checkLifecycle(AiRequestController? request, DateTime deadline) {
+    request?.check();
+    if (DateTime.now().isAfter(deadline)) {
+      throw StateError('AI 请求超过总时限，已停止等待；已开始的远端命令可能继续运行');
+    }
+  }
+
+  Future<String> _readBounded(
+    HttpClientResponse response, {
+    required AiRequestController? request,
+    required DateTime deadline,
+  }) async {
+    final idle = Duration(seconds: settings.timeoutSeconds);
+    final bytes = BytesBuilder(copy: false);
+    var received = 0;
+    await for (final chunk in response.timeout(idle)) {
+      _checkLifecycle(request, deadline);
+      received += chunk.length;
+      if (received > maxResponseBytes) {
+        throw StateError('AI 响应超过 2 MiB 大小上限，已停止读取');
+      }
+      bytes.add(chunk);
+    }
+    try {
+      return utf8.decode(bytes.takeBytes());
+    } on FormatException {
+      throw StateError('AI 响应不是有效的 UTF-8 文本');
+    }
+  }
+
   Future<AiStreamAccumulator> _completion(
     List<Map<String, Object?>> messages, {
     void Function(String delta)? onDelta,
     bool tools = false,
+    AiRequestController? request,
+    DateTime? overallDeadline,
   }) async {
     final uri = _endpoint();
-    final client = HttpClient()
-      ..connectionTimeout = Duration(seconds: settings.timeoutSeconds);
+    final deadline = overallDeadline ?? DateTime.now().add(totalTimeout);
+    final idle = Duration(seconds: settings.timeoutSeconds);
+    final client = HttpClient()..connectionTimeout = idle;
+    void abort() => client.close(force: true);
+    request?.attach(abort);
     try {
-      final request = await client
-          .postUrl(uri)
-          .timeout(Duration(seconds: settings.timeoutSeconds));
-      request.headers.contentType = ContentType.json;
-      request.headers.set('Authorization', 'Bearer ${settings.apiKey}');
-      request.headers.set('Accept', 'text/event-stream, application/json');
-      request.write(
+      _checkLifecycle(request, deadline);
+      final outbound = await client.postUrl(uri).timeout(idle);
+      outbound.headers.contentType = ContentType.json;
+      outbound.headers.set('Authorization', 'Bearer ${settings.apiKey}');
+      outbound.headers.set('Accept', 'text/event-stream, application/json');
+      outbound.write(
         jsonEncode({
           'model': settings.model,
           'messages': messages,
@@ -422,21 +503,33 @@ class AiService {
           if (tools) 'tools': _toolSpec,
         }),
       );
-      final response = await request.close().timeout(
-        Duration(seconds: settings.timeoutSeconds),
-      );
+      final response = await outbound.close().timeout(idle);
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        final body = await utf8.decoder.bind(response).join();
+        final body = await _readBounded(
+          response,
+          request: request,
+          deadline: deadline,
+        );
         final preview = body.substring(0, body.length.clamp(0, 400));
         throw StateError('AI 接口返回 ${response.statusCode}：$preview');
       }
       final mime = response.headers.contentType?.mimeType ?? '';
       if (mime.contains('event-stream')) {
         final accumulator = AiStreamAccumulator();
+        var received = 0;
+        final counted = response.map((chunk) {
+          received += chunk.length;
+          if (received > maxResponseBytes) {
+            throw StateError('AI 响应超过 2 MiB 大小上限，已停止读取');
+          }
+          return chunk;
+        });
         final lines = utf8.decoder
-            .bind(response)
-            .transform(const LineSplitter());
+            .bind(counted)
+            .transform(const LineSplitter())
+            .timeout(idle);
         await for (final line in lines) {
+          _checkLifecycle(request, deadline);
           final trimmed = line.trim();
           if (!trimmed.startsWith('data:')) continue;
           final data = trimmed.substring(5).trim();
@@ -446,17 +539,26 @@ class AiService {
             if (decoded is! Map) continue;
             final before = accumulator.text.length;
             accumulator.addEvent(Map<String, dynamic>.from(decoded));
+            if (accumulator.text.length > maxAnswerCharacters) {
+              throw StateError('AI 回答超过 512 KiB 大小上限，已停止读取');
+            }
             final text = accumulator.text;
             if (text.length > before) {
               onDelta?.call(text.substring(before));
             }
+          } on StateError {
+            rethrow;
           } catch (_) {
             // A malformed SSE event should not abort a usable stream.
           }
         }
         return accumulator;
       }
-      final body = await utf8.decoder.bind(response).join();
+      final body = await _readBounded(
+        response,
+        request: request,
+        deadline: deadline,
+      );
       final decoded = jsonDecode(body);
       if (decoded is! Map) throw StateError('AI 接口返回了无法识别的内容');
       if (decoded['error'] != null) {
@@ -464,9 +566,19 @@ class AiService {
       }
       final accumulator = AiStreamAccumulator();
       accumulator.addEvent(Map<String, dynamic>.from(decoded));
+      if (accumulator.text.length > maxAnswerCharacters) {
+        throw StateError('AI 回答超过 512 KiB 大小上限，已停止读取');
+      }
       if (accumulator.text.isNotEmpty) onDelta?.call(accumulator.text);
       return accumulator;
+    } on TimeoutException {
+      request?.check();
+      throw StateError('AI 响应超时，请检查网络或调大超时设置');
+    } catch (_) {
+      request?.check();
+      rethrow;
     } finally {
+      request?.detach(abort);
       client.close(force: true);
     }
   }
@@ -485,7 +597,9 @@ class AiService {
     void Function(String delta)? onDelta,
     Future<String?> Function(String command)? runTool,
     void Function(String command, String output)? onToolResult,
+    AiRequestController? request,
   }) async {
+    request?.check();
     final messages = <Map<String, Object?>>[
       {
         'role': 'system',
@@ -506,12 +620,17 @@ class AiService {
         {'role': role, 'content': redactAiSensitive(content)},
     ];
     final answer = StringBuffer();
+    final deadline = DateTime.now().add(totalTimeout);
     for (var round = 0; round < 4; round++) {
+      _checkLifecycle(request, deadline);
       final result = await _completion(
         messages,
         onDelta: onDelta,
         tools: runTool != null,
+        request: request,
+        overallDeadline: deadline,
       );
+      _checkLifecycle(request, deadline);
       answer.write(result.text);
       final calls = result.toolCalls;
       if (calls.isEmpty || runTool == null) break;
@@ -522,6 +641,7 @@ class AiService {
       });
       var executed = false;
       for (final call in calls) {
+        _checkLifecycle(request, deadline);
         String command = '';
         try {
           final arguments = jsonDecode(call.arguments.toString());
@@ -540,6 +660,7 @@ class AiService {
           continue;
         }
         final output = await runTool(command);
+        _checkLifecycle(request, deadline);
         final reply = output == null
             ? '用户拒绝了这条命令，未执行。'
             : output.length > 8000

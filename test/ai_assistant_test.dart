@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/ai_assistant.dart';
 
 void main() {
+  lifecycleTests();
   test('extracts one fenced command and ignores prose', () {
     expect(extractAiCommand('需要查看负载。\n```bash\nuptime\n```'), 'uptime');
     expect(extractAiCommand('没有命令'), isNull);
@@ -137,5 +140,188 @@ void main() {
     expect(restored.timeoutSeconds, 30);
     expect(restored.permission, AiPermission.readOnly);
     expect(restored.apiKey, 'secret');
+  });
+}
+
+void lifecycleTests() {
+  AiService service(int port, {int idle = 5, Duration? total}) => AiService(
+    settings: AiSettings(
+      baseUrl: 'http://127.0.0.1:$port/v1',
+      apiKey: 'fixture',
+      timeoutSeconds: idle,
+    ),
+    totalTimeout: total ?? const Duration(seconds: 10),
+  );
+
+  test('cancelling closes the response stream and stops deltas', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.bufferOutput = false;
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      request.response.write(
+        'data: {"choices":[{"delta":{"content":"部分"}}]}\n\n',
+      );
+      await request.response.flush();
+      await request.response.done.catchError((Object _) {});
+    });
+    final controller = AiRequestController();
+    var deltas = 0;
+    await expectLater(
+      service(server.port).askStream(
+        question: '状态？',
+        context: 'uptime',
+        request: controller,
+        onDelta: (delta) {
+          deltas++;
+          controller.cancel();
+        },
+      ),
+      throwsA(isA<AiRequestCancelled>()),
+    );
+    expect(deltas, 1);
+  });
+
+  test('idle streams time out with a readable error', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.bufferOutput = false;
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      request.response.write(
+        'data: {"choices":[{"delta":{"content":"开始"}}]}\n\n',
+      );
+      await request.response.flush();
+      await request.response.done.catchError((Object _) {});
+    });
+    await expectLater(
+      service(
+        server.port,
+        idle: 1,
+      ).askStream(question: '状态？', context: 'uptime'),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('超时'),
+        ),
+      ),
+    );
+  });
+
+  test('oversized answers stop before the UI buffers them', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.bufferOutput = false;
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      final payload = 'x' * (600 * 1024);
+      request.response.write(
+        'data: {"choices":[{"delta":{"content":"$payload"}}]}\n\n',
+      );
+      await request.response.flush();
+      await request.response.done.catchError((Object _) {});
+    });
+    await expectLater(
+      service(server.port).askStream(question: '生成大段内容', context: ''),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('大小上限'),
+        ),
+      ),
+    );
+  });
+
+  test('the overall deadline covers a stream that never ends', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.bufferOutput = false;
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      try {
+        while (true) {
+          request.response.write(
+            'data: {"choices":[{"delta":{"content":"."}}]}\n\n',
+          );
+          await request.response.flush();
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        }
+      } catch (_) {
+        // The client cancelled the request.
+      }
+    });
+    await expectLater(
+      service(
+        server.port,
+        total: const Duration(milliseconds: 300),
+      ).askStream(question: '持续输出', context: ''),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('总时限'),
+        ),
+      ),
+    );
+  });
+
+  test('cancelling after a tool result prevents the next tool call', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.bufferOutput = false;
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      request.response.write(
+        'data: {"choices":[{"delta":{"tool_calls":['
+        '{"index":0,"id":"call-1","function":{"name":"run_command","arguments":"{\\"command\\":\\"uptime\\"}"}},'
+        '{"index":1,"id":"call-2","function":{"name":"run_command","arguments":"{\\"command\\":\\"whoami\\"}"}}'
+        ']}}]}\n\n',
+      );
+      request.response.write('data: [DONE]\n\n');
+      await request.response.close();
+    });
+    final controller = AiRequestController();
+    var calls = 0;
+    await expectLater(
+      service(server.port).askStream(
+        question: '状态？',
+        context: '',
+        request: controller,
+        runTool: (command) async {
+          calls++;
+          controller.cancel();
+          return 'ok';
+        },
+      ),
+      throwsA(isA<AiRequestCancelled>()),
+    );
+    expect(calls, 1);
   });
 }

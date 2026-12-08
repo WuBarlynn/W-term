@@ -141,7 +141,9 @@ class _WorkspaceState extends State<Workspace>
     unawaited(pruneStalePreviewFiles());
     unawaited(_loadFavorites());
     if (hostStore is VaultMaintenance) {
-      unawaited(autoBackup.ensureRecent(hostStore as VaultMaintenance));
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(_runAutoBackup()),
+      );
     }
     if (hostStore case final SyncedSettingsHost syncHost) {
       syncHost.attachSyncedSettings(
@@ -287,6 +289,30 @@ class _WorkspaceState extends State<Workspace>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(text), duration: const Duration(seconds: 6)),
       );
+    }
+  }
+
+  Future<void> _runAutoBackup({bool force = false}) async {
+    final store = hostStore;
+    if (store is! VaultMaintenance) return;
+    final result = await autoBackup.ensureRecent(
+      store as VaultMaintenance,
+      force: force,
+    );
+    if (!mounted) return;
+    if (result.status == AutoBackupStatus.failed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.message ?? '自动备份失败'),
+          duration: const Duration(seconds: 8),
+          action: SnackBarAction(
+            label: '重试',
+            onPressed: () => unawaited(_runAutoBackup(force: true)),
+          ),
+        ),
+      );
+    } else if (result.warning != null) {
+      message(result.warning!);
     }
   }
 

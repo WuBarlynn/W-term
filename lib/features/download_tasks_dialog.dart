@@ -4,7 +4,12 @@ import '../app/download_batch.dart';
 
 class DownloadTasksDialog extends StatelessWidget {
   final DownloadBatch batch;
-  const DownloadTasksDialog({super.key, required this.batch});
+  final bool allowRetry;
+  const DownloadTasksDialog({
+    super.key,
+    required this.batch,
+    this.allowRetry = false,
+  });
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -13,6 +18,7 @@ class DownloadTasksDialog extends StatelessWidget {
       final completed = batch.count(DownloadState.completed);
       final failed = batch.count(DownloadState.failed);
       final waiting = batch.count(DownloadState.waiting);
+      final cancelled = batch.count(DownloadState.cancelled);
       return AlertDialog(
         title: const Text('下载队列'),
         content: SizedBox(
@@ -28,7 +34,8 @@ class DownloadTasksDialog extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                '完成 $completed · 失败 $failed · 等待 $waiting',
+                '完成 $completed · 失败 $failed · 等待 $waiting'
+                '${cancelled == 0 ? '' : ' · 已取消 $cancelled'}',
                 style: Theme.of(context).textTheme.labelMedium,
               ),
               const SizedBox(height: 8),
@@ -76,13 +83,20 @@ class DownloadTasksDialog extends StatelessWidget {
                 ),
               ),
               const Text(
-                '取消剩余任务时，正在下载的文件会先完成；记录仅保留在当前会话。',
+                '取消剩余只会停止等待项；目录会在当前文件完成后停止，'
+                '正在写入的单文件会先完成。失败项可由同一已保存主机的其他文件面板重试，'
+                '已完成文件和已有本地文件不会被覆盖。记录仅保留在当前会话。',
                 style: TextStyle(fontSize: 12),
               ),
             ],
           ),
         ),
         actions: [
+          if (allowRetry)
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('重试失败项'),
+            ),
           if (batch.active && !batch.cancelRequested)
             TextButton(
               onPressed: batch.cancelRemaining,

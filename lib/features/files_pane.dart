@@ -136,23 +136,35 @@ class FilesPaneState extends State<FilesPane> {
   }
 
   /// Downloads a remote directory tree, skipping symlinks so cycles cannot
-  /// escape the selected tree. Returns the number of files written.
-  Future<int> _downloadTree(
-    native.RemoteEntry root,
-    String destination, {
+  /// escape the selected tree. [skipExisting] is used by retries: files that
+  /// already finished stay untouched, while failed partial files have already
+  /// been removed by the Rust downloader.
+  Future<({int downloaded, int skipped})> _downloadTree(
+    String remoteRoot,
+    String localRoot, {
     required void Function(String name, int count) onProgress,
+    bool skipExisting = false,
+    bool Function()? cancelled,
   }) async {
-    final localRoot = _uniqueLocal(destination, root.name);
-    await Directory(localRoot).create(recursive: true);
-    final queue = <(String, String)>[(root.path, localRoot)];
     var downloaded = 0;
+    var skipped = 0;
+    void checkCancelled() {
+      if (cancelled?.call() ?? false) {
+        throw DownloadCancelled(downloaded: downloaded, skipped: skipped);
+      }
+    }
+
+    await Directory(localRoot).create(recursive: true);
+    final queue = <(String, String)>[(remoteRoot, localRoot)];
     while (queue.isNotEmpty) {
+      checkCancelled();
       final (remote, local) = queue.removeAt(0);
       final listing = await native.listDirectory(
         connectionId: widget.connectionId,
         path: remote,
       );
       for (final entry in listing.entries) {
+        checkCancelled();
         if (entry.name == '.' || entry.name == '..' || entry.isSymlink) {
           continue;
         }
@@ -163,10 +175,16 @@ class FilesPaneState extends State<FilesPane> {
           queue.add((entry.path, target));
           continue;
         }
-        if (downloaded >= 10000) {
+        if (downloaded + skipped >= 10000) {
           throw StateError('目录内文件超过 10000 个，已停止下载');
         }
-        onProgress(entry.name, downloaded);
+        if (skipExisting &&
+            FileSystemEntity.typeSync(target) == FileSystemEntityType.file) {
+          skipped++;
+          onProgress(entry.name, downloaded + skipped);
+          continue;
+        }
+        onProgress(entry.name, downloaded + skipped);
         await native.downloadFile(
           connectionId: widget.connectionId,
           remotePath: entry.path,
@@ -175,7 +193,7 @@ class FilesPaneState extends State<FilesPane> {
         downloaded++;
       }
     }
-    return downloaded;
+    return (downloaded: downloaded, skipped: skipped);
   }
 
   Future<void> downloadSelected() async {
@@ -250,40 +268,57 @@ class FilesPaneState extends State<FilesPane> {
     if (downloadQueue.running) return;
     final batch = DownloadBatch(directory, [
       for (final entry in items)
-        DownloadItem(entry.name, entry.path, isDirectory: entry.isDirectory),
+        DownloadItem(
+          entry.name,
+          entry.path,
+          isDirectory: entry.isDirectory,
+          size: entry.size,
+        ),
     ]);
-    downloadQueue.begin(batch);
+    downloadQueue.begin(
+      batch,
+      connectionId: widget.connectionId,
+      hostId: widget.hostId,
+    );
     setState(() {
       selecting = false;
       selected.clear();
       error = null;
     });
-    unawaited(_runDownloadBatch(batch, items));
+    unawaited(_runDownloadBatch(batch));
     unawaited(showDownloadTasks());
   }
 
-  Future<void> _runDownloadBatch(
-    DownloadBatch batch,
-    List<native.RemoteEntry> items,
-  ) async {
-    for (var index = 0; index < items.length; index++) {
+  Future<void> _runDownloadBatch(DownloadBatch batch) async {
+    for (var index = 0; index < batch.tasks.length; index++) {
       if (batch.cancelRequested) break;
       if (!batch.start(index)) continue;
-      final entry = items[index];
+      final item = batch.tasks[index];
       try {
-        if (entry.isDirectory) {
-          final count = await _downloadTree(
-            entry,
-            batch.destination,
+        if (item.isDirectory) {
+          final resuming = item.localPath != null;
+          final localRoot =
+              item.localPath ?? _uniqueLocal(batch.destination, item.name);
+          item.localPath = localRoot;
+          final result = await _downloadTree(
+            item.remotePath,
+            localRoot,
+            skipExisting: resuming,
+            cancelled: () => batch.cancelRequested,
             onProgress: (name, completed) {
               batch.progress(index, '$name（$completed 个文件）');
             },
           );
-          batch.complete(index, '已下载 $count 个文件');
+          batch.complete(
+            index,
+            result.skipped == 0
+                ? '已下载 ${result.downloaded} 个文件'
+                : '已下载 ${result.downloaded} 个文件，保留 ${result.skipped} 个已有文件',
+          );
         } else {
           final operationId =
               'download-${DateTime.now().microsecondsSinceEpoch}-$index';
-          final total = entry.size;
+          final total = item.size;
           var polling = false;
           final timer = Timer.periodic(const Duration(milliseconds: 200), (
             _,
@@ -310,8 +345,8 @@ class FilesPaneState extends State<FilesPane> {
           try {
             await native.downloadFileProgress(
               connectionId: widget.connectionId,
-              remotePath: entry.path,
-              localPath: _uniqueLocal(batch.destination, entry.name),
+              remotePath: item.remotePath,
+              localPath: _uniqueLocal(batch.destination, item.name),
               operationId: operationId,
             );
           } finally {
@@ -319,6 +354,13 @@ class FilesPaneState extends State<FilesPane> {
           }
           batch.complete(index, '已保存');
         }
+      } on DownloadCancelled catch (cancel) {
+        final kept = cancel.downloaded + cancel.skipped;
+        batch.cancelCurrent(
+          index,
+          kept == 0 ? '已取消剩余文件' : '已取消，保留 $kept 个已完成文件',
+        );
+        break;
       } catch (e) {
         batch.fail(index, userFacingError(e));
       }
@@ -547,10 +589,27 @@ class FilesPaneState extends State<FilesPane> {
   Future<void> showDownloadTasks() async {
     final batch = downloadQueue.batch;
     if (batch == null) return;
-    await showDialog<void>(
-      context: context,
-      builder: (_) => DownloadTasksDialog(batch: batch),
+    final canRetry = downloadQueue.canRetry(
+      batch,
+      connectionId: widget.connectionId,
+      hostId: widget.hostId,
+      busy: busy,
     );
+    final retry = await showDialog<bool>(
+      context: context,
+      builder: (_) => DownloadTasksDialog(batch: batch, allowRetry: canRetry),
+    );
+    if (retry != true || !mounted || downloadQueue.running) return;
+    final indices = batch.retryFailures();
+    if (indices.isEmpty) return;
+    downloadQueue.begin(
+      batch,
+      connectionId: widget.connectionId,
+      hostId: widget.hostId,
+    );
+    setState(() => error = null);
+    unawaited(_runDownloadBatch(batch));
+    unawaited(showDownloadTasks());
   }
 
   Future<void> uploadFiles(

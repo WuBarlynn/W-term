@@ -13,18 +13,70 @@ class ShortcutSettingsDialog extends StatefulWidget {
 class _ShortcutSettingsDialogState extends State<ShortcutSettingsDialog> {
   bool saving = false;
 
+  Future<void> _showMessage(String title, String body) => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: Text(body),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+      ],
+    ),
+  );
+
+  Future<bool> applyBinding(ShortcutAction action, ShortcutKey binding) async {
+    final reserved = shortcutSettings.reservedReason(binding);
+    if (reserved != null) {
+      await _showMessage('无法使用该组合', '$reserved。请换一个带主修饰键的组合。');
+      return false;
+    }
+    final conflict = shortcutSettings.conflictLabel(action.id, binding);
+    if (conflict != null) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('快捷键冲突'),
+          content: Text(
+            '“${action.label}”的新组合已由“$conflict”使用。'
+            '替换后“$conflict”将被禁用，可稍后重新录制。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('替换'),
+            ),
+          ],
+        ),
+      );
+      if (replace != true) return false;
+    }
+    setState(() => saving = true);
+    try {
+      if (conflict == null) {
+        await shortcutSettings.set(action.id, binding);
+      } else {
+        await shortcutSettings.replaceConflicts(action.id, binding);
+      }
+      return true;
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
   Future<void> record(ShortcutAction action) async {
     final binding = await showDialog<ShortcutKey>(
       context: context,
       builder: (_) => _ShortcutRecorder(action: action),
     );
     if (binding == null) return;
-    setState(() => saving = true);
-    try {
-      await shortcutSettings.set(action.id, binding);
-    } finally {
-      if (mounted) setState(() => saving = false);
-    }
+    await applyBinding(action, binding);
   }
 
   Future<void> reset() async {
@@ -47,7 +99,34 @@ class _ShortcutSettingsDialogState extends State<ShortcutSettingsDialog> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('主修饰键固定；点击录制后按下新的组合键。Esc 取消，禁用后不再触发。'),
+            const Text(
+              '点击录制后按下新的组合键。Esc 取消，禁用后不再触发。'
+              'Ctrl+C、Ctrl+D、Ctrl+Z 等终端控制键会保留给远端 shell。',
+            ),
+            if (shortcutSettings.issues.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final issue in shortcutSettings.issues)
+                      Text(issue, style: const TextStyle(fontSize: 12)),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: shortcutSettings.clearIssues,
+                        child: const Text('知道了'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             for (final action in shortcutActions)
               ListTile(
@@ -66,19 +145,21 @@ class _ShortcutSettingsDialogState extends State<ShortcutSettingsDialog> {
                       : (value) async {
                           final current = shortcutSettings.bindings[action.id];
                           if (current == null) return;
+                          final next = ShortcutKey(
+                            keyId: current.keyId,
+                            meta: current.meta,
+                            control: current.control,
+                            shift: current.shift,
+                            alt: current.alt,
+                            enabled: value,
+                          );
+                          if (value) {
+                            await applyBinding(action, next);
+                            return;
+                          }
                           setState(() => saving = true);
                           try {
-                            await shortcutSettings.set(
-                              action.id,
-                              ShortcutKey(
-                                keyId: current.keyId,
-                                meta: current.meta,
-                                control: current.control,
-                                shift: current.shift,
-                                alt: current.alt,
-                                enabled: value,
-                              ),
-                            );
+                            await shortcutSettings.set(action.id, next);
                           } finally {
                             if (mounted) setState(() => saving = false);
                           }

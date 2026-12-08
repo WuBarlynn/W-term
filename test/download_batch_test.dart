@@ -37,6 +37,39 @@ void main() {
     batch.finish();
     expect(batch.count(DownloadState.cancelled), 2);
   });
+
+  test('retry resets only failures and keeps completed work', () {
+    final batch = DownloadBatch('/tmp/out', [
+      DownloadItem('a.txt', '/a.txt'),
+      DownloadItem('dir', '/dir', isDirectory: true),
+      DownloadItem('c.txt', '/c.txt'),
+    ]);
+    expect(batch.start(0), isTrue);
+    batch.complete(0, '已保存');
+    expect(batch.start(1), isTrue);
+    batch.fail(1, 'connection lost');
+    expect(batch.start(2), isTrue);
+    batch.cancelCurrent(2);
+    batch.finish();
+    expect(batch.failedIndices, [1]);
+    expect(batch.retryFailures(), [1]);
+    expect(batch.active, isTrue);
+    expect(batch.cancelRequested, isFalse);
+    expect(batch.tasks[0].state, DownloadState.completed);
+    expect(batch.tasks[1].state, DownloadState.waiting);
+    expect(batch.tasks[1].detail, isNull);
+    expect(batch.tasks[2].state, DownloadState.cancelled);
+    expect(batch.retryFailures(), isEmpty);
+  });
+
+  test('a directory resume remembers its local root', () {
+    final item = DownloadItem('logs', '/var/log', isDirectory: true);
+    expect(item.localPath, isNull);
+    item.localPath = '/tmp/out/logs';
+    expect(item.localPath, '/tmp/out/logs');
+    expect(const DownloadCancelled(), isA<DownloadCancelled>());
+  });
+
   queueTests();
 }
 
@@ -51,5 +84,65 @@ void queueTests() {
     queue.finish();
     expect(queue.running, isFalse);
     expect(queue.batch, same(batch));
+  });
+
+  test('download retry is limited to the same saved host', () {
+    final queue = DownloadQueue();
+    final batch = DownloadBatch('/tmp/q', [DownloadItem('a', '/a')]);
+    queue.begin(batch, connectionId: 'old-conn', hostId: 'host-1');
+    queue.finish();
+    expect(
+      queue.canRetry(
+        batch,
+        connectionId: 'new-conn',
+        hostId: 'host-1',
+        busy: false,
+      ),
+      isFalse,
+    );
+    batch.tasks.single.state = DownloadState.failed;
+    expect(
+      queue.canRetry(
+        batch,
+        connectionId: 'new-conn',
+        hostId: 'host-1',
+        busy: false,
+      ),
+      isTrue,
+    );
+    expect(
+      queue.canRetry(
+        batch,
+        connectionId: 'new-conn',
+        hostId: 'host-2',
+        busy: false,
+      ),
+      isFalse,
+    );
+    expect(
+      queue.canRetry(
+        batch,
+        connectionId: 'new-conn',
+        hostId: 'host-1',
+        busy: true,
+      ),
+      isFalse,
+    );
+  });
+
+  test('ad-hoc download retry stays on the original connection', () {
+    final queue = DownloadQueue();
+    final batch = DownloadBatch('/tmp/q', [DownloadItem('a', '/a')]);
+    batch.tasks.single.state = DownloadState.failed;
+    queue.begin(batch, connectionId: 'conn-1');
+    queue.finish();
+    expect(
+      queue.canRetry(batch, connectionId: 'conn-1', hostId: '', busy: false),
+      isTrue,
+    );
+    expect(
+      queue.canRetry(batch, connectionId: 'conn-2', hostId: '', busy: false),
+      isFalse,
+    );
   });
 }

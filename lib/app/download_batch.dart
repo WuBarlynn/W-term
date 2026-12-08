@@ -6,13 +6,26 @@ class DownloadItem {
   final String name;
   final String remotePath;
   final bool isDirectory;
+  final int size;
   DownloadState state = DownloadState.waiting;
   String? detail;
-  DownloadItem(this.name, this.remotePath, {this.isDirectory = false});
+  String? localPath;
+  DownloadItem(
+    this.name,
+    this.remotePath, {
+    this.isDirectory = false,
+    this.size = 0,
+  });
+}
+
+class DownloadCancelled implements Exception {
+  final int downloaded, skipped;
+  const DownloadCancelled({this.downloaded = 0, this.skipped = 0});
 }
 
 /// A batch of downloads sharing one local destination. Cancelling only stops
-/// waiting items; the file already being written is allowed to finish.
+/// waiting items and stops a directory tree before its next file; the file
+/// already being written is allowed to finish.
 class DownloadBatch extends ChangeNotifier {
   final String destination;
   final List<DownloadItem> tasks;
@@ -24,6 +37,26 @@ class DownloadBatch extends ChangeNotifier {
 
   int count(DownloadState state) =>
       tasks.where((task) => task.state == state).length;
+
+  List<int> get failedIndices => [
+    for (var index = 0; index < tasks.length; index++)
+      if (tasks[index].state == DownloadState.failed) index,
+  ];
+
+  /// Retry only failures, preserving completed, cancelled and skipped work.
+  List<int> retryFailures() {
+    if (active) return const [];
+    final indices = failedIndices;
+    if (indices.isEmpty) return indices;
+    cancelRequested = false;
+    active = true;
+    for (final index in indices) {
+      tasks[index].state = DownloadState.waiting;
+      tasks[index].detail = null;
+    }
+    notifyListeners();
+    return indices;
+  }
 
   bool start(int index) {
     if (!active ||
@@ -47,6 +80,9 @@ class DownloadBatch extends ChangeNotifier {
 
   void fail(int index, String detail) =>
       _finish(index, DownloadState.failed, detail);
+
+  void cancelCurrent(int index, [String detail = '已取消剩余文件']) =>
+      _finish(index, DownloadState.cancelled, detail);
 
   void _finish(int index, DownloadState state, String detail) {
     if (tasks[index].state != DownloadState.running) return;
@@ -88,12 +124,37 @@ String downloadStateLabel(DownloadState state) => switch (state) {
 
 /// Application-wide download queue. The batch keeps running when its
 /// originating file pane is disposed (tab switch or pane close) so another tab
-/// can observe progress and cancel remaining items.
+/// can observe progress, retry failures and cancel remaining items.
 class DownloadQueue extends ChangeNotifier {
   DownloadBatch? batch;
   bool running = false;
+  String connectionId = '';
+  String hostId = '';
 
-  void begin(DownloadBatch next) {
+  /// A retry crosses panes only when both panes point at the same saved host.
+  /// Ad-hoc connections have no stable host identity, so they stay bound to
+  /// the original SSH connection.
+  bool canRetry(
+    DownloadBatch candidate, {
+    required String connectionId,
+    required String hostId,
+    required bool busy,
+  }) {
+    if (busy || running || !identical(candidate, batch)) return false;
+    if (candidate.failedIndices.isEmpty) return false;
+    if (this.hostId.isNotEmpty && hostId.isNotEmpty) {
+      return this.hostId == hostId;
+    }
+    return this.hostId.isEmpty && this.connectionId == connectionId;
+  }
+
+  void begin(
+    DownloadBatch next, {
+    String connectionId = '',
+    String hostId = '',
+  }) {
+    this.connectionId = connectionId;
+    this.hostId = hostId;
     batch = next;
     running = true;
     notifyListeners();

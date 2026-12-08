@@ -167,7 +167,9 @@ class _VaultSettingsState extends State<VaultSettings> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('切换应用不会锁定保险库；完全退出后重新启动需要解锁。可在解锁页启用 Touch ID / Face ID / Windows Hello。'),
+            const Text(
+              '切换应用不会锁定保险库；完全退出后重新启动需要解锁。可在解锁页启用 Touch ID / Face ID / Windows Hello。',
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('启动时自动解锁'),
@@ -187,7 +189,8 @@ class _VaultSettingsState extends State<VaultSettings> {
                         );
                         if (mounted) {
                           setState(
-                            () => message = value ? '启动时将自动验证快速解锁' : '启动时将要求手动解锁',
+                            () =>
+                                message = value ? '启动时将自动验证快速解锁' : '启动时将要求手动解锁',
                           );
                         }
                       } catch (e) {
@@ -404,11 +407,13 @@ class _AutoBackupDialogState extends State<_AutoBackupDialog> {
       busy = true;
       error = null;
     });
-    final file = await widget.service.ensureRecent(widget.store, force: true);
+    final result = await widget.service.ensureRecent(widget.store, force: true);
     if (!mounted) return;
     setState(() {
       busy = false;
-      error = file == null ? '自动备份失败，请检查存储权限' : null;
+      error = result.status == AutoBackupStatus.failed
+          ? result.message
+          : result.warning;
     });
     await _load();
   }
@@ -462,6 +467,22 @@ class _AutoBackupDialogState extends State<_AutoBackupDialog> {
             '每次启动最多自动备份一次，保留最近 5 份；备份使用系统安全存储中的随机密钥加密。',
             style: TextStyle(fontSize: 12),
           ),
+          if (files.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '最近成功：${_time(files.first)}',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          if (widget.service.lastResult?.status == AutoBackupStatus.failed)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                widget.service.lastResult?.message ?? '自动备份失败',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
           if (error != null)
             Padding(
               padding: const EdgeInsets.only(top: 8),

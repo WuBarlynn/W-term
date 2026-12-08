@@ -387,6 +387,7 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
   AiSettings settings = const AiSettings();
   bool loading = true, busy = false;
   String? error;
+  AiRequestController? _request;
 
   @override
   void initState() {
@@ -405,6 +406,7 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
 
   @override
   void dispose() {
+    _request?.cancel();
     input.dispose();
     scroll.dispose();
     super.dispose();
@@ -471,6 +473,8 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
         .map((m) => (m.role, m.text))
         .toList();
     final bubble = _AiMessage.assistant('', null);
+    final request = AiRequestController();
+    _request = request;
     setState(() {
       busy = true;
       error = null;
@@ -485,20 +489,23 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
           .askStream(
             question: question,
             context: _context(),
+            request: request,
             onDelta: (delta) {
-              if (!mounted) return;
+              if (!mounted || request.isCancelled) return;
               setState(() => bubble.text += delta);
               _scrollDown();
             },
             runTool: (command) async {
+              if (request.isCancelled) return null;
               if (!await _allowed(command)) return null;
+              if (request.isCancelled) return null;
               return native.runCommand(
                 connectionId: widget.session.connectionId,
                 command: command,
               );
             },
             onToolResult: (command, output) {
-              if (!mounted) return;
+              if (!mounted || request.isCancelled) return;
               setState(
                 () => messages.add(
                   _AiMessage.output('\$ $command\n${output.trim()}'),
@@ -512,6 +519,16 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
         bubble.text = reply.text;
         bubble.command = reply.command;
       });
+    } on AiRequestCancelled {
+      if (mounted) {
+        setState(() {
+          const note = '（已停止等待 AI 响应；已开始的远端命令可能继续运行）';
+          bubble.text = bubble.text.trim().isEmpty
+              ? note
+              : '${bubble.text}\n\n$note';
+          error = null;
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -520,9 +537,14 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
         });
       }
     } finally {
+      if (identical(_request, request)) _request = null;
       if (mounted) setState(() => busy = false);
       _scrollDown();
     }
+  }
+
+  void _stop() {
+    _request?.cancel();
   }
 
   void _scrollDown() {
@@ -623,6 +645,7 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
         ),
       );
     }
+    final canStop = _request != null;
     return AlertDialog(
       title: Row(
         children: [
@@ -767,14 +790,20 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
                 ),
                 const SizedBox(width: 4),
                 IconButton.filled(
-                  onPressed: busy ? null : _send,
-                  icon: busy
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send, size: 18),
+                  tooltip: canStop
+                      ? '停止等待 AI 响应'
+                      : busy
+                      ? '正在执行命令'
+                      : '发送',
+                  onPressed: canStop ? _stop : (busy ? null : _send),
+                  icon: Icon(
+                    canStop
+                        ? Icons.stop
+                        : busy
+                        ? Icons.hourglass_top
+                        : Icons.send,
+                    size: 18,
+                  ),
                 ),
               ],
             ),
