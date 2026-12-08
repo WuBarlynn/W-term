@@ -14,7 +14,8 @@
 - macOS 更新按当前运行架构选择 ARM64/Intel DMG，缺少匹配包时引导手动下载；保留 SHA256 校验。
 - 文件预览统一 5 MB 确认与格式硬上限；终端路径预览补齐大小检查和下载后校验；Office/ZIP 解压增加条目数、单项与累计预算；过期预览临时文件自动清理。
 - 新增统一 Release 门禁工作流：等待同一提交的 Apple/Windows 构建，校验版本、DMG 架构、IPA/便携包结构、五项附件与 SHA256，再创建并公开 Release。
-- 验证：Flutter 全量 **351 项**与 `flutter analyze` 通过；Rust 全量 **122 项**通过。三端构建与门禁结果见后续记录。
+- 验证：Flutter 全量 **351 项**与 `flutter analyze` 通过；Rust 全量 **122 项**通过。Apple preview [48022547115](https://github.com/WuBarlynn/W-term/actions/runs/48022547115)、Apple release [48022547461](https://github.com/WuBarlynn/W-term/actions/runs/48022547461)、Windows [48022547379](https://github.com/WuBarlynn/W-term/actions/runs/48022547379) 与 Release gate [48022547165](https://github.com/WuBarlynn/W-term/actions/runs/48022547165) 全部成功。
+- 发布：[W Term 1.1.0](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.0)，包含两个 DMG、未签名 IPA、Windows 安装包/便携 ZIP 与 SHA256SUMS。
 
 
 
