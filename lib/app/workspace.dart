@@ -136,7 +136,7 @@ class _WorkspaceState extends State<Workspace>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(commandHistory.load());
+    unawaited(_loadCommandHistory());
     unawaited(_loadFavorites());
     if (hostStore is VaultMaintenance) {
       unawaited(autoBackup.ensureRecent(hostStore as VaultMaintenance));
@@ -1062,7 +1062,9 @@ class _WorkspaceState extends State<Workspace>
 
   Future<void> _connectTrayHost(String id) async {
     try {
-      final host = (await hostStore.read()).where((h) => h.id == id).firstOrNull;
+      final host = (await hostStore.read())
+          .where((h) => h.id == id)
+          .firstOrNull;
       if (host != null && mounted) await connect(host);
     } catch (_) {}
   }
@@ -1192,6 +1194,49 @@ class _WorkspaceState extends State<Workspace>
       (_) => unawaited(_runAutoSync()),
     );
     unawaited(_runAutoSync());
+  }
+
+  Future<void> _loadCommandHistory() async {
+    await commandHistory.load();
+    if (!mounted || !commandHistory.legacyPlaintext) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && commandHistory.legacyPlaintext) {
+        unawaited(_promptHistoryMigration());
+      }
+    });
+  }
+
+  Future<void> _promptHistoryMigration() async {
+    final choice = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('旧命令历史未加密'),
+        content: const Text(
+          '检测到旧版本保存的明文命令历史。迁移后历史将使用系统安全存储中的本机密钥加密；'
+          '也可以删除旧历史。选择前不会写入新的历史文件。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'delete'),
+            child: const Text('删除旧历史'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'migrate'),
+            child: const Text('加密迁移'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    try {
+      await commandHistory.resolveLegacy(migrate: choice == 'migrate');
+      if (mounted) {
+        message(choice == 'migrate' ? '命令历史已加密迁移' : '旧命令历史已删除');
+      }
+    } catch (e) {
+      if (mounted) message('命令历史迁移失败：${userFacingError(e)}');
+    }
   }
 
   Future<void> _refreshSyncStatus() async {
@@ -1904,7 +1949,9 @@ class _WorkspaceState extends State<Workspace>
       final favorites = hosts.where((host) => host.favorite).toList()
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       if (favorites.length == _favoriteHosts.length &&
-          favorites.every((host) => _favoriteHosts.any((h) => h.id == host.id))) {
+          favorites.every(
+            (host) => _favoriteHosts.any((h) => h.id == host.id),
+          )) {
         return;
       }
       setState(() => _favoriteHosts = favorites);
@@ -2025,7 +2072,12 @@ class _WorkspaceState extends State<Workspace>
         : Platform.isMacOS
         ? 'macos'
         : null;
-    final asset = platform == null ? null : info.assetFor(platform);
+    final asset = platform == null
+        ? null
+        : info.assetFor(
+            platform,
+            arch: platform == 'macos' ? currentMacArchitecture : '',
+          );
     final choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
@@ -2033,8 +2085,22 @@ class _WorkspaceState extends State<Workspace>
         content: SizedBox(
           width: 520,
           child: SingleChildScrollView(
-            child: SelectableText(
-              info.notes.trim().isEmpty ? '请前往发布页查看更新内容。' : info.notes,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SelectableText(
+                  info.notes.trim().isEmpty ? '请前往发布页查看更新内容。' : info.notes,
+                ),
+                if (platform != null && asset == null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text(
+                      '未找到匹配当前平台或架构的更新包，请打开发布页手动下载。',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -2858,9 +2924,8 @@ class _WorkspaceState extends State<Workspace>
       case 'new-window':
         final opened = await WindowBridge.openNewWindow();
         if (!opened && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('当前设备不支持新建窗口')),
-          );
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('当前设备不支持新建窗口')));
         }
     }
   }
@@ -3270,7 +3335,8 @@ class _WorkspaceState extends State<Workspace>
           borderRadius: BorderRadius.circular(6),
           onTap: () {
             setState(() => selected = index);
-            if (pluginSettings.clickTabLocates && active?.hostId.isNotEmpty == true) {
+            if (pluginSettings.clickTabLocates &&
+                active?.hostId.isNotEmpty == true) {
               hostPanelKey.currentState?.locateHost(active!.hostId);
             }
             _scheduleLayoutSave();
@@ -3598,7 +3664,8 @@ class _WorkspaceState extends State<Workspace>
                       child: Column(
                         children: [
                           if (!focusMode) ...[
-                            if (_favoriteHosts.isNotEmpty && pluginSettings.showFavoritesBar) ...[
+                            if (_favoriteHosts.isNotEmpty &&
+                                pluginSettings.showFavoritesBar) ...[
                               _favoritesBar(),
                               const Divider(height: 1),
                             ],

@@ -142,7 +142,19 @@ class _CommandHistoryDialogState extends State<CommandHistoryDialog> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              value: widget.history.recordingPaused,
+              onChanged: (value) {
+                widget.history.recordingPaused = value;
+                setState(() {});
+              },
+              title: const Text('暂停记录'),
+              subtitle: const Text('手动输入不会自动记录；暂停后应用内发送的命令也不记录。'),
+            ),
+            const SizedBox(height: 4),
             Expanded(
               child: entries.isEmpty
                   ? const Center(child: Text('暂无匹配的命令历史'))
@@ -166,19 +178,35 @@ class _CommandHistoryDialogState extends State<CommandHistoryDialog> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          trailing: IconButton(
-                            tooltip: '复制命令',
-                            icon: const Icon(Icons.copy, size: 17),
-                            onPressed: () async {
-                              await Clipboard.setData(
-                                ClipboardData(text: entry.command),
-                              );
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('命令已复制')),
-                                );
-                              }
-                            },
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: '复制命令',
+                                icon: const Icon(Icons.copy, size: 17),
+                                onPressed: () async {
+                                  await Clipboard.setData(
+                                    ClipboardData(text: entry.command),
+                                  );
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('命令已复制')),
+                                    );
+                                  }
+                                },
+                              ),
+                              IconButton(
+                                tooltip: '删除这条历史',
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  size: 17,
+                                ),
+                                onPressed: () async {
+                                  await widget.history.remove(entry);
+                                  if (mounted) setState(() {});
+                                },
+                              ),
+                            ],
                           ),
                         );
                       },

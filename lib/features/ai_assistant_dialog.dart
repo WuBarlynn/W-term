@@ -322,6 +322,25 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
               onChanged: (value) =>
                   setState(() => permission = value ?? AiPermission.ask),
             ),
+            if (permission == AiPermission.readOnly)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text(
+                  '只自动批准少量参数受限的诊断命令；带组合语法、文件读取或未知参数的命令仍会询问。',
+                  style: TextStyle(fontSize: 11),
+                ),
+              ),
+            if (permission == AiPermission.full)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  '完全访问会不经确认执行模型生成的任意命令，包括修改和删除操作；仅在隔离环境中使用。',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ),
             const SizedBox(height: 12),
             TextField(
               controller: prompt,
@@ -400,6 +419,36 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
     }
     final value = text.toString();
     return value.length > 64000 ? value.substring(value.length - 64000) : value;
+  }
+
+  Future<void> _previewContext() async {
+    final safe = redactAiSensitive(_context());
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('发送上下文预览'),
+        content: SizedBox(
+          width: 640,
+          height: 420,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              safe.isEmpty ? '（当前没有可发送的终端输出）' : safe,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontFamilyFallback: monoFontFallback,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _settings() async {
@@ -534,7 +583,7 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
   Future<void> _sendToTerminal(_AiMessage message) async {
     final command = message.command;
     if (command == null || !await _allowed(command)) return;
-    widget.session.send('$command\n');
+    widget.session.sendCommand(command);
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('命令已发送到终端')));
@@ -710,7 +759,13 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: '预览发送上下文',
+                  onPressed: busy ? null : _previewContext,
+                  icon: const Icon(Icons.visibility_outlined, size: 19),
+                ),
+                const SizedBox(width: 4),
                 IconButton.filled(
                   onPressed: busy ? null : _send,
                   icon: busy

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -28,7 +29,7 @@ class UpdateInfo {
     return null;
   }
 
-  UpdateAsset? assetFor(String platform) {
+  UpdateAsset? assetFor(String platform, {String arch = ''}) {
     final lower = platform.toLowerCase();
     final matches = assets.where((asset) {
       final name = asset.name.toLowerCase();
@@ -36,7 +37,46 @@ class UpdateInfo {
       if (lower == 'macos') return name.endsWith('.dmg');
       return false;
     }).toList();
-    return matches.isEmpty ? null : matches.first;
+    if (matches.isEmpty) return null;
+    if (lower == 'windows') {
+      return matches.where((asset) {
+            return asset.name.toLowerCase().contains('setup');
+          }).firstOrNull ??
+          (matches.length == 1 ? matches.single : null);
+    }
+    if (lower == 'macos') {
+      final wantArm =
+          arch.toLowerCase().contains('arm') ||
+          arch.toLowerCase().contains('aarch64');
+      final wantIntel =
+          arch.toLowerCase().contains('x64') ||
+          arch.toLowerCase().contains('intel') ||
+          arch.toLowerCase().contains('x86_64');
+      final genericOnly =
+          matches.length == 1 &&
+          !RegExp(
+            r'arm64|aarch64|intel|x64|x86_64',
+            caseSensitive: false,
+          ).hasMatch(matches.single.name);
+      if (wantArm) {
+        return matches.where((asset) {
+              final name = asset.name.toLowerCase();
+              return name.contains('arm64') || name.contains('aarch64');
+            }).firstOrNull ??
+            (genericOnly ? matches.single : null);
+      }
+      if (wantIntel) {
+        return matches.where((asset) {
+              final name = asset.name.toLowerCase();
+              return name.contains('intel') ||
+                  name.contains('x64') ||
+                  name.contains('x86_64');
+            }).firstOrNull ??
+            (genericOnly ? matches.single : null);
+      }
+      return matches.length == 1 ? matches.single : null;
+    }
+    return null;
   }
 }
 
@@ -54,6 +94,17 @@ bool isNewerVersion(String candidate, String current) {
     if (left != right) return left > right;
   }
   return false;
+}
+
+String get currentMacArchitecture {
+  try {
+    final abi = Abi.current();
+    if (abi == Abi.macosArm64) return 'arm64';
+    if (abi == Abi.macosX64) return 'x64';
+  } catch (_) {
+    // Fall through to an empty value; the caller will require manual choice.
+  }
+  return '';
 }
 
 /// Update checks and installers are a desktop-only feature.

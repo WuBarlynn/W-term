@@ -12,10 +12,32 @@ void main() {
     expect(isReadOnlyCommand('uptime'), isTrue);
     expect(isReadOnlyCommand('df -h /'), isTrue);
     expect(isReadOnlyCommand('docker ps'), isTrue);
+    expect(isReadOnlyCommand('docker ps -a'), isTrue);
+    expect(isReadOnlyCommand('ps aux'), isTrue);
+    expect(isReadOnlyCommand('systemctl status nginx'), isTrue);
     expect(isReadOnlyCommand('rm -rf /'), isFalse);
+    expect(isReadOnlyCommand('cat /etc/passwd'), isFalse);
+    expect(isReadOnlyCommand('journalctl -u nginx'), isFalse);
     expect(isReadOnlyCommand('cat /etc/passwd > /tmp/x'), isFalse);
     expect(isReadOnlyCommand('uptime && reboot'), isFalse);
+    expect(isReadOnlyCommand('uptime\nreboot'), isFalse);
     expect(isReadOnlyCommand('echo \$(whoami)'), isFalse);
+    expect(isReadOnlyCommand('systemctl status nginx; reboot'), isFalse);
+    expect(isReadOnlyCommand('docker run alpine'), isFalse);
+  });
+
+  test('AI context redacts recognizable credentials', () {
+    final masked = redactAiSensitive(
+      'password=hunter2\n'
+      'Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789\n'
+      '-----BEGIN OPENSSH PRIVATE KEY-----\nsecret-key-body\n'
+      '-----END OPENSSH PRIVATE KEY-----',
+    );
+    expect(masked, isNot(contains('hunter2')));
+    expect(masked, isNot(contains('ghp_')));
+    expect(masked, isNot(contains('secret-key-body')));
+    expect(masked, contains('[已遮蔽]'));
+    expect(redactAiSensitive('uptime'), 'uptime');
   });
 
   test('stream accumulator merges content and tool-call fragments', () {

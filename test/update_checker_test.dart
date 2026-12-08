@@ -28,6 +28,31 @@ void main() {
     expect(info.assetFor('ios'), isNull);
   });
 
+  test('macOS update assets are selected by architecture, not order', () {
+    const info = UpdateInfo(
+      version: 'v1.1.0',
+      url: 'https://example.com',
+      notes: '',
+      assets: [
+        UpdateAsset('wterm-intel.dmg', 'https://example.com/intel.dmg'),
+        UpdateAsset('wterm-arm64.dmg', 'https://example.com/arm64.dmg'),
+        UpdateAsset('wterm-setup.exe', 'https://example.com/setup.exe'),
+        UpdateAsset('wterm-portable.exe', 'https://example.com/portable.exe'),
+      ],
+    );
+    expect(info.assetFor('macos', arch: 'arm64')?.name, 'wterm-arm64.dmg');
+    expect(info.assetFor('macos', arch: 'x64')?.name, 'wterm-intel.dmg');
+    expect(info.assetFor('macos'), isNull);
+    expect(info.assetFor('windows')?.name, 'wterm-setup.exe');
+    const missing = UpdateInfo(
+      version: 'v1.1.0',
+      url: 'https://example.com',
+      notes: '',
+      assets: [UpdateAsset('wterm-arm64.dmg', 'https://example.com/a.dmg')],
+    );
+    expect(missing.assetFor('macos', arch: 'x64'), isNull);
+  });
+
   test('release JSON exposes downloadable desktop assets', () {
     final info = parseUpdateRelease({
       'tag_name': 'v9.9.9',

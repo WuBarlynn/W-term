@@ -330,19 +330,29 @@ class TerminalSession extends ChangeNotifier {
   /// never disable broadcast.
   void _handleTerminalInput(String text) {
     if ((terminal as _WTermTerminal).userInput) {
+      // Typed/pasted bytes are not automatically a shell command. Password
+      // prompts, editors, pagers and full-screen programs receive the same
+      // input path, so manual input is deliberately not recorded.
       sendInput(text);
     } else {
-      send(text, record: false);
+      send(text);
     }
   }
 
-  void sendInput(String text, {bool record = true}) {
+  /// Sends an explicitly constructed command from an in-app action. Only this
+  /// path records history, so credentials typed at a prompt never enter it.
+  void sendCommand(String command, {bool record = true}) {
+    final line = command.endsWith('\n') ? command : '$command\n';
+    sendInput(line, record: record);
+  }
+
+  void sendInput(String text, {bool record = false}) {
     if (_ended || _closed || text.isEmpty) return;
     send(text, record: record);
     for (final target
         in broadcastTargets?.call() ?? const <TerminalSession>[]) {
       if (identical(target, this)) continue;
-      target.send(text, record: false);
+      target.send(text);
     }
     for (final listener in List.of(_inputListeners)) {
       listener(text);
@@ -357,7 +367,7 @@ class TerminalSession extends ChangeNotifier {
     _inputListeners.remove(listener);
   }
 
-  void send(String text, {bool record = true}) {
+  void send(String text, {bool record = false}) {
     if (_ended || _closed) return;
     if (record) {
       for (final command in _commandTracker.feed(text)) {

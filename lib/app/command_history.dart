@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
 class CommandHistoryEntry {
@@ -39,6 +41,70 @@ class CommandHistoryEntry {
       username: username,
       at: at.toLocal(),
     );
+  }
+}
+
+/// Encrypts the device-local history. The key lives in the system secure
+/// storage; a history file is never rewritten in plaintext after loading.
+abstract interface class CommandHistoryCipher {
+  Future<String> encrypt(String plaintext);
+  Future<String> decrypt(String encoded);
+}
+
+class SecureCommandHistoryCipher implements CommandHistoryCipher {
+  static const _keyName = 'wterm.command-history.key.v2';
+  final FlutterSecureStorage _storage;
+  final AesGcm _aead = AesGcm.with256bits();
+
+  SecureCommandHistoryCipher({FlutterSecureStorage? storage})
+    : _storage = storage ?? const FlutterSecureStorage();
+
+  Future<SecretKey> _secret() async {
+    final stored = await _storage.read(key: _keyName);
+    if (stored != null && stored.isNotEmpty) {
+      return SecretKey(base64Decode(stored));
+    }
+    final key = await _aead.newSecretKey();
+    await _storage.write(
+      key: _keyName,
+      value: base64Encode(await key.extractBytes()),
+    );
+    return key;
+  }
+
+  @override
+  Future<String> encrypt(String plaintext) async {
+    final key = await _secret();
+    final nonce = _aead.newNonce();
+    final box = await _aead.encrypt(
+      utf8.encode(plaintext),
+      secretKey: key,
+      nonce: nonce,
+    );
+    return jsonEncode({
+      'v': 1,
+      'n': base64Encode(box.nonce),
+      'c': base64Encode(box.cipherText),
+      'm': base64Encode(box.mac.bytes),
+    });
+  }
+
+  @override
+  Future<String> decrypt(String encoded) async {
+    final value = jsonDecode(encoded);
+    if (value is! Map ||
+        value['n'] is! String ||
+        value['c'] is! String ||
+        value['m'] is! String) {
+      throw const FormatException('命令历史密钥格式无效');
+    }
+    final box = SecretBox(
+      base64Decode(value['c'] as String),
+      nonce: base64Decode(value['n'] as String),
+      mac: Mac(base64Decode(value['m'] as String)),
+    );
+    final clear = await _aead.decrypt(box, secretKey: await _secret());
+    return utf8.decode(clear);
   }
 }
 
@@ -84,39 +150,74 @@ class CommandLineTracker {
 
 class CommandHistory {
   final Future<File> Function() _file;
+  final CommandHistoryCipher _cipher;
   final List<CommandHistoryEntry> entries = [];
+  bool recordingPaused = false;
+  bool legacyPlaintext = false;
+  bool loadFailed = false;
   Future<void> _pending = Future.value();
 
-  CommandHistory({Future<File> Function()? file})
+  CommandHistory({Future<File> Function()? file, CommandHistoryCipher? cipher})
     : _file =
           file ??
           (() async => File(
             '${(await getApplicationSupportDirectory()).path}/command-history.json',
-          ));
+          )),
+      _cipher = cipher ?? SecureCommandHistoryCipher();
 
   Future<void> load() async {
+    entries.clear();
+    legacyPlaintext = false;
+    loadFailed = false;
     try {
       final file = await _file();
       if (!await file.exists()) return;
       final value = jsonDecode(await file.readAsString());
-      if (value is! Map || value['version'] != 1 || value['entries'] is! List) {
+      if (value is! Map) return;
+      if (value['version'] == 2 && value['data'] is String) {
+        final clear = await _cipher.decrypt(value['data'] as String);
+        final decoded = jsonDecode(clear);
+        _readEntries(decoded);
         return;
       }
+      if (value['version'] == 1 && value['entries'] is List) {
+        _readEntries(value);
+        legacyPlaintext = true;
+      }
+    } catch (_) {
+      // Corrupt or unavailable storage stays untouched. Never fall back to
+      // writing plaintext history.
+      loadFailed = true;
+    }
+  }
+
+  void _readEntries(Object? value) {
+    if (value is! Map || value['entries'] is! List) return;
+    entries.addAll(
+      (value['entries'] as List)
+          .whereType<Map>()
+          .map(
+            (row) =>
+                CommandHistoryEntry.fromJson(Map<String, dynamic>.from(row)),
+          )
+          .whereType<CommandHistoryEntry>(),
+    );
+    if (entries.length > 500) entries.removeRange(500, entries.length);
+  }
+
+  Future<void> resolveLegacy({required bool migrate}) async {
+    if (!legacyPlaintext) return;
+    final previous = List.of(entries);
+    if (!migrate) entries.clear();
+    legacyPlaintext = false;
+    try {
+      await _save();
+    } catch (_) {
       entries
         ..clear()
-        ..addAll(
-          (value['entries'] as List)
-              .whereType<Map>()
-              .map(
-                (row) => CommandHistoryEntry.fromJson(
-                  Map<String, dynamic>.from(row),
-                ),
-              )
-              .whereType<CommandHistoryEntry>(),
-        );
-      if (entries.length > 500) entries.removeRange(500, entries.length);
-    } catch (_) {
-      // History is optional and must never block the workspace.
+        ..addAll(previous);
+      legacyPlaintext = true;
+      rethrow;
     }
   }
 
@@ -126,7 +227,7 @@ class CommandHistory {
     required String username,
   }) {
     final line = command.trim();
-    if (line.isEmpty) return Future.value();
+    if (recordingPaused || line.isEmpty) return Future.value();
     entries.insert(
       0,
       CommandHistoryEntry(
@@ -140,21 +241,30 @@ class CommandHistory {
     return _save();
   }
 
+  Future<void> remove(CommandHistoryEntry entry) {
+    entries.remove(entry);
+    return _save();
+  }
+
   Future<void> clear() {
     entries.clear();
+    legacyPlaintext = false;
+    loadFailed = false;
     return _save();
   }
 
   Future<void> _save() {
+    if (legacyPlaintext || loadFailed) return _pending;
     _pending = _pending.catchError((Object _) {}).then((_) async {
       final file = await _file();
       await file.parent.create(recursive: true);
       final temporary = File('${file.path}.tmp');
+      final plaintext = jsonEncode({
+        'entries': entries.map((entry) => entry.toJson()).toList(),
+      });
+      final encrypted = await _cipher.encrypt(plaintext);
       await temporary.writeAsString(
-        jsonEncode({
-          'version': 1,
-          'entries': entries.map((entry) => entry.toJson()).toList(),
-        }),
+        jsonEncode({'version': 2, 'data': encrypted}),
         flush: true,
       );
       await temporary.rename(file.path);

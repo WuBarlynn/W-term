@@ -387,7 +387,8 @@ class _TerminalPaneState extends State<TerminalPane> {
     focus.requestFocus();
   }
 
-  void _sendInput(String text) => widget.session.sendInput(text);
+  void _sendInput(String text, {bool record = false}) =>
+      widget.session.sendInput(text, record: record);
 
   void _focus() {
     if (mounted && widget.active) focus.requestFocus();
@@ -706,7 +707,7 @@ class _TerminalPaneState extends State<TerminalPane> {
   void _sendCompose() {
     final text = compose.text;
     if (text.trim().isEmpty) return;
-    _sendInput('$text\n');
+    _sendInput('$text\n', record: true);
     compose.clear();
     if (mounted) setState(() {});
     _focus();
@@ -2155,7 +2156,7 @@ class _TerminalPaneState extends State<TerminalPane> {
               onTap: ended
                   ? null
                   : () {
-                      _sendInput('${pin.command}\n');
+                      _sendInput('${pin.command}\n', record: true);
                       _focus();
                     },
               onLongPress: () async {
@@ -2635,7 +2636,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                             onPressed: ended
                                 ? null
                                 : () {
-                                    _sendInput('${pin.command}\n');
+                                    _sendInput('${pin.command}\n', record: true);
                                     _focus();
                                   },
                             onDeleted: () => pinnedCommands.unpin(pin),
