@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/pinned_commands.dart';
@@ -124,6 +125,101 @@ void main() {
     expect(find.byTooltip('格式化选中 JSON'), findsOneWidget);
     expect(find.byTooltip('查询选中 IP 归属'), findsNothing);
     expect(find.byTooltip('固定选中命令'), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('connection details stay behind one toolbar action', (tester) async {
+    tester.view.physicalSize = const Size(900, 500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final previous = (
+      pluginSettings.showSessionInfo,
+      pluginSettings.showMachineInfo,
+      pluginSettings.showStatusBar,
+    );
+    pluginSettings
+      ..showSessionInfo = true
+      ..showMachineInfo = true
+      ..showStatusBar = true;
+    addTearDown(() {
+      pluginSettings
+        ..showSessionInfo = previous.$1
+        ..showMachineInfo = previous.$2
+        ..showStatusBar = previous.$3;
+    });
+    final session = _LiveSession();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TerminalPane(session: session, active: true, onActivate: () {}),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining('已连接'), findsNothing);
+    final info = find.byTooltip('连接信息与运行状态');
+    expect(info, findsOneWidget);
+    await tester.tap(info);
+    await tester.pumpAndSettle();
+    expect(find.text('连接信息'), findsOneWidget);
+    expect(find.textContaining('@example.com'), findsWidgets);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('dragging selection at the edge scrolls and extends it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 420);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final previousStatus = pluginSettings.showStatusBar;
+    pluginSettings.showStatusBar = false;
+    addTearDown(() => pluginSettings.showStatusBar = previousStatus);
+    final session = _LiveSession();
+    for (var i = 0; i < 200; i++) {
+      session.terminal.write('line ${i.toString().padLeft(4, '0')}\r\n');
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 300,
+            child: TerminalPane(
+              session: session,
+              active: true,
+              onActivate: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    final view = find.byType(TerminalView);
+    expect(view, findsOneWidget);
+    final controller = tester.widget<TerminalView>(view).controller!;
+    final scroll = tester.widget<TerminalView>(view).scrollController!;
+    if (scroll.hasClients) {
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pump();
+    }
+    final rect = tester.getRect(view);
+    final gesture = await tester.startGesture(
+      Offset(rect.center.dx, rect.bottom - 16),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveTo(Offset(rect.center.dx, rect.top + 2));
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(controller.selection, isNotNull);
+    final selected = session.terminal.buffer.getText(controller.selection!);
+    expect(selected, contains('line 0180'));
+    expect(scroll.offset, lessThan(scroll.position.maxScrollExtent));
+    await gesture.up();
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(seconds: 2));
   });

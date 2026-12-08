@@ -397,7 +397,7 @@ class TerminalAppearance extends ChangeNotifier {
     if (palette == 'dracula') {
       return const TerminalTheme(
         cursor: Color(0xfff8f8f2),
-        selection: Color(0x554bd5e0),
+        selection: Color(0x994bd5e0),
         foreground: Color(0xfff8f8f2),
         background: Color(0xff282a36),
         black: Color(0xff21222c),
@@ -424,7 +424,7 @@ class TerminalAppearance extends ChangeNotifier {
     if (palette == 'nord') {
       return const TerminalTheme(
         cursor: Color(0xffd8dee9),
-        selection: Color(0x5588c0d0),
+        selection: Color(0x9988c0d0),
         foreground: Color(0xffd8dee9),
         background: Color(0xff2e3440),
         black: Color(0xff3b4252),
@@ -451,7 +451,7 @@ class TerminalAppearance extends ChangeNotifier {
     if (palette == 'solarized') {
       return const TerminalTheme(
         cursor: Color(0xff93a1a1),
-        selection: Color(0x55268bd2),
+        selection: Color(0x99268bd2),
         foreground: Color(0xff93a1a1),
         background: Color(0xff002b36),
         black: Color(0xff073642),
@@ -478,7 +478,7 @@ class TerminalAppearance extends ChangeNotifier {
     if (palette == 'onelight') {
       return const TerminalTheme(
         cursor: Color(0xff526fff),
-        selection: Color(0x5538384a),
+        selection: Color(0x9938384a),
         foreground: Color(0xff383a42),
         background: Color(0xfffafafa),
         black: Color(0xff383a42),
@@ -505,7 +505,7 @@ class TerminalAppearance extends ChangeNotifier {
     if (palette != 'light') return TerminalThemes.defaultTheme;
     return const TerminalTheme(
       cursor: Color(0xff243447),
-      selection: Color(0x553884c4),
+      selection: Color(0x993884c4),
       foreground: Color(0xff243447),
       background: Color(0xfffafbfc),
       black: Color(0xff202830),

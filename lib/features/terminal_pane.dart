@@ -21,6 +21,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -95,6 +96,11 @@ class _TerminalPaneState extends State<TerminalPane> {
   OverlayEntry? _selectionMenuOverlay;
   String _dismissedSelectionMenu = '';
   bool _contextMenuOpen = false;
+  final _terminalScroll = ScrollController();
+  Timer? _selectionScrollTimer;
+  CellOffset? _selectionDragAnchor;
+  Offset? _selectionDragPointer;
+  int _selectionScrollWaitTicks = 0;
   final _inputTracker = TerminalInputTracker();
   Timer? _highlightTimer;
   static const _imeChannel = MethodChannel('dev.wterm/biometrics');
@@ -738,6 +744,78 @@ class _TerminalPaneState extends State<TerminalPane> {
     }
   }
 
+  Widget _metric(IconData icon, String text) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 12, color: const Color(0xffa5adba)),
+      const SizedBox(width: 3),
+      Text(text, style: const TextStyle(fontSize: 10)),
+    ],
+  );
+
+  Widget _metricsBar({required bool showHostMetrics}) =>
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _metric(
+              Icons.network_check,
+              _latencyMs == null ? '--' : '$_latencyMs ms',
+            ),
+            const SizedBox(width: 12),
+            _metric(Icons.memory, 'CPU ${formatPercent(_cpuPercent)}'),
+            const SizedBox(width: 12),
+            _metric(Icons.storage, '内存 ${formatPercent(_memoryPercent)}'),
+            if (showHostMetrics && _load1 != null) ...[
+              const SizedBox(width: 12),
+              _metric(Icons.bolt, '负载 ${_load1!.toStringAsFixed(2)}'),
+            ],
+            if (showHostMetrics && _diskPercent != null) ...[
+              const SizedBox(width: 12),
+              _metric(Icons.sd_storage, '磁盘 $_diskPercent%'),
+            ],
+          ],
+        ),
+      );
+
+  Future<void> _showConnectionInfoDialog() async {
+    if (!mounted) return;
+    final showInfo = _showConnectionInfo;
+    final showStatus = pluginSettings.showStatusBar;
+    if (!showInfo && !showStatus) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('连接信息'),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (showInfo) _infoBar(),
+                if (showStatus) _statusBar(),
+                if (showStatus && !_hasMetrics)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text('正在读取运行状态…'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _statusBar() => Container(
     height: 24,
     padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -793,6 +871,123 @@ class _TerminalPaneState extends State<TerminalPane> {
       },
     ),
   );
+
+  void _beginSelectionDrag(PointerDownEvent event) {
+    _endSelectionDrag();
+    if (ended ||
+        event.kind != PointerDeviceKind.mouse ||
+        event.buttons & kPrimaryButton == 0) {
+      return;
+    }
+    final dynamic render = _terminalViewKey.currentState?.renderTerminal;
+    if (render == null) return;
+    try {
+      final local = render.globalToLocal(event.position) as Offset;
+      _selectionDragAnchor =
+          render.getCellOffset(local) as CellOffset;
+      _selectionDragPointer = event.position;
+    } catch (_) {
+      _selectionDragAnchor = null;
+      _selectionDragPointer = null;
+    }
+  }
+
+  void _moveSelectionDrag(PointerMoveEvent event) {
+    if (_selectionDragAnchor == null ||
+        event.kind != PointerDeviceKind.mouse) {
+      return;
+    }
+    if (event.buttons & kPrimaryButton == 0) {
+      _endSelectionDrag();
+      return;
+    }
+    _selectionDragPointer = event.position;
+    final dynamic render = _terminalViewKey.currentState?.renderTerminal;
+    if (render == null) return;
+    try {
+      final local = render.globalToLocal(event.position) as Offset;
+      final height = (render.size as Size).height;
+      const edge = 28.0;
+      if (local.dy < edge || local.dy > height - edge) {
+        _startSelectionAutoScroll();
+      } else {
+        _stopSelectionAutoScroll();
+      }
+    } catch (_) {
+      _stopSelectionAutoScroll();
+    }
+  }
+
+  void _startSelectionAutoScroll() {
+    if (_selectionScrollTimer != null) return;
+    _selectionScrollWaitTicks = 0;
+    _selectionScrollTimer = Timer.periodic(
+      const Duration(milliseconds: 45),
+      (_) => _selectionAutoScrollTick(),
+    );
+  }
+
+  void _stopSelectionAutoScroll() {
+    _selectionScrollTimer?.cancel();
+    _selectionScrollTimer = null;
+    _selectionScrollWaitTicks = 0;
+  }
+
+  void _selectionAutoScrollTick() {
+    final anchor = _selectionDragAnchor;
+    final pointer = _selectionDragPointer;
+    if (!mounted || anchor == null || pointer == null) {
+      _stopSelectionAutoScroll();
+      return;
+    }
+    if (controller.selection == null) {
+      _selectionScrollWaitTicks++;
+      if (_selectionScrollWaitTicks > 20) _stopSelectionAutoScroll();
+      return;
+    }
+    _selectionScrollWaitTicks = 0;
+    final dynamic render = _terminalViewKey.currentState?.renderTerminal;
+    if (render == null || !_terminalScroll.hasClients) {
+      _stopSelectionAutoScroll();
+      return;
+    }
+    try {
+      final local = render.globalToLocal(pointer) as Offset;
+      final height = (render.size as Size).height;
+      final lineHeight = (render.lineHeight as num).toDouble();
+      if (lineHeight <= 0) return;
+      const edge = 28.0;
+      final direction = local.dy < edge
+          ? -1.0
+          : local.dy > height - edge
+          ? 1.0
+          : 0.0;
+      if (direction == 0) {
+        _stopSelectionAutoScroll();
+        return;
+      }
+      final position = _terminalScroll.position;
+      final target = (position.pixels + direction * lineHeight).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if (target != position.pixels) _terminalScroll.jumpTo(target);
+      final cell = render.getCellOffset(local) as CellOffset;
+      final buffer = widget.session.terminal.buffer;
+      controller.setSelection(
+        buffer.createAnchorFromOffset(anchor),
+        buffer.createAnchorFromOffset(cell),
+      );
+    } catch (_) {
+      _stopSelectionAutoScroll();
+    }
+  }
+
+  void _endSelectionDrag() {
+    _stopSelectionAutoScroll();
+    _selectionDragAnchor = null;
+    _selectionDragPointer = null;
+  }
 
   void _hoverPath(PointerHoverEvent event) {
     if (!pluginSettings.filePreview) return;
@@ -1505,6 +1700,8 @@ class _TerminalPaneState extends State<TerminalPane> {
       await editAppearance();
     } else if (value == 'search') {
       await searchHistory();
+    } else if (value == 'info') {
+      await _showConnectionInfoDialog();
     } else if (value == 'snippets') {
       await openSnippets();
     } else if (value == 'zmodem-upload') {
@@ -1643,9 +1840,10 @@ class _TerminalPaneState extends State<TerminalPane> {
   Widget _paneTitle(String text, bool broadcasting) {
     final data = widget.paneDragData;
     if (data == null) {
-      return Expanded(child: _titleContent(text, broadcasting));
+      return Expanded(flex: 3, child: _titleContent(text, broadcasting));
     }
     return Expanded(
+      flex: 3,
       child: Draggable<String>(
         data: data,
         dragAnchorStrategy: pointerDragAnchorStrategy,
@@ -1685,9 +1883,21 @@ class _TerminalPaneState extends State<TerminalPane> {
     );
   }
 
+  bool get _showConnectionInfo =>
+      pluginSettings.showSessionInfo ||
+      (pluginSettings.showMachineInfo && !widget.session.isLocal);
+
+  bool get _hasMetrics =>
+      _latencyMs != null || _cpuPercent != null || _memoryPercent != null;
+
   Widget _toolbar() => LayoutBuilder(
     builder: (context, constraints) {
       final compact = constraints.maxWidth < 520;
+      final showMetrics =
+          !compact &&
+          constraints.maxWidth >= 760 &&
+          pluginSettings.showStatusBar &&
+          _hasMetrics;
       final broadcasting = widget.broadcastScope != BroadcastScope.off;
       final targets = widget.broadcastTargetCount;
       return Row(
@@ -1703,8 +1913,28 @@ class _TerminalPaneState extends State<TerminalPane> {
             '${broadcasting ? ' · 广播 $targets' : ''}',
             broadcasting,
           ),
-          if (!compact && !ended && widget.active)
+          if (showMetrics)
+            Flexible(
+              flex: 2,
+              child: _metricsBar(
+                showHostMetrics: constraints.maxWidth >= 1000,
+              ),
+            )
+          else if (!compact && !ended && widget.active)
             _LatencyBadge(connectionId: widget.session.connectionId),
+          if (!compact && _showConnectionInfo)
+            IconButton(
+              tooltip: '连接信息与运行状态',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              onPressed: _showConnectionInfoDialog,
+              icon: const Icon(
+                Icons.info_outline,
+                color: Color(0xffa5adba),
+                size: 17,
+              ),
+            ),
           if (ended && widget.onReconnect != null)
             IconButton(
               tooltip: '重新连接',
@@ -1817,6 +2047,12 @@ class _TerminalPaneState extends State<TerminalPane> {
             itemBuilder: (_) => [
               if (ended && widget.onReconnect != null)
                 const PopupMenuItem(value: 'reconnect', child: Text('重新连接')),
+              if (compact &&
+                  (pluginSettings.showStatusBar || _showConnectionInfo))
+                const PopupMenuItem(
+                  value: 'info',
+                  child: Text('连接信息与运行状态'),
+                ),
               if (compact) ...[
                 const PopupMenuItem(value: 'copy', child: Text('复制选中内容')),
                 if (!ended)
@@ -1870,6 +2106,8 @@ class _TerminalPaneState extends State<TerminalPane> {
     _copyTimer?.cancel();
     _selectionMenuTimer?.cancel();
     _selectionMenuOverlay?.remove();
+    _selectionScrollTimer?.cancel();
+    _terminalScroll.dispose();
     _highlightTimer?.cancel();
     _shellProbeTimer?.cancel();
     _statusTimer?.cancel();
@@ -1989,14 +2227,6 @@ class _TerminalPaneState extends State<TerminalPane> {
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: _toolbar(),
           ),
-          if (pluginSettings.showSessionInfo ||
-              (pluginSettings.showMachineInfo && !widget.session.isLocal))
-            _infoBar(),
-          if (pluginSettings.showStatusBar &&
-              (_latencyMs != null ||
-                  _cpuPercent != null ||
-                  _memoryPercent != null))
-            _statusBar(),
           Expanded(
             child: ListenableBuilder(
               listenable: pinnedCommands,
@@ -2019,7 +2249,13 @@ class _TerminalPaneState extends State<TerminalPane> {
                             onHover: _hoverPath,
                             onExit: (_) => _clearHoverPath(),
                             child: Listener(
-                            onPointerUp: _openLinkAt,
+                            onPointerDown: _beginSelectionDrag,
+                            onPointerMove: _moveSelectionDrag,
+                            onPointerUp: (event) {
+                              _endSelectionDrag();
+                              _openLinkAt(event);
+                            },
+                            onPointerCancel: (_) => _endSelectionDrag(),
                             child: NotificationListener<ScrollNotification>(
                               onNotification: (_) {
                                 _linkRepaint.value++;
@@ -2053,6 +2289,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                                     widget.session.terminal,
                                     theme: terminalAppearance.activeTheme,
                                     controller: controller,
+                                    scrollController: _terminalScroll,
                                     focusNode: focus,
                                     onKeyEvent: (_, event) {
                                       if (event is KeyDownEvent &&

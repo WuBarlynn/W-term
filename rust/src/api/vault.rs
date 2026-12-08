@@ -17,6 +17,9 @@ pub struct VaultOpened {
 struct OpenVault {
     token: String,
     db: Option<Connection>,
+    // Sync runs on its own connection so opening connections and other local
+    // reads stay available while a GitHub sync is in flight.
+    sync_db: Option<Connection>,
     cancel: Option<std::sync::Arc<tokio::sync::Notify>>,
     path: PathBuf,
 }
@@ -117,12 +120,14 @@ pub fn vault_open(path: String, password: String, create: bool) -> Result<VaultO
     let mut state = registry().lock().map_err(|_| anyhow!("保险库状态不可用"))?;
     ensure!(state.is_none(), "请先锁定当前保险库");
     let db = open_database(Path::new(&path), &password, create)?;
+    let sync_db = key_database(Path::new(&path), &password)?;
     let legacy_imported = imported(&db)?;
     let token = uuid::Uuid::new_v4().to_string();
     *state = Some(OpenVault {
         token: token.clone(),
         path: PathBuf::from(path),
         db: Some(db),
+        sync_db: Some(sync_db),
         cancel: None,
     });
     Ok(VaultOpened {
@@ -140,7 +145,7 @@ pub(crate) fn with_vault<T>(
         .as_mut()
         .filter(|v| v.token == token)
         .context("保险库已锁定，请重新解锁")?;
-    f(vault.db.as_mut().context("同步正在进行，请稍后重试")?)
+    f(vault.db.as_mut().context("保险库连接不可用")?)
 }
 pub fn vault_lock(token: String) -> Result<()> {
     let mut state = registry().lock().map_err(|_| anyhow!("保险库状态不可用"))?;
@@ -163,9 +168,9 @@ impl Drop for VaultLease {
         if let Ok(mut state) = registry().lock() {
             if let Some(v) = state
                 .as_mut()
-                .filter(|v| v.token == self.token && v.db.is_none())
+                .filter(|v| v.token == self.token && v.sync_db.is_none())
             {
-                v.db = self.db.take();
+                v.sync_db = self.db.take();
                 v.cancel = None;
             }
         }
@@ -178,7 +183,7 @@ pub(crate) fn lease(token: &str) -> Result<VaultLease> {
         .as_mut()
         .filter(|v| v.token == token)
         .context("保险库已锁定")?;
-    let db = v.db.take().context("同步正在进行，请勿重复操作")?;
+    let db = v.sync_db.take().context("同步正在进行，请勿重复操作")?;
     let cancelled = std::sync::Arc::new(tokio::sync::Notify::new());
     v.cancel = Some(cancelled.clone());
     Ok(VaultLease {
@@ -966,10 +971,8 @@ pub fn vault_change_password(
         .as_mut()
         .filter(|v| v.token == token)
         .context("保险库已锁定")?;
-    let db = vault
-        .db
-        .as_mut()
-        .context("同步正在进行，请稍后修改主密码")?;
+    ensure!(vault.sync_db.is_some(), "同步正在进行，请稍后修改主密码");
+    let db = vault.db.as_mut().context("保险库连接不可用")?;
     let verified = key_database_mode(&vault.path, &current, true)?;
     verified
         .query_row("SELECT count(*) FROM sqlite_master", [], |r| {
@@ -1122,8 +1125,13 @@ mod tests {
         let path = dir.path().join("lease.db").to_string_lossy().to_string();
         let password = "lease fixture master password".to_owned();
         let token = vault_open(path.clone(), password.clone(), true)?.token;
+        vault_import_legacy(token.clone(), "[]".into(), "[]".into())?;
         let first = lease(&token)?;
-        assert!(with_vault(&token, |_| Ok(())).is_err());
+        // Normal reads and writes keep using the primary connection.
+        assert!(vault_read(token.clone(), "hosts".into()).is_ok());
+        vault_write(token.clone(), "folders".into(), "[\"Work\"]".into())?;
+        assert_eq!(vault_read(token.clone(), "folders".into())?, "[\"Work\"]");
+        assert!(with_vault(&token, |_| Ok(())).is_ok());
         assert!(lease(&token).is_err());
         assert!(vault_change_password(
             token.clone(),
@@ -1153,7 +1161,7 @@ mod tests {
         let fresh = vault_open(path, password, false)?.token;
         let current = lease(&fresh)?;
         drop(old);
-        assert!(with_vault(&fresh, |_| Ok(())).is_err());
+        assert!(with_vault(&fresh, |_| Ok(())).is_ok());
         drop(current);
         with_vault(&fresh, |_| Ok(()))?;
         assert!(cancel_sync(&token).is_err());

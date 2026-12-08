@@ -1251,7 +1251,14 @@ class _WorkspaceState extends State<Workspace>
         );
       }
     } catch (e) {
-      if (mounted) message('自动同步失败：${userFacingError(e)}');
+      final text = userFacingError(e);
+      // Local edits made while a sync is in flight invalidate that merge.
+      // Keep the app usable and let the next automatic run pick them up.
+      final transient =
+          text.contains('本机数据已变化') ||
+          text.contains('请重新合并') ||
+          text.contains('已有待处理批次');
+      if (mounted && !transient) message('自动同步失败：$text');
     } finally {
       _autoSyncBusy = false;
       unawaited(_refreshSyncStatus());
