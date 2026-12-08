@@ -33,13 +33,15 @@ jobs:
           sha="$(git rev-parse "$TAG^{commit}")"
           apple=""
           windows=""
+          applePreview=""
           for attempt in $(seq 1 80); do
             data="$(gh run list --commit "$sha" --limit 100 \
               --json databaseId,name,status,conclusion,headBranch,event)"
             states="$(printf '%s' "$data" | jq -r \
               --arg tag "$TAG" \
               '.[] | select(.headBranch == $tag and .event == "push" and
-                (.name == "Apple release" or .name == "Windows preview")) |
+                (.name == "Apple release" or .name == "Windows preview" or
+                  .name == "Apple preview")) |
                 "\(.name):\(.status):\(.conclusion // "")"')"
             if printf '%s\n' "$states" | grep -Eq \
               ':(failure|cancelled|timed_out|skipped|startup_failure)$'; then
@@ -56,14 +58,19 @@ jobs:
               '[.[] | select(.headBranch == $tag and .event == "push" and
                 .name == "Windows preview" and .status == "completed" and
                 .conclusion == "success")][0].databaseId // empty')"
-            if [[ -n "$apple" && -n "$windows" ]]; then
+            applePreview="$(printf '%s' "$data" | jq -r \
+              --arg tag "$TAG" \
+              '[.[] | select(.headBranch == $tag and .event == "push" and
+                .name == "Apple preview" and .status == "completed" and
+                .conclusion == "success")][0].databaseId // empty')"
+            if [[ -n "$apple" && -n "$windows" && -n "$applePreview" ]]; then
               break
             fi
             printf 'Waiting for builds (%s/80)…\n' "$attempt"
             sleep 30
           done
-          if [[ -z "$apple" || -z "$windows" ]]; then
-            printf 'Timed out waiting for platform builds.\n' >&2
+          if [[ -z "$apple" || -z "$windows" || -z "$applePreview" ]]; then
+            printf 'Timed out waiting for platform builds and validation.\n' >&2
             exit 1
           fi
           printf 'apple=%s\nwindows=%s\n' "$apple" "$windows" >> "$GITHUB_OUTPUT"
@@ -108,12 +115,15 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ steps.assemble.outputs.version }}"
+          notes="docs/RELEASE_NOTES_$version.md"
           if gh release view "$TAG" >/dev/null 2>&1; then
             draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
             if [[ "$draft" != "true" ]]; then
               printf 'Release %s is already published; refusing to overwrite.\n' "$TAG" >&2
               exit 1
             fi
+          elif [[ -f "$notes" ]]; then
+            gh release create "$TAG" --draft --title "W Term $version" --notes-file "$notes"
           else
             gh release create "$TAG" --draft --title "W Term $version" --generate-notes
           fi

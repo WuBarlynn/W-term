@@ -2154,6 +2154,9 @@ class _WorkspaceState extends State<Workspace>
         final verified = await verifyUpdateDownload(file, info);
         if (!mounted) return;
         if (!verified) {
+          await file.parent
+              .delete(recursive: true)
+              .catchError((Object _) => file.parent);
           message('安装包 SHA256 校验失败或缺少校验文件，未打开。请前往发布页手动下载。');
           return;
         }
