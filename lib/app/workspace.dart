@@ -3529,7 +3529,9 @@ class _WorkspaceState extends State<Workspace>
 
   Widget sessionBar(bool wide) => SizedBox(
     key: const ValueKey('session-bar'),
-    height: pluginSettings.compactTabs ? (wide ? 30 : 38) : (wide ? 36 : 44),
+    height: pluginSettings.compactTabs
+        ? (wide ? (Platform.isWindows ? 32 : 30) : 38)
+        : (wide ? 36 : 44),
     child: Row(
       children: [
         if (Platform.isMacOS && sidebarCollapsed && !focusMode)
@@ -3595,6 +3597,10 @@ class _WorkspaceState extends State<Workspace>
           icon: const Icon(Icons.add, size: 19),
           onPressed: connecting ? null : connect,
         ),
+        if (Platform.isWindows) ...[
+          const DragToMoveArea(child: SizedBox(width: 24)),
+          const _WindowCaptionControls(),
+        ],
       ],
     ),
   );
@@ -3678,7 +3684,7 @@ class _WorkspaceState extends State<Workspace>
             ? null
             : Drawer(width: 292, child: SafeArea(child: sidebar(drawer: true))),
         body: SafeArea(
-          top: !Platform.isMacOS,
+          top: !(Platform.isMacOS || Platform.isWindows),
           child: Column(
             children: [
               if (connecting && !preparing)
@@ -3803,6 +3809,81 @@ class _WorkspaceState extends State<Workspace>
       ),
     );
   }
+}
+
+class _WindowCaptionControls extends StatefulWidget {
+  const _WindowCaptionControls();
+
+  @override
+  State<_WindowCaptionControls> createState() => _WindowCaptionControlsState();
+}
+
+class _WindowCaptionControlsState extends State<_WindowCaptionControls>
+    with WindowListener {
+  bool maximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+    unawaited(_sync());
+  }
+
+  Future<void> _sync() async {
+    try {
+      final value = await windowManager.isMaximized();
+      if (mounted && value != maximized) setState(() => maximized = value);
+    } catch (_) {
+      // The native titlebar remains usable if window state is unavailable.
+    }
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  @override
+  void onWindowMaximize() {
+    if (mounted) setState(() => maximized = true);
+  }
+
+  @override
+  void onWindowUnmaximize() {
+    if (mounted) setState(() => maximized = false);
+  }
+
+  Widget _button(String tooltip, IconData icon, VoidCallback action) =>
+      IconButton(
+        tooltip: tooltip,
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 30, height: 32),
+        icon: Icon(icon, size: 16),
+        onPressed: action,
+      );
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      _button('最小化', Icons.remove, windowManager.minimize),
+      _button(
+        maximized ? '还原' : '最大化',
+        maximized ? Icons.filter_none : Icons.crop_square,
+        () async {
+          final value = await windowManager.isMaximized();
+          if (value) {
+            await windowManager.unmaximize();
+          } else {
+            await windowManager.maximize();
+          }
+        },
+      ),
+      _button('关闭', Icons.close, windowManager.close),
+    ],
+  );
 }
 
 class _Feature extends StatelessWidget {

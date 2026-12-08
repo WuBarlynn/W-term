@@ -55,6 +55,15 @@ Future<void> main(List<String> args) async {
       } catch (_) {
         // Keep the native titlebar if the platform rejects the style change.
       }
+    } else if (Platform.isWindows) {
+      try {
+        await windowManager.setTitleBarStyle(
+          TitleBarStyle.hidden,
+          windowButtonVisibility: false,
+        );
+      } catch (_) {
+        // Keep the native titlebar if the platform rejects the style change.
+      }
     }
   }
   if (Platform.isWindows) {
