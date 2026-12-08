@@ -38,6 +38,7 @@ import '../app/shortcuts.dart';
 import '../app/terminal_links.dart';
 import '../src/rust/api/client.dart' as native;
 import '../app/errors.dart';
+import '../app/preview_policy.dart';
 import '../app/workspace_layout.dart';
 
 /// A view over a [TerminalSession]. Multiple panes never own the SSH session;
@@ -153,12 +154,9 @@ class _TerminalPaneState extends State<TerminalPane> {
       });
     }
     if (pluginSettings.showSessionInfo) {
-      _infoTimer = Timer.periodic(
-        const Duration(seconds: 30),
-        (_) {
-          if (mounted) setState(() {});
-        },
-      );
+      _infoTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted) setState(() {});
+      });
     }
     if (widget.active) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -452,7 +450,8 @@ class _TerminalPaneState extends State<TerminalPane> {
     final anchor = render.localToGlobal(render.getOffset(selection.end));
     final media = MediaQuery.sizeOf(context);
     final canPin = pluginSettings.selectionPin;
-    final canSnippet = widget.snippets != null && pluginSettings.selectionSnippet;
+    final canSnippet =
+        widget.snippets != null && pluginSettings.selectionSnippet;
     final canShare = pluginSettings.selectionShare;
     final canJson = pluginSettings.jsonFormatter && isJsonText(text);
     final canIp = pluginSettings.ipLookup && isIpv4(text);
@@ -500,11 +499,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                     saveSelectionAsSnippet,
                   ),
                 if (canShare)
-                  _selectionMenuButton(
-                    Icons.ios_share,
-                    '分享为图片',
-                    shareImage,
-                  ),
+                  _selectionMenuButton(Icons.ios_share, '分享为图片', shareImage),
                 if (canJson)
                   _selectionMenuButton(
                     Icons.data_object,
@@ -720,8 +715,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     try {
       final raw = await native.runCommand(
         connectionId: widget.session.connectionId,
-        command:
-            "sh -c 'head -1 /proc/stat; grep -E \"^(MemTotal|MemAvailable|MemFree|Buffers|Cached):\" /proc/meminfo; cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; df -P / 2>/dev/null | tail -1'",
+        command: "sh -c 'head -1 /proc/stat; grep -E \"^(MemTotal|MemAvailable|MemFree|Buffers|Cached):\" /proc/meminfo; cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; df -P / 2>/dev/null | tail -1'",
       );
       final snapshot = ProcSnapshot.parse(raw);
       final host = HostMetrics.parse(raw);
@@ -754,31 +748,30 @@ class _TerminalPaneState extends State<TerminalPane> {
     ],
   );
 
-  Widget _metricsBar({required bool showHostMetrics}) =>
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _metric(
-              Icons.network_check,
-              _latencyMs == null ? '--' : '$_latencyMs ms',
-            ),
-            const SizedBox(width: 12),
-            _metric(Icons.memory, 'CPU ${formatPercent(_cpuPercent)}'),
-            const SizedBox(width: 12),
-            _metric(Icons.storage, '内存 ${formatPercent(_memoryPercent)}'),
-            if (showHostMetrics && _load1 != null) ...[
-              const SizedBox(width: 12),
-              _metric(Icons.bolt, '负载 ${_load1!.toStringAsFixed(2)}'),
-            ],
-            if (showHostMetrics && _diskPercent != null) ...[
-              const SizedBox(width: 12),
-              _metric(Icons.sd_storage, '磁盘 $_diskPercent%'),
-            ],
-          ],
+  Widget _metricsBar({required bool showHostMetrics}) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _metric(
+          Icons.network_check,
+          _latencyMs == null ? '--' : '$_latencyMs ms',
         ),
-      );
+        const SizedBox(width: 12),
+        _metric(Icons.memory, 'CPU ${formatPercent(_cpuPercent)}'),
+        const SizedBox(width: 12),
+        _metric(Icons.storage, '内存 ${formatPercent(_memoryPercent)}'),
+        if (showHostMetrics && _load1 != null) ...[
+          const SizedBox(width: 12),
+          _metric(Icons.bolt, '负载 ${_load1!.toStringAsFixed(2)}'),
+        ],
+        if (showHostMetrics && _diskPercent != null) ...[
+          const SizedBox(width: 12),
+          _metric(Icons.sd_storage, '磁盘 $_diskPercent%'),
+        ],
+      ],
+    ),
+  );
 
   Future<void> _showConnectionInfoDialog() async {
     if (!mounted) return;
@@ -859,10 +852,7 @@ class _TerminalPaneState extends State<TerminalPane> {
               const SizedBox(width: 14),
               const Icon(Icons.sd_storage, size: 13),
               const SizedBox(width: 4),
-              Text(
-                '磁盘 $_diskPercent%',
-                style: const TextStyle(fontSize: 11),
-              ),
+              Text('磁盘 $_diskPercent%', style: const TextStyle(fontSize: 11)),
             ],
             const Spacer(),
             if (!showHostMetrics)
@@ -884,8 +874,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     if (render == null) return;
     try {
       final local = render.globalToLocal(event.position) as Offset;
-      _selectionDragAnchor =
-          render.getCellOffset(local) as CellOffset;
+      _selectionDragAnchor = render.getCellOffset(local) as CellOffset;
       _selectionDragPointer = event.position;
     } catch (_) {
       _selectionDragAnchor = null;
@@ -894,8 +883,7 @@ class _TerminalPaneState extends State<TerminalPane> {
   }
 
   void _moveSelectionDrag(PointerMoveEvent event) {
-    if (_selectionDragAnchor == null ||
-        event.kind != PointerDeviceKind.mouse) {
+    if (_selectionDragAnchor == null || event.kind != PointerDeviceKind.mouse) {
       return;
     }
     if (event.buttons & kPrimaryButton == 0) {
@@ -1095,9 +1083,65 @@ class _TerminalPaneState extends State<TerminalPane> {
     await previewRemotePath(path);
   }
 
+  Future<int?> _remotePreviewSize(String path) async {
+    try {
+      final normalized = path.replaceFirst(RegExp(r'/+$'), '');
+      final slash = normalized.lastIndexOf('/');
+      if (slash < 0) return null;
+      final parent = slash == 0 ? '/' : normalized.substring(0, slash);
+      final name = normalized.substring(slash + 1);
+      final listing = await native.listDirectory(
+        connectionId: widget.session.connectionId,
+        path: parent,
+      );
+      for (final entry in listing.entries) {
+        if (entry.name == name && !entry.isDirectory) return entry.size;
+      }
+    } catch (_) {
+      // The download itself still enforces the hard limit after transfer.
+    }
+    return null;
+  }
+
+  String _previewSizeLabel(int bytes) => bytes >= 1024 * 1024
+      ? '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+      : '${(bytes / 1024).ceil()} KB';
+
+  Future<bool> _confirmPreviewSize(String path, int? size) async {
+    if (!previewNeedsConfirmation(size)) return true;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('预览较大文件？'),
+        content: Text(
+          '${path.split('/').last} 大小为 ${_previewSizeLabel(size!)}，超过 5 MB。'
+          '预览会下载到临时目录，可能占用网络和磁盘空间。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('继续预览'),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
   Future<void> previewRemotePath(String path) async {
     try {
       if (isSystemPreviewPath(path)) {
+        final limit = previewHardLimit(path);
+        final size = await _remotePreviewSize(path);
+        if (size != null && size > limit) {
+          throw StateError('文件超过预览上限 ${previewLimitLabel(path)}');
+        }
+        if (!await _confirmPreviewSize(path, size)) return;
+        if (!mounted) return;
         final extension = path.contains('.')
             ? path.substring(path.lastIndexOf('.'))
             : '';
@@ -1109,6 +1153,10 @@ class _TerminalPaneState extends State<TerminalPane> {
           remotePath: path,
           localPath: file.path,
         );
+        if (await file.length() > limit) {
+          await file.delete().catchError((Object _) => file);
+          throw StateError('文件超过预览上限 ${previewLimitLabel(path)}');
+        }
         if (!mounted) return;
         if (Platform.isIOS) {
           final box = context.findRenderObject() as RenderBox;
@@ -1127,6 +1175,13 @@ class _TerminalPaneState extends State<TerminalPane> {
         return;
       }
       if (isImagePath(path)) {
+        final limit = previewHardLimit(path);
+        final size = await _remotePreviewSize(path);
+        if (size != null && size > limit) {
+          throw StateError('图片超过预览上限 ${previewLimitLabel(path)}');
+        }
+        if (!await _confirmPreviewSize(path, size)) return;
+        if (!mounted) return;
         final file = File(
           '${(await getTemporaryDirectory()).path}/wterm-preview-${DateTime.now().microsecondsSinceEpoch}${path.substring(path.lastIndexOf("."))}',
         );
@@ -1135,13 +1190,15 @@ class _TerminalPaneState extends State<TerminalPane> {
           remotePath: path,
           localPath: file.path,
         );
+        if (await file.length() > limit) {
+          await file.delete().catchError((Object _) => file);
+          throw StateError('图片超过预览上限 ${previewLimitLabel(path)}');
+        }
         if (!mounted) return;
         await showDialog<void>(
           context: context,
-          builder: (_) => ImagePreviewDialog(
-            title: path.split('/').last,
-            path: file.path,
-          ),
+          builder: (_) =>
+              ImagePreviewDialog(title: path.split('/').last, path: file.path),
         );
         await file.delete().catchError((Object _) => file);
       } else {
@@ -1212,8 +1269,7 @@ class _TerminalPaneState extends State<TerminalPane> {
         if (result.latitude != null && result.longitude != null)
           '经纬度：${result.latitude!.toStringAsFixed(4)}, '
               '${result.longitude!.toStringAsFixed(4)}',
-        if (result.cached)
-          result.stale ? '来源：本地缓存（网络查询失败）' : '来源：本地缓存',
+        if (result.cached) result.stale ? '来源：本地缓存（网络查询失败）' : '来源：本地缓存',
         if (result.local) '来源：本地判定（未联网）',
       ];
       await showDialog<void>(
@@ -1506,9 +1562,9 @@ class _TerminalPaneState extends State<TerminalPane> {
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: minified));
               if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已复制压缩后的 JSON')),
-                );
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(const SnackBar(content: Text('已复制压缩后的 JSON')));
               }
             },
             child: const Text('复制压缩'),
@@ -1917,9 +1973,7 @@ class _TerminalPaneState extends State<TerminalPane> {
           if (showMetrics)
             Flexible(
               flex: 2,
-              child: _metricsBar(
-                showHostMetrics: constraints.maxWidth >= 1000,
-              ),
+              child: _metricsBar(showHostMetrics: constraints.maxWidth >= 1000),
             )
           else if (!compact && !ended && widget.active)
             _LatencyBadge(connectionId: widget.session.connectionId),
@@ -2050,10 +2104,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                 const PopupMenuItem(value: 'reconnect', child: Text('重新连接')),
               if (compact &&
                   (pluginSettings.showStatusBar || _showConnectionInfo))
-                const PopupMenuItem(
-                  value: 'info',
-                  child: Text('连接信息与运行状态'),
-                ),
+                const PopupMenuItem(value: 'info', child: Text('连接信息与运行状态')),
               if (compact) ...[
                 const PopupMenuItem(value: 'copy', child: Text('复制选中内容')),
                 if (!ended)
@@ -2250,325 +2301,330 @@ class _TerminalPaneState extends State<TerminalPane> {
                             onHover: _hoverPath,
                             onExit: (_) => _clearHoverPath(),
                             child: Listener(
-                            onPointerDown: _beginSelectionDrag,
-                            onPointerMove: _moveSelectionDrag,
-                            onPointerUp: (event) {
-                              _endSelectionDrag();
-                              _openLinkAt(event);
-                            },
-                            onPointerCancel: (_) => _endSelectionDrag(),
-                            child: NotificationListener<ScrollNotification>(
-                              onNotification: (_) {
-                                _linkRepaint.value++;
-                                return false;
+                              onPointerDown: _beginSelectionDrag,
+                              onPointerMove: _moveSelectionDrag,
+                              onPointerUp: (event) {
+                                _endSelectionDrag();
+                                _openLinkAt(event);
                               },
-                              child: Stack(
-                                children: [
-                                  TerminalView(
-                                    key: _terminalViewKey,
-                                    padding: EdgeInsets.fromLTRB(
-                                      12,
-                                      12,
-                                      12,
-                                      12 +
-                                          terminalAppearance.bottomPadding
-                                              .toDouble(),
-                                    ),
-                                    cursorType: switch (terminalAppearance
-                                        .cursorStyle) {
-                                      'underline' =>
-                                        TerminalCursorType.underline,
-                                      'verticalBar' =>
-                                        TerminalCursorType.verticalBar,
-                                      _ => TerminalCursorType.block,
-                                    },
-                                    deleteDetection:
-                                        Theme.of(context).platform ==
-                                            TargetPlatform.iOS ||
-                                        Theme.of(context).platform ==
-                                            TargetPlatform.android,
-                                    widget.session.terminal,
-                                    theme: terminalAppearance.activeTheme,
-                                    controller: controller,
-                                    scrollController: _terminalScroll,
-                                    focusNode: focus,
-                                    onKeyEvent: (_, event) {
-                                      if (event is KeyDownEvent &&
-                                          widget.onShortcut != null) {
-                                        final keyboard =
-                                            HardwareKeyboard.instance;
-                                        final apple =
-                                            Theme.of(context).platform ==
-                                                TargetPlatform.macOS ||
-                                            Theme.of(context).platform ==
-                                                TargetPlatform.iOS;
-                                        final primary = apple
-                                            ? keyboard.isMetaPressed
-                                            : keyboard.isControlPressed &&
-                                                  keyboard.isShiftPressed;
-                                        if (event.logicalKey ==
-                                            LogicalKeyboardKey.f11) {
-                                          widget.onShortcut!('focus', null);
-                                          return KeyEventResult.handled;
-                                        }
-                                        final customAction =
-                                            shortcutSettings.match(
-                                              keyId:
-                                                  event.logicalKey.keyId,
-                                              metaPressed:
-                                                  keyboard.isMetaPressed,
-                                              controlPressed:
-                                                  keyboard.isControlPressed,
-                                              shiftPressed:
-                                                  keyboard.isShiftPressed,
-                                              altPressed:
-                                                  keyboard.isAltPressed,
-                                            );
-                                        if (customAction != null) {
-                                          if (customAction == 'search') {
-                                            unawaited(searchHistory());
-                                          } else if (customAction ==
-                                              'snippets') {
-                                            unawaited(openSnippets());
-                                          } else if (customAction ==
-                                              'files') {
-                                            widget.onOpenFiles?.call();
-                                          } else if (customAction ==
-                                              'clear') {
-                                            widget.session.terminal
-                                                .eraseDisplay();
-                                            widget.session.terminal
-                                                .eraseScrollbackOnly();
-                                          } else if (customAction ==
-                                              'zoom-in') {
-                                            unawaited(_zoom(1));
-                                          } else if (customAction ==
-                                              'zoom-out') {
-                                            unawaited(_zoom(-1));
-                                          } else if (customAction ==
-                                              'zoom-reset') {
-                                            unawaited(_zoom(0));
-                                          } else {
-                                            widget.onShortcut!(
-                                              customAction,
-                                              null,
-                                            );
+                              onPointerCancel: (_) => _endSelectionDrag(),
+                              child: NotificationListener<ScrollNotification>(
+                                onNotification: (_) {
+                                  _linkRepaint.value++;
+                                  return false;
+                                },
+                                child: Stack(
+                                  children: [
+                                    TerminalView(
+                                      key: _terminalViewKey,
+                                      padding: EdgeInsets.fromLTRB(
+                                        12,
+                                        12,
+                                        12,
+                                        12 +
+                                            terminalAppearance.bottomPadding
+                                                .toDouble(),
+                                      ),
+                                      cursorType: switch (terminalAppearance
+                                          .cursorStyle) {
+                                        'underline' =>
+                                          TerminalCursorType.underline,
+                                        'verticalBar' =>
+                                          TerminalCursorType.verticalBar,
+                                        _ => TerminalCursorType.block,
+                                      },
+                                      deleteDetection:
+                                          Theme.of(context).platform ==
+                                              TargetPlatform.iOS ||
+                                          Theme.of(context).platform ==
+                                              TargetPlatform.android,
+                                      widget.session.terminal,
+                                      theme: terminalAppearance.activeTheme,
+                                      controller: controller,
+                                      scrollController: _terminalScroll,
+                                      focusNode: focus,
+                                      onKeyEvent: (_, event) {
+                                        if (event is KeyDownEvent &&
+                                            widget.onShortcut != null) {
+                                          final keyboard =
+                                              HardwareKeyboard.instance;
+                                          final apple =
+                                              Theme.of(context).platform ==
+                                                  TargetPlatform.macOS ||
+                                              Theme.of(context).platform ==
+                                                  TargetPlatform.iOS;
+                                          final primary = apple
+                                              ? keyboard.isMetaPressed
+                                              : keyboard.isControlPressed &&
+                                                    keyboard.isShiftPressed;
+                                          if (event.logicalKey ==
+                                              LogicalKeyboardKey.f11) {
+                                            widget.onShortcut!('focus', null);
+                                            return KeyEventResult.handled;
                                           }
-                                          return KeyEventResult.handled;
+                                          final customAction = shortcutSettings
+                                              .match(
+                                                keyId: event.logicalKey.keyId,
+                                                metaPressed:
+                                                    keyboard.isMetaPressed,
+                                                controlPressed:
+                                                    keyboard.isControlPressed,
+                                                shiftPressed:
+                                                    keyboard.isShiftPressed,
+                                                altPressed:
+                                                    keyboard.isAltPressed,
+                                              );
+                                          if (customAction != null) {
+                                            if (customAction == 'search') {
+                                              unawaited(searchHistory());
+                                            } else if (customAction ==
+                                                'snippets') {
+                                              unawaited(openSnippets());
+                                            } else if (customAction ==
+                                                'files') {
+                                              widget.onOpenFiles?.call();
+                                            } else if (customAction ==
+                                                'clear') {
+                                              widget.session.terminal
+                                                  .eraseDisplay();
+                                              widget.session.terminal
+                                                  .eraseScrollbackOnly();
+                                            } else if (customAction ==
+                                                'zoom-in') {
+                                              unawaited(_zoom(1));
+                                            } else if (customAction ==
+                                                'zoom-out') {
+                                              unawaited(_zoom(-1));
+                                            } else if (customAction ==
+                                                'zoom-reset') {
+                                              unawaited(_zoom(0));
+                                            } else {
+                                              widget.onShortcut!(
+                                                customAction,
+                                                null,
+                                              );
+                                            }
+                                            return KeyEventResult.handled;
+                                          }
+                                          if (primary) {
+                                            final key = event.logicalKey;
+                                            const digits = [
+                                              LogicalKeyboardKey.digit1,
+                                              LogicalKeyboardKey.digit2,
+                                              LogicalKeyboardKey.digit3,
+                                              LogicalKeyboardKey.digit4,
+                                              LogicalKeyboardKey.digit5,
+                                              LogicalKeyboardKey.digit6,
+                                              LogicalKeyboardKey.digit7,
+                                              LogicalKeyboardKey.digit8,
+                                              LogicalKeyboardKey.digit9,
+                                            ];
+                                            final index = digits.indexOf(key);
+                                            if (index >= 0) {
+                                              widget.onShortcut!(
+                                                'favorite',
+                                                index,
+                                              );
+                                              return KeyEventResult.handled;
+                                            }
+                                          }
                                         }
-                                        if (primary) {
-                                          final key = event.logicalKey;
-                                          const digits = [
-                                            LogicalKeyboardKey.digit1,
-                                            LogicalKeyboardKey.digit2,
-                                            LogicalKeyboardKey.digit3,
-                                            LogicalKeyboardKey.digit4,
-                                            LogicalKeyboardKey.digit5,
-                                            LogicalKeyboardKey.digit6,
-                                            LogicalKeyboardKey.digit7,
-                                            LogicalKeyboardKey.digit8,
-                                            LogicalKeyboardKey.digit9,
-                                          ];
-                                          final index = digits.indexOf(key);
-                                          if (index >= 0) {
-                                            widget.onShortcut!('favorite', index);
+                                        if (event is KeyDownEvent &&
+                                            HardwareKeyboard
+                                                .instance
+                                                .isMetaPressed) {
+                                          if (event.logicalKey ==
+                                              LogicalKeyboardKey.keyV) {
+                                            unawaited(paste());
+                                            return KeyEventResult.handled;
+                                          }
+                                          if (event.logicalKey ==
+                                              LogicalKeyboardKey.keyC) {
+                                            unawaited(copy());
                                             return KeyEventResult.handled;
                                           }
                                         }
-                                      }
-                                      if (event is KeyDownEvent &&
-                                          HardwareKeyboard
-                                              .instance
-                                              .isMetaPressed) {
-                                        if (event.logicalKey ==
-                                            LogicalKeyboardKey.keyV) {
-                                          unawaited(paste());
-                                          return KeyEventResult.handled;
+                                        return KeyEventResult.ignored;
+                                      },
+                                      autofocus: false,
+                                      readOnly: ended,
+                                      hardwareKeyboardOnly:
+                                          Theme.of(context).platform ==
+                                              TargetPlatform.windows &&
+                                          pluginSettings.windowsHardwareInput,
+                                      cursorVisible:
+                                          _cursorVisible ||
+                                          !terminalAppearance.cursorBlink,
+                                      textStyle: TerminalStyle(
+                                        fontSize: terminalAppearance.fontSize
+                                            .toDouble(),
+                                        height: terminalAppearance.lineHeight,
+                                        fontWeight: terminalAppearance
+                                            .terminalFontWeight,
+                                        fontFamily: _terminalFontFamily,
+                                        fontFamilyFallback:
+                                            _terminalFontFallback,
+                                      ),
+                                      onSecondaryTapDown: (details, _) async {
+                                        _dismissSelectionMenu();
+                                        if (pluginSettings.rightClickPaste) {
+                                          await paste();
+                                          return;
                                         }
-                                        if (event.logicalKey ==
-                                            LogicalKeyboardKey.keyC) {
-                                          unawaited(copy());
-                                          return KeyEventResult.handled;
-                                        }
-                                      }
-                                      return KeyEventResult.ignored;
-                                    },
-                                    autofocus: false,
-                                    readOnly: ended,
-                                    hardwareKeyboardOnly:
-                                        Theme.of(context).platform ==
-                                            TargetPlatform.windows &&
-                                        pluginSettings.windowsHardwareInput,
-                                    cursorVisible:
-                                        _cursorVisible ||
-                                        !terminalAppearance.cursorBlink,
-                                    textStyle: TerminalStyle(
-                                      fontSize: terminalAppearance.fontSize
-                                          .toDouble(),
-                                      height: terminalAppearance.lineHeight,
-                                      fontWeight:
-                                          terminalAppearance.terminalFontWeight,
-                                      fontFamily: _terminalFontFamily,
-                                      fontFamilyFallback: _terminalFontFallback,
-                                    ),
-                                    onSecondaryTapDown: (details, _) async {
-                                      _dismissSelectionMenu();
-                                      if (pluginSettings.rightClickPaste) {
-                                        await paste();
-                                        return;
-                                      }
-                                      final selection = controller.selection;
-                                      final selectedTerminalText =
-                                          selection == null
-                                          ? ''
-                                          : widget.session.terminal.buffer
-                                                .getText(selection)
-                                                .trim();
-                                      final canFormatJson =
-                                          pluginSettings.jsonFormatter &&
-                                          isJsonText(selectedTerminalText);
-                                      final canLookupIp =
-                                          pluginSettings.ipLookup &&
-                                          isIpv4(selectedTerminalText);
-                                      _contextMenuOpen = true;
-                                      final selected = await showMenu<String>(
-                                        context: context,
-                                        position: RelativeRect.fromLTRB(
-                                          details.globalPosition.dx,
-                                          details.globalPosition.dy,
-                                          details.globalPosition.dx,
-                                          details.globalPosition.dy,
-                                        ),
-                                        items: [
-                                          const PopupMenuItem(
-                                            value: 'copy',
-                                            child: Text('复制'),
+                                        final selection = controller.selection;
+                                        final selectedTerminalText =
+                                            selection == null
+                                            ? ''
+                                            : widget.session.terminal.buffer
+                                                  .getText(selection)
+                                                  .trim();
+                                        final canFormatJson =
+                                            pluginSettings.jsonFormatter &&
+                                            isJsonText(selectedTerminalText);
+                                        final canLookupIp =
+                                            pluginSettings.ipLookup &&
+                                            isIpv4(selectedTerminalText);
+                                        _contextMenuOpen = true;
+                                        final selected = await showMenu<String>(
+                                          context: context,
+                                          position: RelativeRect.fromLTRB(
+                                            details.globalPosition.dx,
+                                            details.globalPosition.dy,
+                                            details.globalPosition.dx,
+                                            details.globalPosition.dy,
                                           ),
-                                          const PopupMenuItem(
-                                            value: 'copy-all',
-                                            child: Text('全选并复制'),
-                                          ),
-                                          if (!ended)
+                                          items: [
                                             const PopupMenuItem(
-                                              value: 'paste',
-                                              child: Text('粘贴'),
-                                            ),
-                                          if (widget.onOpenFiles != null)
-                                            const PopupMenuItem(
-                                              value: 'files',
-                                              child: Text('打开文件面板'),
-                                            ),
-                                          if (canFormatJson)
-                                            const PopupMenuItem(
-                                              value: 'json',
-                                              child: Text('格式化选中 JSON'),
-                                            ),
-                                          if (canLookupIp)
-                                            const PopupMenuItem(
-                                              value: 'ip',
-                                              child: Text('查询选中 IP 归属'),
-                                            ),
-                                          if (pluginSettings.filePreview)
-                                            const PopupMenuItem(
-                                              value: 'preview-file',
-                                              child: Text('预览选中文件'),
-                                            ),
-                                          const PopupMenuItem(
-                                            value: 'open-link',
-                                            child: Text('打开选中链接'),
-                                          ),
-                                          if (pluginSettings.selectionPin)
-                                            const PopupMenuItem(
-                                              value: 'pin',
-                                              child: Text('固定选中命令'),
-                                            ),
-                                          if (widget.snippets != null &&
-                                              pluginSettings.selectionSnippet)
-                                            const PopupMenuItem(
-                                              value: 'save-snippet',
-                                              child: Text('存为命令片段'),
-                                            ),
-                                          if (pluginSettings.selectionShare) ...[
-                                            const PopupMenuItem(
-                                              value: 'share-image',
-                                              child: Text('快速分享终端图片'),
+                                              value: 'copy',
+                                              child: Text('复制'),
                                             ),
                                             const PopupMenuItem(
-                                              value: 'share-image-templates',
-                                              child: Text('分享为图片（模板）'),
+                                              value: 'copy-all',
+                                              child: Text('全选并复制'),
+                                            ),
+                                            if (!ended)
+                                              const PopupMenuItem(
+                                                value: 'paste',
+                                                child: Text('粘贴'),
+                                              ),
+                                            if (widget.onOpenFiles != null)
+                                              const PopupMenuItem(
+                                                value: 'files',
+                                                child: Text('打开文件面板'),
+                                              ),
+                                            if (canFormatJson)
+                                              const PopupMenuItem(
+                                                value: 'json',
+                                                child: Text('格式化选中 JSON'),
+                                              ),
+                                            if (canLookupIp)
+                                              const PopupMenuItem(
+                                                value: 'ip',
+                                                child: Text('查询选中 IP 归属'),
+                                              ),
+                                            if (pluginSettings.filePreview)
+                                              const PopupMenuItem(
+                                                value: 'preview-file',
+                                                child: Text('预览选中文件'),
+                                              ),
+                                            const PopupMenuItem(
+                                              value: 'open-link',
+                                              child: Text('打开选中链接'),
+                                            ),
+                                            if (pluginSettings.selectionPin)
+                                              const PopupMenuItem(
+                                                value: 'pin',
+                                                child: Text('固定选中命令'),
+                                              ),
+                                            if (widget.snippets != null &&
+                                                pluginSettings.selectionSnippet)
+                                              const PopupMenuItem(
+                                                value: 'save-snippet',
+                                                child: Text('存为命令片段'),
+                                              ),
+                                            if (pluginSettings
+                                                .selectionShare) ...[
+                                              const PopupMenuItem(
+                                                value: 'share-image',
+                                                child: Text('快速分享终端图片'),
+                                              ),
+                                              const PopupMenuItem(
+                                                value: 'share-image-templates',
+                                                child: Text('分享为图片（模板）'),
+                                              ),
+                                            ],
+                                            const PopupMenuItem(
+                                              value: 'plugins',
+                                              child: Text('插件设置'),
                                             ),
                                           ],
-                                          const PopupMenuItem(
-                                            value: 'plugins',
-                                            child: Text('插件设置'),
-                                          ),
-                                        ],
-                                      );
-                                      _contextMenuOpen = false;
-                                      if (selected == 'copy') {
-                                        await copy();
-                                      } else if (selected == 'copy-all') {
-                                        await _copyAll();
-                                      } else if (selected == 'paste') {
-                                        await paste();
-                                      } else if (selected == 'files') {
-                                        widget.onOpenFiles?.call();
-                                      } else if (selected == 'json') {
-                                        await formatJson();
-                                      } else if (selected == 'ip') {
-                                        await lookupSelectedIp();
-                                      } else if (selected == 'preview-file') {
-                                        await previewSelectedFile();
-                                      } else if (selected == 'open-link') {
-                                        await openSelectedLink();
-                                      } else if (selected == 'pin') {
-                                        await pinSelection();
-                                      } else if (selected == 'save-snippet') {
-                                        await saveSelectionAsSnippet();
-                                      } else if (selected == 'share-image') {
-                                        await shareImage();
-                                      } else if (selected == 'share-image-templates') {
-                                        await shareImageTemplates();
-                                      } else if (selected == 'plugins') {
-                                        if (!context.mounted) return;
-                                        await showDialog<void>(
-                                          context: context,
-                                          builder: (_) =>
-                                              const PluginSettingsDialog(),
                                         );
-                                      }
-                                    },
-                                  ),
-                                  if (pluginSettings.linkUnderline)
-                                    Positioned.fill(
-                                      child: IgnorePointer(
-                                        child: CustomPaint(
-                                          key: const ValueKey(
-                                            'terminal-link-underlines',
-                                          ),
-                                          painter: _LinkUnderlinePainter(
-                                            terminal: widget.session.terminal,
-                                            render: () => _terminalViewKey
-                                                .currentState
-                                                ?.renderTerminal,
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .primary,
-                                            hoverLine: _hoverPathLine,
-                                            hoverStart: _hoverPathStart,
-                                            hoverEnd: _hoverPathEnd,
-                                            repaint: _linkRepaint,
+                                        _contextMenuOpen = false;
+                                        if (selected == 'copy') {
+                                          await copy();
+                                        } else if (selected == 'copy-all') {
+                                          await _copyAll();
+                                        } else if (selected == 'paste') {
+                                          await paste();
+                                        } else if (selected == 'files') {
+                                          widget.onOpenFiles?.call();
+                                        } else if (selected == 'json') {
+                                          await formatJson();
+                                        } else if (selected == 'ip') {
+                                          await lookupSelectedIp();
+                                        } else if (selected == 'preview-file') {
+                                          await previewSelectedFile();
+                                        } else if (selected == 'open-link') {
+                                          await openSelectedLink();
+                                        } else if (selected == 'pin') {
+                                          await pinSelection();
+                                        } else if (selected == 'save-snippet') {
+                                          await saveSelectionAsSnippet();
+                                        } else if (selected == 'share-image') {
+                                          await shareImage();
+                                        } else if (selected ==
+                                            'share-image-templates') {
+                                          await shareImageTemplates();
+                                        } else if (selected == 'plugins') {
+                                          if (!context.mounted) return;
+                                          await showDialog<void>(
+                                            context: context,
+                                            builder: (_) =>
+                                                const PluginSettingsDialog(),
+                                          );
+                                        }
+                                      },
+                                    ),
+                                    if (pluginSettings.linkUnderline)
+                                      Positioned.fill(
+                                        child: IgnorePointer(
+                                          child: CustomPaint(
+                                            key: const ValueKey(
+                                              'terminal-link-underlines',
+                                            ),
+                                            painter: _LinkUnderlinePainter(
+                                              terminal: widget.session.terminal,
+                                              render: () => _terminalViewKey
+                                                  .currentState
+                                                  ?.renderTerminal,
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .primary,
+                                              hoverLine: _hoverPathLine,
+                                              hoverStart: _hoverPathStart,
+                                              hoverEnd: _hoverPathEnd,
+                                              repaint: _linkRepaint,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
                     ),
                     if (dock)
                       Positioned(
@@ -2636,7 +2692,10 @@ class _TerminalPaneState extends State<TerminalPane> {
                             onPressed: ended
                                 ? null
                                 : () {
-                                    _sendInput('${pin.command}\n', record: true);
+                                    _sendInput(
+                                      '${pin.command}\n',
+                                      record: true,
+                                    );
                                     _focus();
                                   },
                             onDeleted: () => pinnedCommands.unpin(pin),

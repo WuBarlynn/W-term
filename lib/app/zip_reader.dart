@@ -2,9 +2,19 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+const maxZipEntries = 512;
+const maxZipEntryBytes = 64 * 1024 * 1024;
+const maxZipTotalBytes = 128 * 1024 * 1024;
+
 /// Reads the central directory of a ZIP archive. Only stored and deflated
-/// entries are supported, which covers Xshell `.xts` backups.
-Map<String, Uint8List> readZipEntries(Uint8List bytes) {
+/// entries are supported, which covers Xshell `.xts` backups. Budgets are
+/// enforced before each member is decompressed.
+Map<String, Uint8List> readZipEntries(
+  Uint8List bytes, {
+  int maxEntries = maxZipEntries,
+  int maxEntryBytes = maxZipEntryBytes,
+  int maxTotalBytes = maxZipTotalBytes,
+}) {
   final data = ByteData.sublistView(bytes);
   int? directoryOffset, entryCount;
   for (
@@ -22,6 +32,7 @@ Map<String, Uint8List> readZipEntries(Uint8List bytes) {
     throw const FormatException('不是有效的 ZIP/XTS 压缩包');
   }
   final entries = <String, Uint8List>{};
+  var totalBytes = 0;
   var offset = directoryOffset;
   for (var index = 0; index < entryCount; index++) {
     if (offset + 46 > bytes.length ||
@@ -35,6 +46,11 @@ Map<String, Uint8List> readZipEntries(Uint8List bytes) {
     final extraLength = data.getUint16(offset + 30, Endian.little);
     final commentLength = data.getUint16(offset + 32, Endian.little);
     final localOffset = data.getUint32(offset + 42, Endian.little);
+    if (entries.length >= maxEntries ||
+        uncompressed > maxEntryBytes ||
+        totalBytes + uncompressed > maxTotalBytes) {
+      throw const FormatException('压缩包解压量超过预览限制');
+    }
     final nameStart = offset + 46;
     final nameEnd = nameStart + nameLength;
     if (nameEnd > bytes.length) break;
@@ -57,10 +73,12 @@ Map<String, Uint8List> readZipEntries(Uint8List bytes) {
     try {
       if (method == 0) {
         entries[name] = Uint8List.fromList(raw);
+        totalBytes += raw.length;
       } else if (method == 8) {
         final decoded = ZLibDecoder(raw: true).convert(raw);
         if (decoded.length != uncompressed) continue;
         entries[name] = Uint8List.fromList(decoded);
+        totalBytes += decoded.length;
       }
     } catch (_) {
       // A damaged member must not hide the remaining sessions.

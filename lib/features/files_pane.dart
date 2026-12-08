@@ -31,6 +31,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../app/office_preview.dart';
+import '../app/preview_policy.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
@@ -284,7 +285,9 @@ class FilesPaneState extends State<FilesPane> {
               'download-${DateTime.now().microsecondsSinceEpoch}-$index';
           final total = entry.size;
           var polling = false;
-          final timer = Timer.periodic(const Duration(milliseconds: 200), (_) async {
+          final timer = Timer.periodic(const Duration(milliseconds: 200), (
+            _,
+          ) async {
             if (polling) return;
             polling = true;
             try {
@@ -559,9 +562,8 @@ class FilesPaneState extends State<FilesPane> {
   }) async {
     if (listing == null || busy || files.isEmpty) return;
     if (retryBatch == null && uploadQueue.running) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先等待当前上传队列完成')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请先等待当前上传队列完成')));
       return;
     }
     final directory = retryBatch?.destination ?? destination ?? listing!.path;
@@ -657,7 +659,9 @@ class FilesPaneState extends State<FilesPane> {
             throw const FormatException('无效的文件名');
           }
           if (mounted) {
-            setState(() => activity = '上传 $name（${index + 1}/${files.length}）…');
+            setState(
+              () => activity = '上传 $name（${index + 1}/${files.length}）…',
+            );
           }
           if (Platform.isMacOS && bookmark != null && bookmark.isNotEmpty) {
             scoped = await DesktopDrop.instance
@@ -709,50 +713,50 @@ class FilesPaneState extends State<FilesPane> {
           );
           var policy = 'reject';
           try {
-          while (mounted) {
-            try {
-              final result = await native.uploadFileWithPolicyProgress(
-                connectionId: widget.connectionId,
-                localPath: local.path,
-                remotePath: '${directory == '/' ? '' : directory}/$relative',
-                policy: policy,
-                operationId: operationId,
-              );
-              uploaded++;
-              batch.complete(
-                index,
-                '${result.remotePath} · ${formatSize(result.bytes)}',
-              );
-              if (mounted) {
-                setState(
-                  () => activity =
-                      '已上传 ${result.remotePath.split('/').last} · ${formatSize(result.bytes)}',
+            while (mounted) {
+              try {
+                final result = await native.uploadFileWithPolicyProgress(
+                  connectionId: widget.connectionId,
+                  localPath: local.path,
+                  remotePath: '${directory == '/' ? '' : directory}/$relative',
+                  policy: policy,
+                  operationId: operationId,
                 );
-              }
-              break;
-            } catch (e) {
-              if (policy != 'reject' ||
-                  !e.toString().contains('Destination already exists') ||
-                  !mounted) {
-                rethrow;
-              }
-              final choice = await conflictDecisions.resolve(
-                () => chooseUploadConflict(context, relative),
-              );
-              if (choice == null) {
-                cancelled = true;
-                batch.cancelCurrent(index);
-                batch.cancelRemaining();
+                uploaded++;
+                batch.complete(
+                  index,
+                  '${result.remotePath} · ${formatSize(result.bytes)}',
+                );
+                if (mounted) {
+                  setState(
+                    () => activity =
+                        '已上传 ${result.remotePath.split('/').last} · ${formatSize(result.bytes)}',
+                  );
+                }
                 break;
+              } catch (e) {
+                if (policy != 'reject' ||
+                    !e.toString().contains('Destination already exists') ||
+                    !mounted) {
+                  rethrow;
+                }
+                final choice = await conflictDecisions.resolve(
+                  () => chooseUploadConflict(context, relative),
+                );
+                if (choice == null) {
+                  cancelled = true;
+                  batch.cancelCurrent(index);
+                  batch.cancelRemaining();
+                  break;
+                }
+                if (choice == 'skip') {
+                  batch.skip(index);
+                  skipped++;
+                  break;
+                }
+                policy = choice;
               }
-              if (choice == 'skip') {
-                batch.skip(index);
-                skipped++;
-                break;
-              }
-              policy = choice;
             }
-          }
           } finally {
             progressTimer.cancel();
           }
@@ -925,11 +929,38 @@ class FilesPaneState extends State<FilesPane> {
     }
   }
 
+  Future<bool> _confirmLargePreview(String name, int size) async {
+    if (!previewNeedsConfirmation(size)) return true;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('预览较大文件？'),
+        content: Text(
+          '$name 大小为 ${formatSize(size)}，超过 5 MB。预览会下载到临时目录，'
+          '可能占用网络和磁盘空间。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('继续预览'),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
   Future<void> previewImage(native.RemoteEntry entry) async {
-    if (entry.size > 50 * 1024 * 1024) {
+    if (entry.size > maxImagePreviewBytes) {
       setState(() => error = '图片超过 50 MB，请先下载到本地再打开');
       return;
     }
+    if (!await _confirmLargePreview(entry.name, entry.size)) return;
+    if (!mounted) return;
     Directory? temporary;
     setState(() {
       busy = true;
@@ -947,6 +978,9 @@ class FilesPaneState extends State<FilesPane> {
         remotePath: entry.path,
         localPath: local,
       );
+      if (await File(local).length() > maxImagePreviewBytes) {
+        throw StateError('图片超过 50 MB，请先下载到本地再打开');
+      }
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -971,6 +1005,8 @@ class FilesPaneState extends State<FilesPane> {
       }
       return;
     }
+    if (!await _confirmLargePreview(entry.name, entry.size)) return;
+    if (!mounted) return;
     Directory? temporary;
     setState(() {
       busy = true;
@@ -985,6 +1021,9 @@ class FilesPaneState extends State<FilesPane> {
         remotePath: entry.path,
         localPath: local,
       );
+      if (await File(local).length() > maxOfficePreviewBytes) {
+        throw StateError('Office 文件超过 50 MB，请先下载到本地再打开');
+      }
       final text = officePreviewText(
         entry.name,
         await File(local).readAsBytes(),
@@ -1036,6 +1075,9 @@ class FilesPaneState extends State<FilesPane> {
         remotePath: entry.path,
         localPath: local,
       );
+      if (await File(local).length() > maxInlinePdfBytes) {
+        throw StateError('PDF 超过 100 MB，请先下载到本地再打开');
+      }
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -1366,7 +1408,10 @@ class FilesPaneState extends State<FilesPane> {
                       ),
                     ),
                     ListenableBuilder(
-                      listenable: Listenable.merge([uploadQueue, downloadQueue]),
+                      listenable: Listenable.merge([
+                        uploadQueue,
+                        downloadQueue,
+                      ]),
                       builder: (context, _) {
                         if (uploadQueue.batch == null &&
                             downloadQueue.batch == null &&
@@ -1726,7 +1771,7 @@ class _FilePreviewDialogState extends State<_FilePreviewDialog> {
   }
 }
 
-const maxInlinePdfBytes = 100 * 1024 * 1024;
+const maxInlinePdfBytes = maxInlinePdfPreviewBytes;
 
 bool isPdfPreviewName(String name) => name.toLowerCase().endsWith('.pdf');
 

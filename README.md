@@ -2,7 +2,7 @@
 
 W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持 macOS、iOS / iPadOS 与 Windows。界面使用 Flutter，连接、认证、终端流、传输与本地保险库由 Rust 核心处理。
 
-当前版本：**1.0.79 (132)**。
+当前版本：**1.1.0 (133)**。
 
 ## 功能
 
@@ -74,6 +74,8 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 
 ### 安全与同步
 
+- 命令历史不记录手动输入与密码提示；仅记录应用明确发送的命令，使用系统安全存储密钥进行 AES-GCM 加密，旧明文历史需选择迁移或删除。
+- AI 自动执行仅限参数受限的诊断命令；终端上下文、用户问题与工具输出在发送模型前遮蔽可识别凭据/私钥/Token，并提供上下文预览与完全访问风险提示。
 - SQLCipher 加密保险库，主密码解锁，支持 Touch ID / Face ID / Windows Hello 快速解锁与启动自动解锁开关。
 - 加密身份、主机、片段与文件夹统一存储。
 - 本机自动加密备份与手动导出 / 恢复。
@@ -84,7 +86,8 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - macOS：自签名 Release、DMG。
 - iOS / iPadOS：未签名 IPA。
 - Windows：Inno Setup 安装程序与便携包，静默安装 / 卸载。
-- 桌面端 GitHub Release 更新检查。
+- 桌面端 GitHub Release 更新检查；macOS 按运行架构选择 ARM64/Intel 包。
+- Release 门禁校验同一提交的三端产物、版本、DMG 架构、附件结构与 SHA256。
 - Windows 界面使用微软雅黑，终端与代码区域使用等宽字体回退链。
 - MIT License。
 

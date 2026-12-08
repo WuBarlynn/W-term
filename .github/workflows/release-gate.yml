@@ -1,0 +1,122 @@
+name: Release gate
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to publish
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Wait for Apple and Windows builds on the same commit
+        id: builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse "$TAG^{commit}")"
+          apple=""
+          windows=""
+          for attempt in $(seq 1 80); do
+            data="$(gh run list --commit "$sha" --limit 100 \
+              --json databaseId,name,status,conclusion,headBranch,event)"
+            states="$(printf '%s' "$data" | jq -r \
+              --arg tag "$TAG" \
+              '.[] | select(.headBranch == $tag and .event == "push" and
+                (.name == "Apple release" or .name == "Windows preview")) |
+                "\(.name):\(.status):\(.conclusion // "")"')"
+            if printf '%s\n' "$states" | grep -Eq \
+              ':(failure|cancelled|timed_out|skipped|startup_failure)$'; then
+              printf 'A required build failed:\n%s\n' "$states" >&2
+              exit 1
+            fi
+            apple="$(printf '%s' "$data" | jq -r \
+              --arg tag "$TAG" \
+              '[.[] | select(.headBranch == $tag and .event == "push" and
+                .name == "Apple release" and .status == "completed" and
+                .conclusion == "success")][0].databaseId // empty')"
+            windows="$(printf '%s' "$data" | jq -r \
+              --arg tag "$TAG" \
+              '[.[] | select(.headBranch == $tag and .event == "push" and
+                .name == "Windows preview" and .status == "completed" and
+                .conclusion == "success")][0].databaseId // empty')"
+            if [[ -n "$apple" && -n "$windows" ]]; then
+              break
+            fi
+            printf 'Waiting for builds (%s/80)…\n' "$attempt"
+            sleep 30
+          done
+          if [[ -z "$apple" || -z "$windows" ]]; then
+            printf 'Timed out waiting for platform builds.\n' >&2
+            exit 1
+          fi
+          printf 'apple=%s\nwindows=%s\n' "$apple" "$windows" >> "$GITHUB_OUTPUT"
+
+      - name: Download platform artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p stage/apple stage/windows
+          gh run download "${{ steps.builds.outputs.apple }}" \
+            --name wterm-apple-release --dir stage/apple
+          gh run download "${{ steps.builds.outputs.windows }}" \
+            --name wterm-windows-release --dir stage/windows
+
+      - name: Assemble, verify and checksum
+        id: assemble
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw="$(grep '^version:' pubspec.yaml | awk '{print $2}')"
+          version="${raw%%+*}"
+          build="${raw##*+}"
+          if [[ "v$version" != "$TAG" ]]; then
+            printf 'Tag %s does not match pubspec %s\n' "$TAG" "$version" >&2
+            exit 1
+          fi
+          release="$PWD/release"
+          mkdir -p "$release"
+          cp stage/apple/macos/*.dmg "$release/"
+          cp stage/apple/ios/*.ipa "$release/"
+          cp stage/windows/installer/*.exe "$release/"
+          (
+            cd stage/windows/x64/runner/Release
+            zip -qr "$release/wterm-windows-$version-$build-portable.zip" .
+          )
+          bash scripts/verify-release-artifacts.sh "$version" "$build" "$release"
+          printf 'version=%s\nbuild=%s\n' "$version" "$build" >> "$GITHUB_OUTPUT"
+
+      - name: Publish verified release
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ steps.assemble.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
+            if [[ "$draft" != "true" ]]; then
+              printf 'Release %s is already published; refusing to overwrite.\n' "$TAG" >&2
+              exit 1
+            fi
+          else
+            gh release create "$TAG" --draft --title "W Term $version" --generate-notes
+          fi
+          gh release upload "$TAG" release/* --clobber
+          gh release edit "$TAG" --draft=false --latest
+          gh release view "$TAG" --json url,assets --template '{{.url}}{{"\n"}}{{range .assets}}{{.name}} {{.size}}{{"\n"}}{{end}}'

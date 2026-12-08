@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/office_preview.dart';
+import 'package:wterm/app/zip_reader.dart';
 
 List<int> u16(int value) => [value & 0xff, (value >> 8) & 0xff];
 List<int> u32(int value) => [
@@ -103,6 +104,19 @@ void main() {
     expect(text.indexOf('First'), lessThan(text.indexOf('Second')));
     expect(text, contains('--- 幻灯片 1 ---'));
     expect(text, contains('--- 幻灯片 2 ---'));
+  });
+
+  test('zip budgets stop oversized or too many members before extraction', () {
+    final bytes = storedZip({'a.txt': 'aaaa', 'b.txt': 'bbbb'});
+    expect(() => readZipEntries(bytes, maxEntries: 1), throwsFormatException);
+    expect(
+      () => readZipEntries(bytes, maxEntryBytes: 1),
+      throwsFormatException,
+    );
+    expect(
+      () => readZipEntries(bytes, maxTotalBytes: 5),
+      throwsFormatException,
+    );
   });
 
   test('legacy Office files are not claimed by the inline preview', () {

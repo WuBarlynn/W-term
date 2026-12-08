@@ -7,6 +7,7 @@ import 'connection_route.dart';
 import 'forward_store.dart';
 import 'plugins.dart';
 import 'terminal_session.dart';
+import 'temporary_directory.dart';
 import 'terminal_appearance.dart';
 import 'command_history.dart';
 import 'update_checker.dart';
@@ -137,6 +138,7 @@ class _WorkspaceState extends State<Workspace>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_loadCommandHistory());
+    unawaited(pruneStalePreviewFiles());
     unawaited(_loadFavorites());
     if (hostStore is VaultMaintenance) {
       unawaited(autoBackup.ensureRecent(hostStore as VaultMaintenance));
