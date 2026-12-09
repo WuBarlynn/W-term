@@ -17,6 +17,7 @@ class MainFlutterWindow: NSWindow {
   private weak var mainFlutterController: FlutterViewController?
   private var windowChannel: FlutterMethodChannel?
   private var trafficOverlay: NSView?
+  private var trafficButtonHost: NSWindow?
   private var fullScreenObservers: [NSObjectProtocol] = []
   private var dragMonitor: Any?
   private var windowDragActive = false
@@ -160,52 +161,71 @@ class MainFlutterWindow: NSWindow {
     configureTitlebar()
   }
 
-  /// Hide the native titlebar drag area but keep the real traffic lights by
-  /// hosting them in a small overlay above the Flutter view.
+  /// Borderless window: no native titlebar drag region, with AppKit traffic
+  /// lights drawn in an overlay above Flutter.
   private func configureTitlebar() {
     titleVisibility = .hidden
     titlebarAppearsTransparent = true
-    styleMask.insert(.fullSizeContentView)
     isOpaque = false
     hasShadow = true
     isMovableByWindowBackground = false
+    styleMask.remove(.titled)
+    styleMask.insert([.resizable, .miniaturizable, .closable, .fullSizeContentView])
+    collectionBehavior.insert(.fullScreenPrimary)
+    backgroundColor = .clear
+    if let content = contentView {
+      content.wantsLayer = true
+      content.layer?.cornerRadius = 10
+      content.layer?.masksToBounds = true
 
-    guard let close = standardWindowButton(.closeButton),
-          let minimize = standardWindowButton(.miniaturizeButton),
-          let zoom = standardWindowButton(.zoomButton),
-          let titlebar = close.superview?.superview,
-          let content = contentView else {
-      return
-    }
-    titlebar.isHidden = true
+      let host = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        backing: .buffered,
+        defer: false)
+      host.isReleasedWhenClosed = false
+      trafficButtonHost = host
 
-    let overlay = NSView(
-      frame: NSRect(x: 0, y: content.bounds.height - 28, width: 70, height: 28))
-    overlay.autoresizingMask = [.minYMargin]
-    overlay.wantsLayer = true
-    overlay.layer?.backgroundColor = NSColor.clear.cgColor
-    overlay.layer?.zPosition = 1000
-    content.addSubview(overlay, positioned: .above, relativeTo: nil)
-    trafficOverlay = overlay
+      guard let close = host.standardWindowButton(.closeButton),
+            let minimize = host.standardWindowButton(.miniaturizeButton),
+            let zoom = host.standardWindowButton(.zoomButton) else {
+        return
+      }
 
-    for (index, button) in [close, minimize, zoom].enumerated() {
-      button.removeFromSuperview()
-      button.frame = NSRect(
-        x: 7 + CGFloat(index) * 20,
-        y: 6,
-        width: 14,
-        height: 16)
-      button.autoresizingMask = []
-      button.isHidden = false
-      overlay.addSubview(button)
-    }
+      let lights = NSView(frame: .zero)
+      lights.translatesAutoresizingMaskIntoConstraints = false
+      lights.wantsLayer = true
+      lights.layer?.zPosition = 1000
+      content.addSubview(lights, positioned: .above, relativeTo: nil)
+      NSLayoutConstraint.activate([
+        lights.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+        lights.topAnchor.constraint(equalTo: content.topAnchor),
+        lights.widthAnchor.constraint(equalToConstant: 70),
+        lights.heightAnchor.constraint(equalToConstant: 28),
+      ])
+      trafficOverlay = lights
 
-    // Flutter can add its rendering surface after this method runs. Re-assert
-    // the native overlay above that surface once the first layout settles.
-    DispatchQueue.main.async { [weak self, weak content] in
-      guard let self, let content, self.trafficOverlay === overlay else { return }
-      content.addSubview(overlay, positioned: .above, relativeTo: nil)
-      overlay.layer?.zPosition = 1000
+      for (index, button) in [close, minimize, zoom].enumerated() {
+        button.removeFromSuperview()
+        button.frame = NSRect(
+          x: 7 + CGFloat(index) * 20,
+          y: 6,
+          width: 14,
+          height: 16)
+        button.autoresizingMask = []
+        button.target = self
+        button.action = index == 0
+          ? #selector(NSWindow.performClose(_:))
+          : index == 1
+          ? #selector(NSWindow.miniaturize(_:))
+          : #selector(NSWindow.toggleFullScreen(_:))
+        lights.addSubview(button)
+      }
+      DispatchQueue.main.async { [weak self, weak content] in
+        guard let self, let content, self.trafficOverlay != nil else { return }
+        content.addSubview(lights, positioned: .above, relativeTo: nil)
+        lights.layer?.zPosition = 1000
+      }
     }
 
     let center = NotificationCenter.default
@@ -216,6 +236,7 @@ class MainFlutterWindow: NSWindow {
         queue: .main
       ) { [weak self] _ in
         self?.trafficOverlay?.isHidden = true
+        self?.contentView?.layer?.cornerRadius = 0
       })
     fullScreenObservers.append(
       center.addObserver(
@@ -224,11 +245,20 @@ class MainFlutterWindow: NSWindow {
         queue: .main
       ) { [weak self] _ in
         self?.trafficOverlay?.isHidden = false
+        self?.contentView?.layer?.cornerRadius = 10
         self?.bringTrafficOverlayToFront()
       })
     fullScreenObservers.append(
       center.addObserver(
         forName: NSWindow.didBecomeKeyNotification,
+        object: self,
+        queue: .main
+      ) { [weak self] _ in
+        self?.bringTrafficOverlayToFront()
+      })
+    fullScreenObservers.append(
+      center.addObserver(
+        forName: NSWindow.didResignKeyNotification,
         object: self,
         queue: .main
       ) { [weak self] _ in
