@@ -62,6 +62,8 @@ class FilesPane extends StatefulWidget {
 class FilesPaneState extends State<FilesPane> {
   native.DirectoryListing? listing;
   String? error;
+  VoidCallback? _retry;
+  String? _retryError;
   bool busy = false, dragging = false;
   String activity = '';
   bool scanningFolder = false, cancelFolderScan = false;
@@ -386,6 +388,8 @@ class FilesPaneState extends State<FilesPane> {
     setState(() {
       busy = true;
       error = null;
+      _retry = null;
+      _retryError = null;
       activity = '读取目录…';
     });
     try {
@@ -402,8 +406,11 @@ class FilesPaneState extends State<FilesPane> {
       }
     } catch (e) {
       if (mounted) {
+        final message = userFacingError(e);
         setState(() {
-          error = userFacingError(e);
+          error = message;
+          _retryError = message;
+          _retry = () => load(target);
           if (listing != null) path.text = listing!.path;
         });
       }
@@ -452,6 +459,20 @@ class FilesPaneState extends State<FilesPane> {
 
   String remote(String name) =>
       '${listing!.path == '/' ? '' : listing!.path}/$name';
+
+  Widget _headerIcon({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback? onPressed,
+    Color? color,
+  }) => IconButton(
+    tooltip: tooltip,
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+    onPressed: onPressed,
+    icon: Icon(icon, size: 18, color: color),
+  );
   Future<void> upload() async {
     if (listing == null || busy) return;
     final destination = listing!.path;
@@ -952,6 +973,8 @@ class FilesPaneState extends State<FilesPane> {
   }
 
   Future<void> preview(native.RemoteEntry entry) async {
+    _retry = null;
+    _retryError = null;
     if (isPdfPreviewName(entry.name)) {
       await previewPdf(entry);
       return;
@@ -1048,7 +1071,14 @@ class FilesPaneState extends State<FilesPane> {
         builder: (_) => ImagePreviewDialog(title: entry.name, path: local),
       );
     } catch (e) {
-      if (mounted) setState(() => error = userFacingError(e));
+      if (mounted) {
+        final message = userFacingError(e);
+        setState(() {
+          error = message;
+          _retryError = message;
+          _retry = () => preview(entry);
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
       if (temporary != null) {
@@ -1104,7 +1134,14 @@ class FilesPaneState extends State<FilesPane> {
         ),
       );
     } catch (e) {
-      if (mounted) setState(() => error = userFacingError(e));
+      if (mounted) {
+        final message = userFacingError(e);
+        setState(() {
+          error = message;
+          _retryError = message;
+          _retry = () => preview(entry);
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
       if (temporary != null) {
@@ -1146,7 +1183,14 @@ class FilesPaneState extends State<FilesPane> {
         builder: (_) => _PdfPreviewDialog(title: entry.name, path: local),
       );
     } catch (e) {
-      if (mounted) setState(() => error = userFacingError(e));
+      if (mounted) {
+        final message = userFacingError(e);
+        setState(() {
+          error = message;
+          _retryError = message;
+          _retry = () => preview(entry);
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
       if (temporary != null) {
@@ -1391,20 +1435,17 @@ class FilesPaneState extends State<FilesPane> {
                 child: Row(
                   children: [
                     if (widget.onCollapse != null)
-                      IconButton(
+                      _headerIcon(
                         tooltip: '收起文件面板',
+                        icon: Icons.keyboard_double_arrow_right,
                         onPressed: widget.onCollapse,
-                        icon: const Icon(
-                          Icons.keyboard_double_arrow_right,
-                          size: 19,
-                        ),
                       ),
-                    IconButton(
+                    _headerIcon(
                       tooltip: '上级目录',
+                      icon: Icons.arrow_upward,
                       onPressed: busy || listing == null
                           ? null
                           : () => load(remote('..')),
-                      icon: const Icon(Icons.arrow_upward, size: 19),
                     ),
                     Expanded(
                       child: TextField(
@@ -1421,41 +1462,35 @@ class FilesPaneState extends State<FilesPane> {
                         onSubmitted: load,
                       ),
                     ),
-                    IconButton(
+                    _headerIcon(
                       tooltip: follow ? '停止跟随终端目录' : '跟随终端目录',
+                      icon: follow ? Icons.link : Icons.link_off,
+                      color: follow
+                          ? Theme.of(context).colorScheme.primary
+                          : null,
                       onPressed: () {
                         setState(() => follow = !follow);
                         final target = widget.followedPath;
                         if (follow && target != null && !busy) load(target);
                       },
-                      icon: Icon(
-                        follow ? Icons.link : Icons.link_off,
-                        size: 19,
-                        color: follow
-                            ? Theme.of(context).colorScheme.primary
-                            : null,
-                      ),
                     ),
-                    IconButton(
+                    _headerIcon(
                       tooltip: selecting ? '取消多选' : '多选文件',
+                      icon: selecting ? Icons.close : Icons.checklist,
+                      color: selecting
+                          ? Theme.of(context).colorScheme.primary
+                          : null,
                       onPressed: busy
                           ? null
                           : () => setState(() {
                               selecting = !selecting;
                               if (!selecting) selected.clear();
                             }),
-                      icon: Icon(
-                        selecting ? Icons.close : Icons.checklist,
-                        size: 19,
-                        color: selecting
-                            ? Theme.of(context).colorScheme.primary
-                            : null,
-                      ),
                     ),
-                    IconButton(
+                    _headerIcon(
                       tooltip: '刷新',
+                      icon: Icons.refresh,
                       onPressed: busy ? null : () => load(path.text),
-                      icon: const Icon(Icons.refresh, size: 19),
                     ),
                   ],
                 ),
@@ -1469,13 +1504,10 @@ class FilesPaneState extends State<FilesPane> {
                       style: Theme.of(context).textTheme.labelMedium,
                     ),
                     const Spacer(),
-                    IconButton(
+                    _headerIcon(
                       tooltip: '新建文件夹',
+                      icon: Icons.create_new_folder_outlined,
                       onPressed: busy || listing == null ? null : mkdir,
-                      icon: const Icon(
-                        Icons.create_new_folder_outlined,
-                        size: 19,
-                      ),
                     ),
                     ListenableBuilder(
                       listenable: Listenable.merge([
@@ -1495,13 +1527,6 @@ class FilesPaneState extends State<FilesPane> {
                             : Icons.playlist_add_check;
                         return PopupMenuButton<String>(
                           tooltip: '传输任务',
-                          icon: Icon(
-                            running,
-                            size: 19,
-                            color: uploadQueue.running || downloadQueue.running
-                                ? Theme.of(context).colorScheme.primary
-                                : null,
-                          ),
                           onSelected: (value) {
                             if (value == 'upload') {
                               showUploadTasks();
@@ -1528,13 +1553,24 @@ class FilesPaneState extends State<FilesPane> {
                                 child: Text('最近下载'),
                               ),
                           ],
+                          child: SizedBox(
+                            width: 30,
+                            height: 30,
+                            child: Icon(
+                              running,
+                              size: 19,
+                              color:
+                                  uploadQueue.running || downloadQueue.running
+                                  ? Theme.of(context).colorScheme.primary
+                                  : null,
+                            ),
+                          ),
                         );
                       },
                     ),
                     PopupMenuButton<String>(
                       tooltip: '上传',
                       enabled: !busy && listing != null,
-                      icon: const Icon(Icons.upload_outlined, size: 19),
                       onSelected: (value) {
                         if (value == 'folder') {
                           uploadFolder();
@@ -1553,6 +1589,11 @@ class FilesPaneState extends State<FilesPane> {
                             child: Text('上传文件夹'),
                           ),
                       ],
+                      child: const SizedBox(
+                        width: 30,
+                        height: 30,
+                        child: Icon(Icons.upload_outlined, size: 19),
+                      ),
                     ),
                   ],
                 ),
@@ -1619,11 +1660,36 @@ class FilesPaneState extends State<FilesPane> {
               if (error != null)
                 Padding(
                   padding: const EdgeInsets.all(12),
-                  child: SelectableText(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 96),
+                          child: SingleChildScrollView(
+                            child: SelectableText(
+                              error!,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_retry != null && _retryError == error)
+                        TextButton.icon(
+                          onPressed: () {
+                            final action = _retry!;
+                            setState(() {
+                              _retry = null;
+                              _retryError = null;
+                            });
+                            action();
+                          },
+                          icon: const Icon(Icons.refresh, size: 16),
+                          label: const Text('重试'),
+                        ),
+                    ],
                   ),
                 ),
               const Divider(height: 1),

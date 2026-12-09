@@ -4,8 +4,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const appVersion = '1.1.13';
-const appBuild = '146';
+const appVersion = '1.1.14';
+const appBuild = '147';
 
 class UpdateAsset {
   final String name, url;
@@ -139,7 +139,9 @@ UpdateInfo? parseUpdateRelease(Map<dynamic, dynamic> value) {
   );
 }
 
-Future<UpdateInfo?> checkForUpdate() async {
+Future<UpdateInfo?> checkForUpdate({
+  void Function(Object error)? onError,
+}) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   try {
     final request = await client.getUrl(
@@ -150,11 +152,14 @@ Future<UpdateInfo?> checkForUpdate() async {
     request.headers.set('Accept', 'application/vnd.github+json');
     request.headers.set('User-Agent', 'W-Term/$appVersion');
     final response = await request.close().timeout(const Duration(seconds: 15));
-    if (response.statusCode != 200) return null;
+    if (response.statusCode != 200) {
+      throw StateError('GitHub 更新服务返回 ${response.statusCode}');
+    }
     final value = jsonDecode(await utf8.decoder.bind(response).join());
-    if (value is! Map) return null;
+    if (value is! Map) throw const FormatException('更新信息格式无效');
     return parseUpdateRelease(value);
-  } catch (_) {
+  } catch (error) {
+    onError?.call(error);
     return null;
   } finally {
     client.close(force: true);

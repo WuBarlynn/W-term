@@ -2124,10 +2124,23 @@ class _WorkspaceState extends State<Workspace>
       message('检查更新仅在桌面端可用；移动端请通过 App Store 更新。');
       return;
     }
-    final info = await checkForUpdate();
+    Object? failure;
+    final info = await checkForUpdate(onError: (error) => failure = error);
     if (!mounted) return;
+    if (info == null && failure != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('检查更新失败：${userFacingError(failure!)}'),
+          action: SnackBarAction(
+            label: '重试',
+            onPressed: () => unawaited(_checkUpdates()),
+          ),
+        ),
+      );
+      return;
+    }
     if (info == null) {
-      message('当前已是最新版本（$appVersion），或暂时无法连接 GitHub 更新服务。');
+      message('当前已是最新版本（$appVersion）。');
       return;
     }
     await _promptUpdate(info);
@@ -2223,7 +2236,21 @@ class _WorkspaceState extends State<Workspace>
           await file.parent
               .delete(recursive: true)
               .catchError((Object _) => file.parent);
-          message('安装包 SHA256 校验失败或缺少校验文件，未打开。请前往发布页手动下载。');
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('安装包 SHA256 校验失败或缺少校验文件，未打开。请前往发布页手动下载。'),
+              action: SnackBarAction(
+                label: '打开发布页',
+                onPressed: () => unawaited(
+                  launchUrl(
+                    Uri.parse(info.url),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
+              ),
+            ),
+          );
           return;
         }
         if (Platform.isMacOS) {
@@ -2253,7 +2280,17 @@ class _WorkspaceState extends State<Workspace>
           exit(0);
         }
       } catch (e) {
-        if (mounted) message('下载更新失败：${userFacingError(e)}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('下载更新失败：${userFacingError(e)}'),
+              action: SnackBarAction(
+                label: '重试',
+                onPressed: () => unawaited(_promptUpdate(info)),
+              ),
+            ),
+          );
+        }
       }
     } else if (choice == 'open') {
       await launchUrl(
