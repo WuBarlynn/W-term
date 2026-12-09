@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'src/rust/frb_generated.dart';
@@ -60,6 +61,18 @@ Future<void> main(List<String> args) async {
         // Keep the native titlebar if the platform rejects the style change.
       }
     }
+  }
+  if (Platform.isMacOS) {
+    const MethodChannel('dev.wterm/window').setMethodCallHandler((call) async {
+      if (call.method != 'requestClose') return null;
+      final handler = appWindowCloseHandler;
+      if (handler != null) {
+        await handler();
+      } else {
+        await windowManager.destroy();
+      }
+      return null;
+    });
   }
   if (Platform.isWindows) {
     try {

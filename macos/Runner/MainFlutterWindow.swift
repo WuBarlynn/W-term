@@ -215,7 +215,7 @@ class MainFlutterWindow: NSWindow {
         button.autoresizingMask = []
         button.target = self
         button.action = index == 0
-          ? #selector(NSWindow.performClose(_:))
+          ? #selector(requestWindowClose(_:))
           : index == 1
           ? #selector(NSWindow.miniaturize(_:))
           : #selector(NSWindow.toggleFullScreen(_:))
@@ -274,6 +274,14 @@ class MainFlutterWindow: NSWindow {
       })
 
     installWindowDragMonitor()
+  }
+
+  @objc private func requestWindowClose(_ sender: Any?) {
+    windowChannel?.invokeMethod("requestClose", arguments: nil)
+  }
+
+  override func performClose(_ sender: Any?) {
+    requestWindowClose(sender)
   }
 
   private func bringTrafficOverlayToFront() {

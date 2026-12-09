@@ -46,6 +46,7 @@ import 'sync_automation.dart';
 import 'deep_links.dart';
 import 'window_bridge.dart';
 import 'window_controls.dart';
+import 'app_keys.dart';
 import 'desktop_tray.dart';
 import '../features/hosts_page.dart';
 
@@ -113,11 +114,13 @@ class _RouteHop {
 
 class _WorkspaceState extends State<Workspace>
     with WidgetsBindingObserver, WindowListener {
+  late final Future<void> Function() _appCloseHandler = _confirmWindowClose;
   late final TrustStore trust = widget.trustStore ?? KeychainTrustStore();
   late final HostStore hostStore = widget.hostStore ?? KeychainHostStore();
   final scaffoldKey = GlobalKey<ScaffoldState>();
   final hostPanelKey = GlobalKey<HostsPageState>();
   bool showIdentities = false, sidebarCollapsed = false, focusMode = false;
+  bool mobileSidebarOpen = false;
   double sidebarWidth = 256;
   int identitiesEpoch = 0;
   final sessions = <_Session>[];
@@ -140,6 +143,7 @@ class _WorkspaceState extends State<Workspace>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    appWindowCloseHandler = _appCloseHandler;
     unawaited(_loadCommandHistory());
     unawaited(pruneStalePreviewFiles());
     unawaited(_loadFavorites());
@@ -220,8 +224,11 @@ class _WorkspaceState extends State<Workspace>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    if (Platform.isWindows || Platform.isLinux) {
+    if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
       windowManager.removeListener(this);
+    }
+    if (appWindowCloseHandler == _appCloseHandler) {
+      appWindowCloseHandler = null;
     }
     shortcutSettings.removeListener(_shortcutsChanged);
     taskMonitor.removeListener(_taskCompleted);
@@ -1029,6 +1036,10 @@ class _WorkspaceState extends State<Workspace>
 
   Future<void> _confirmWindowClose() async {
     if (_allowWindowClose || _closeDialogOpen) return;
+    if (!mounted) {
+      await windowManager.destroy();
+      return;
+    }
     if (sessions.isEmpty) {
       _allowWindowClose = true;
       await windowManager.destroy();
@@ -2957,8 +2968,13 @@ class _WorkspaceState extends State<Workspace>
         ),
       );
 
+  void _closeMobileSidebar() {
+    if (mobileSidebarOpen) setState(() => mobileSidebarOpen = false);
+    scaffoldKey.currentState?.closeDrawer();
+  }
+
   Future<void> sidebarAction(String action, bool drawer) async {
-    if (drawer) scaffoldKey.currentState?.closeDrawer();
+    if (drawer) _closeMobileSidebar();
     switch (action) {
       case 'snippets':
         if (hostStore is SnippetStore) {
@@ -3177,8 +3193,7 @@ class _WorkspaceState extends State<Workspace>
 
   Future<void> _openSettings(bool drawer) async {
     if (drawer) {
-      scaffoldKey.currentState?.closeDrawer();
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      _closeMobileSidebar();
       if (!mounted) return;
     }
     await showDialog<void>(
@@ -3350,7 +3365,19 @@ class _WorkspaceState extends State<Workspace>
                       ),
                     ),
                   ),
-                  if (!drawer)
+                  if (drawer)
+                    IconButton(
+                      tooltip: '关闭菜单',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 32,
+                      ),
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: _closeMobileSidebar,
+                    )
+                  else
                     IconButton(
                       tooltip: '收起主机列表',
                       visualDensity: VisualDensity.compact,
@@ -3395,11 +3422,11 @@ class _WorkspaceState extends State<Workspace>
                       store: hostStore,
                       embedded: true,
                       onConnect: (profile) {
-                        if (drawer) scaffoldKey.currentState?.closeDrawer();
+                        if (drawer) _closeMobileSidebar();
                         connect(profile);
                       },
                       onBatchConnect: (profiles) {
-                        if (drawer) scaffoldKey.currentState?.closeDrawer();
+                        if (drawer) _closeMobileSidebar();
                         unawaited(_queueBatchConnections(profiles));
                       },
                     ),
@@ -3433,7 +3460,7 @@ class _WorkspaceState extends State<Workspace>
                       ),
                       icon: const Icon(Icons.lock_outline, size: 17),
                       onPressed: () {
-                        if (drawer) scaffoldKey.currentState?.closeDrawer();
+                        if (drawer) _closeMobileSidebar();
                         widget.onLock?.call();
                       },
                     ),
@@ -3669,7 +3696,7 @@ class _WorkspaceState extends State<Workspace>
           IconButton(
             tooltip: '主机管理',
             icon: const Icon(Icons.menu, size: 20),
-            onPressed: () => scaffoldKey.currentState?.openDrawer(),
+            onPressed: () => setState(() => mobileSidebarOpen = true),
           ),
         Expanded(
           child: Listener(
@@ -3810,124 +3837,136 @@ class _WorkspaceState extends State<Workspace>
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 760;
-    return CallbackShortcuts(
-      bindings: _shortcutBindings(),
-      child: Scaffold(
-        key: scaffoldKey,
-        drawer: wide
-            ? null
-            : Drawer(width: 292, child: SafeArea(child: sidebar(drawer: true))),
-        body: SafeArea(
-          top: !(Platform.isMacOS || Platform.isWindows),
-          child: Column(
+    return PopScope(
+      canPop: !mobileSidebarOpen,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && mobileSidebarOpen) _closeMobileSidebar();
+      },
+      child: CallbackShortcuts(
+        bindings: _shortcutBindings(),
+        child: Scaffold(
+          key: scaffoldKey,
+          body: Stack(
             children: [
-              if (connecting && !preparing)
-                Material(
-                  color: Theme.of(context).colorScheme.secondaryContainer,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        const SizedBox(
-                          width: 15,
-                          height: 15,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            status,
-                            style: const TextStyle(fontSize: 12),
+              SafeArea(
+                top: !(Platform.isMacOS || Platform.isWindows),
+                child: Column(
+                  children: [
+                    if (connecting && !preparing)
+                      Material(
+                        color: Theme.of(context).colorScheme.secondaryContainer,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              const SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  status,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: cancelConnect,
+                                child: const Text('取消'),
+                              ),
+                            ],
                           ),
                         ),
-                        TextButton(
-                          onPressed: cancelConnect,
-                          child: const Text('取消'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              Expanded(
-                child: Row(
-                  children: [
-                    if (wide && !focusMode) ...[
-                      if (sidebarCollapsed)
-                        _collapsedSidebar()
-                      else ...[
-                        sidebar(width: sidebarWidth),
-                        _sidebarResizeHandle(),
-                      ],
-                    ],
+                      ),
                     Expanded(
-                      child: Column(
+                      child: Row(
                         children: [
-                          if (!focusMode) ...[
-                            sessionBar(wide),
-                            const Divider(height: 1),
+                          if (wide && !focusMode) ...[
+                            if (sidebarCollapsed)
+                              _collapsedSidebar()
+                            else ...[
+                              sidebar(width: sidebarWidth),
+                              _sidebarResizeHandle(),
+                            ],
                           ],
                           Expanded(
-                            child: Stack(
+                            child: Column(
                               children: [
-                                tabs.isEmpty
-                                    ? emptyState()
-                                    : IndexedStack(
-                                        index: selected.clamp(
-                                          0,
-                                          tabs.length - 1,
-                                        ),
-                                        children: [
-                                          for (final tab in tabs) _tabView(tab),
-                                        ],
-                                      ),
-                                if (focusMode)
-                                  Positioned(
-                                    top: 8,
-                                    right: 12,
-                                    child: Tooltip(
-                                      message: '退出聚焦模式（F11）',
-                                      child: Material(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.45,
-                                        ),
-                                        borderRadius: BorderRadius.circular(16),
-                                        child: InkWell(
-                                          borderRadius: BorderRadius.circular(
-                                            16,
-                                          ),
-                                          onTap: () =>
-                                              setState(() => focusMode = false),
-                                          child: const Padding(
-                                            padding: EdgeInsets.symmetric(
-                                              horizontal: 12,
-                                              vertical: 6,
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
+                                if (!focusMode) ...[
+                                  sessionBar(wide),
+                                  const Divider(height: 1),
+                                ],
+                                Expanded(
+                                  child: Stack(
+                                    children: [
+                                      tabs.isEmpty
+                                          ? emptyState()
+                                          : IndexedStack(
+                                              index: selected.clamp(
+                                                0,
+                                                tabs.length - 1,
+                                              ),
                                               children: [
-                                                Icon(
-                                                  Icons.fullscreen_exit,
-                                                  size: 15,
-                                                  color: Colors.white,
-                                                ),
-                                                SizedBox(width: 5),
-                                                Text(
-                                                  '聚焦模式',
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    color: Colors.white,
-                                                  ),
-                                                ),
+                                                for (final tab in tabs)
+                                                  _tabView(tab),
                                               ],
                                             ),
+                                      if (focusMode)
+                                        Positioned(
+                                          top: 8,
+                                          right: 12,
+                                          child: Tooltip(
+                                            message: '退出聚焦模式（F11）',
+                                            child: Material(
+                                              color: Colors.black.withValues(
+                                                alpha: 0.45,
+                                              ),
+                                              borderRadius:
+                                                  BorderRadius.circular(16),
+                                              child: InkWell(
+                                                borderRadius:
+                                                    BorderRadius.circular(16),
+                                                onTap: () => setState(
+                                                  () => focusMode = false,
+                                                ),
+                                                child: const Padding(
+                                                  padding: EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 6,
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Icon(
+                                                        Icons.fullscreen_exit,
+                                                        size: 15,
+                                                        color: Colors.white,
+                                                      ),
+                                                      SizedBox(width: 5),
+                                                      Text(
+                                                        '聚焦模式',
+                                                        style: TextStyle(
+                                                          fontSize: 11,
+                                                          color: Colors.white,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                    ),
+                                    ],
                                   ),
+                                ),
                               ],
                             ),
                           ),
@@ -3937,6 +3976,40 @@ class _WorkspaceState extends State<Workspace>
                   ],
                 ),
               ),
+              if (!wide && mobileSidebarOpen)
+                Positioned.fill(
+                  child: Builder(
+                    builder: (context) {
+                      final width = (MediaQuery.sizeOf(context).width * .86)
+                          .clamp(240.0, 292.0);
+                      return Material(
+                        color: Colors.black54,
+                        child: Row(
+                          children: [
+                            Material(
+                              elevation: 12,
+                              color: Theme.of(context).colorScheme.surface,
+                              child: SizedBox(
+                                width: width,
+                                child: SafeArea(
+                                  right: false,
+                                  child: sidebar(drawer: true, width: width),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _closeMobileSidebar,
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
             ],
           ),
         ),

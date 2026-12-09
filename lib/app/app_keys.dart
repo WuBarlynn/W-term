@@ -8,3 +8,6 @@ final appNavigatorKey = GlobalKey<NavigatorState>(
 final appScaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>(
   debugLabel: 'wterm-root-messenger',
 );
+
+/// Set by the mounted workspace when it can show the close confirmation.
+Future<void> Function()? appWindowCloseHandler;
