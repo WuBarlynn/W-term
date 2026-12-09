@@ -158,8 +158,8 @@ void main() {
       expect(find.text('API Server'), findsOneWidget);
       final strip = find.byKey(const ValueKey('session-bar'));
       expect(tester.getSize(strip).height, 36);
-      expect(tester.getTopLeft(strip).dx, greaterThanOrEqualTo(272));
-      expect(tester.getTopLeft(find.text('API Server')).dx, lessThan(272));
+      expect(tester.getTopLeft(strip).dx, greaterThanOrEqualTo(256));
+      expect(tester.getTopLeft(find.text('API Server')).dx, lessThan(256));
       await tester.tap(find.text('Production'));
       await tester.pumpAndSettle();
       expect(find.text('API Server'), findsNothing);

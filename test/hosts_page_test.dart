@@ -78,6 +78,37 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('host rows stay compact for dense lists', (tester) async {
+    final store = MemoryHosts()
+      ..hosts = [
+        for (var i = 0; i < 20; i++)
+          HostProfile(
+            id: 'h$i',
+            name: 'Server $i',
+            host: 'host$i.example.com',
+            username: 'alice',
+          ),
+      ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 256,
+            height: 620,
+            child: HostsPage(store: store, embedded: true),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final row = tester.getSize(find.byKey(const ValueKey('host-row-h0')));
+    expect(row.height, lessThanOrEqualTo(40));
+    final search = tester.getSize(find.byType(TextField));
+    expect(search.height, lessThanOrEqualTo(36));
+    expect(find.text('20 台主机'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'failed mutation retains visible data; failed read disables writes',
     (tester) async {

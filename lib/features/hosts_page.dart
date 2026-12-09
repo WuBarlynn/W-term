@@ -372,9 +372,7 @@ class HostsPageState extends State<HostsPage> {
     if (path.isEmpty || saving) return;
     final result = await showDialog<String>(
       context: context,
-      builder: (_) => HostIconPickerDialog(
-        selected: folderIcons.iconFor(path),
-      ),
+      builder: (_) => HostIconPickerDialog(selected: folderIcons.iconFor(path)),
     );
     if (result == null || !mounted) return;
     try {
@@ -578,6 +576,19 @@ class HostsPageState extends State<HostsPage> {
 
   IconData hostIcon(String icon) => hostIconFor(icon);
 
+  Widget _sidebarIcon({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback? onPressed,
+  }) => IconButton(
+    tooltip: tooltip,
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+    onPressed: onPressed,
+    icon: Icon(icon, size: 17),
+  );
+
   Widget hostTile(HostProfile h, int depth) => MouseRegion(
     onEnter: (_) => setState(() => hoveredHostId = h.id),
     onExit: (_) {
@@ -603,32 +614,53 @@ class HostsPageState extends State<HostsPage> {
                     },
               child: ListTile(
                 dense: true,
-                visualDensity: VisualDensity.compact,
+                visualDensity: const VisualDensity(
+                  horizontal: -2,
+                  vertical: -4,
+                ),
+                minTileHeight: 40,
+                minVerticalPadding: 0,
                 contentPadding: EdgeInsets.only(
-                  left: 40 + depth * 12.0,
+                  left: 28 + depth * 10.0,
                   right: 0,
                 ),
-                minLeadingWidth: 16,
-                horizontalTitleGap: 8,
+                minLeadingWidth: 15,
+                horizontalTitleGap: 6,
                 leading: h.favorite
                     ? Icon(
                         Icons.star_rounded,
-                        size: 16,
+                        size: 15,
                         color: Theme.of(context).colorScheme.primary,
                       )
-                    : hostIconWidget(h.icon, size: 16),
-                title: Text(
-                  h.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13),
+                    : hostIconWidget(h.icon, size: 15),
+                title: Tooltip(
+                  message: h.name,
+                  child: Text(
+                    h.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
                 ),
-                subtitle: Text(
-                  '${h.username}@${h.host}:${h.port}'
-                  '${h.jumpHostIds.isEmpty ? '' : ' · ${h.jumpHostIds.length} 台跳板'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11),
+                subtitle: Builder(
+                  builder: (context) {
+                    final meta =
+                        '${h.username}@${h.host}:${h.port}'
+                        '${h.jumpHostIds.isEmpty ? '' : ' · ${h.jumpHostIds.length} 台跳板'}'
+                        '${h.tags.isEmpty ? '' : ' · ${h.tags.take(2).join(', ')}'}';
+                    return Tooltip(
+                      message: meta,
+                      child: Text(
+                        meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 10.5),
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -637,7 +669,6 @@ class HostsPageState extends State<HostsPage> {
             tooltip: '主机操作：${h.name}',
             onOpened: () => setState(() => selectedHostId = h.id),
             enabled: !saving,
-            iconSize: 17,
             onSelected: (v) {
               if (v == 'connect') {
                 connectHost(h);
@@ -665,6 +696,15 @@ class HostsPageState extends State<HostsPage> {
               const PopupMenuItem(value: 'wiki', child: Text('服务器 Wiki')),
               const PopupMenuItem(value: 'delete', child: Text('删除')),
             ],
+            child: SizedBox(
+              width: 28,
+              height: 40,
+              child: Icon(
+                Icons.more_vert,
+                size: 16,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
           ),
         ],
       ),
@@ -697,7 +737,10 @@ class HostsPageState extends State<HostsPage> {
       final nextHosts = [
         for (final host in hosts)
           host.group == source || host.group.startsWith('$source/')
-              ? HostProfile.fromJson({...host.toJson(), 'group': '$destination${host.group.substring(source.length)}'})
+              ? HostProfile.fromJson({
+                  ...host.toJson(),
+                  'group': '$destination${host.group.substring(source.length)}',
+                })
               : host,
       ];
       await (store as FolderStore).writeFolders(nextFolders);
@@ -732,7 +775,10 @@ class HostsPageState extends State<HostsPage> {
         borderRadius: BorderRadius.circular(8),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Text(path.split('/').last, style: const TextStyle(fontSize: 12)),
+          child: Text(
+            path.split('/').last,
+            style: const TextStyle(fontSize: 12),
+          ),
         ),
       ),
       child: tile,
@@ -785,68 +831,81 @@ class HostsPageState extends State<HostsPage> {
         folderDragRow(
           path,
           ListTile(
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          contentPadding: EdgeInsets.only(left: 8 + depth * 12.0, right: 0),
-          minLeadingWidth: 12,
-          horizontalTitleGap: 4,
-          leading: Icon(
-            open ? Icons.expand_more : Icons.chevron_right,
-            size: 16,
-          ),
-          title: Tooltip(
-            message: path.isEmpty ? '未分类' : path,
-            child: Row(
-              children: [
-                hostIconWidget(folderIcons.iconFor(path), size: 16),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    path.isEmpty ? '未分类' : path.split('/').last,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+            dense: true,
+            visualDensity: const VisualDensity(horizontal: -2, vertical: -4),
+            minTileHeight: 34,
+            minVerticalPadding: 0,
+            contentPadding: EdgeInsets.only(left: 6 + depth * 10.0, right: 0),
+            minLeadingWidth: 14,
+            horizontalTitleGap: 3,
+            leading: Icon(
+              open ? Icons.expand_more : Icons.chevron_right,
+              size: 15,
+            ),
+            title: Tooltip(
+              message: path.isEmpty ? '未分类' : path,
+              child: Row(
+                children: [
+                  hostIconWidget(folderIcons.iconFor(path), size: 15),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      path.isEmpty ? '未分类' : path.split('/').last,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-                Text('${matches.length}', style: const TextStyle(fontSize: 11)),
-              ],
+                  Text(
+                    '${matches.length}',
+                    style: const TextStyle(fontSize: 10.5),
+                  ),
+                ],
+              ),
             ),
+            trailing: PopupMenuButton<String>(
+              tooltip: '文件夹操作：${path.isEmpty ? "未分类" : path}',
+              enabled: ready,
+              onSelected: (v) {
+                if (v == 'host') {
+                  edit(null, path);
+                } else if (v == 'folder') {
+                  addFolder(path);
+                } else if (v == 'icon') {
+                  chooseFolderIcon(path);
+                } else if (v == 'rename') {
+                  renameFolder(path);
+                } else {
+                  deleteFolder(path);
+                }
+              },
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'host', child: Text('添加主机')),
+                if (widget.store is FolderStore)
+                  const PopupMenuItem(value: 'folder', child: Text('新建子文件夹')),
+                if (path.isNotEmpty)
+                  const PopupMenuItem(value: 'icon', child: Text('修改图标')),
+                if (path.isNotEmpty && widget.store is FolderTreeStore)
+                  const PopupMenuItem(value: 'rename', child: Text('重命名')),
+                if (path.isNotEmpty && widget.store is FolderTreeStore)
+                  const PopupMenuItem(value: 'delete', child: Text('删除文件夹')),
+              ],
+              child: SizedBox(
+                width: 26,
+                height: 34,
+                child: Icon(
+                  Icons.more_vert,
+                  size: 15,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            onTap: () => setState(() {
+              if (!collapsed.remove(path)) collapsed.add(path);
+            }),
           ),
-          trailing: PopupMenuButton<String>(
-            tooltip: '文件夹操作：${path.isEmpty ? "未分类" : path}',
-            enabled: ready,
-            iconSize: 16,
-            onSelected: (v) {
-              if (v == 'host') {
-                edit(null, path);
-              } else if (v == 'folder') {
-                addFolder(path);
-              } else if (v == 'icon') {
-                chooseFolderIcon(path);
-              } else if (v == 'rename') {
-                renameFolder(path);
-              } else {
-                deleteFolder(path);
-              }
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'host', child: Text('添加主机')),
-              if (widget.store is FolderStore)
-                const PopupMenuItem(value: 'folder', child: Text('新建子文件夹')),
-              if (path.isNotEmpty)
-                const PopupMenuItem(value: 'icon', child: Text('修改图标')),
-              if (path.isNotEmpty && widget.store is FolderTreeStore)
-                const PopupMenuItem(value: 'rename', child: Text('重命名')),
-              if (path.isNotEmpty && widget.store is FolderTreeStore)
-                const PopupMenuItem(value: 'delete', child: Text('删除文件夹')),
-            ],
-          ),
-          onTap: () => setState(() {
-            if (!collapsed.remove(path)) collapsed.add(path);
-          }),
-        ),
         ),
       );
       if (!open) return;
@@ -885,67 +944,72 @@ class HostsPageState extends State<HostsPage> {
     final body = Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 4, 4),
+          padding: const EdgeInsets.fromLTRB(12, 2, 2, 0),
           child: Row(
             children: [
               const Expanded(
                 child: Text(
                   '主机',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
                 ),
               ),
-              IconButton(
+              _sidebarIcon(
                 tooltip: '从其他平台导入',
-                icon: const Icon(Icons.upload_file_outlined, size: 18),
+                icon: Icons.upload_file_outlined,
                 onPressed: ready ? importCsv : null,
               ),
-              IconButton(
+              _sidebarIcon(
                 tooltip: '导入 OpenSSH 配置',
-                icon: const Icon(Icons.file_open_outlined, size: 18),
+                icon: Icons.file_open_outlined,
                 onPressed: ready ? importConfig : null,
               ),
-              IconButton(
+              _sidebarIcon(
                 tooltip: '新建文件夹',
-                icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+                icon: Icons.create_new_folder_outlined,
                 onPressed: ready && widget.store is FolderStore
                     ? () => addFolder()
                     : null,
               ),
-              IconButton(
+              _sidebarIcon(
                 tooltip: '添加主机',
-                icon: const Icon(Icons.add, size: 20),
+                icon: Icons.add,
                 onPressed: ready ? () => edit() : null,
               ),
             ],
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           child: TextField(
             decoration: const InputDecoration(
               isDense: true,
-              prefixIcon: Icon(Icons.search, size: 18),
+              prefixIcon: Icon(Icons.search, size: 17),
+              prefixIconConstraints: BoxConstraints(
+                minWidth: 34,
+                minHeight: 34,
+              ),
               hintText: '搜索主机、标签',
-              contentPadding: EdgeInsets.symmetric(vertical: 10),
+              contentPadding: EdgeInsets.symmetric(vertical: 8),
             ),
-            style: const TextStyle(fontSize: 12),
+            style: const TextStyle(fontSize: 11.5),
             onChanged: (v) => setState(() => query = v),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
           child: Row(
             children: [
               FilterChip(
-                label: const Text('收藏', style: TextStyle(fontSize: 11)),
+                label: const Text('收藏', style: TextStyle(fontSize: 10.5)),
                 visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 selected: favorites,
                 onSelected: (v) => setState(() => favorites = v),
               ),
               const Spacer(),
               Text(
                 '${visible.length} 台主机',
-                style: Theme.of(context).textTheme.labelSmall,
+                style: const TextStyle(fontSize: 10),
               ),
             ],
           ),

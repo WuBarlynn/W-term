@@ -117,7 +117,7 @@ class _WorkspaceState extends State<Workspace>
   final scaffoldKey = GlobalKey<ScaffoldState>();
   final hostPanelKey = GlobalKey<HostsPageState>();
   bool showIdentities = false, sidebarCollapsed = false, focusMode = false;
-  double sidebarWidth = 272;
+  double sidebarWidth = 256;
   int identitiesEpoch = 0;
   final sessions = <_Session>[];
   final commandHistory = CommandHistory();
@@ -3335,16 +3335,16 @@ class _WorkspaceState extends State<Workspace>
             if (Platform.isMacOS && !drawer)
               const MacWindowDragArea(child: SizedBox(height: 28)),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 8, 12),
+              padding: const EdgeInsets.fromLTRB(14, 8, 2, 4),
               child: Row(
                 children: [
-                  const Icon(Icons.terminal, size: 22),
-                  const SizedBox(width: 10),
+                  const Icon(Icons.terminal, size: 20),
+                  const SizedBox(width: 8),
                   const Expanded(
                     child: Text(
                       'W Term',
                       style: TextStyle(
-                        fontSize: 18,
+                        fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -3353,7 +3353,12 @@ class _WorkspaceState extends State<Workspace>
                     IconButton(
                       tooltip: '收起主机列表',
                       visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.chevron_left, size: 20),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 32,
+                      ),
+                      icon: const Icon(Icons.chevron_left, size: 19),
                       onPressed: () => setState(() => sidebarCollapsed = true),
                     ),
                 ],
@@ -3364,6 +3369,10 @@ class _WorkspaceState extends State<Workspace>
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: SegmentedButton<bool>(
                   showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   segments: const [
                     ButtonSegment(value: false, label: Text('主机')),
                     ButtonSegment(value: true, label: Text('身份 / 密钥')),
@@ -3396,21 +3405,32 @@ class _WorkspaceState extends State<Workspace>
             ),
             const Divider(height: 1),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
+              padding: const EdgeInsets.fromLTRB(10, 0, 2, 0),
               child: Row(
                 children: [
                   const AppVersionLabel(),
                   const Spacer(),
                   IconButton(
                     tooltip: '设置',
-                    icon: const Icon(Icons.tune, size: 18),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    icon: const Icon(Icons.tune, size: 17),
                     onPressed: () => _openSettings(drawer),
                   ),
                   if (widget.onLock != null)
                     IconButton(
                       tooltip: '锁定保险库',
                       visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.lock_outline, size: 18),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 32,
+                      ),
+                      icon: const Icon(Icons.lock_outline, size: 17),
                       onPressed: () {
                         if (drawer) scaffoldKey.currentState?.closeDrawer();
                         widget.onLock?.call();
