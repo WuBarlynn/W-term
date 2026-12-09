@@ -10,6 +10,7 @@ import '../app/folder_access.dart';
 import '../app/download_task.dart';
 import 'download_task_dialog.dart';
 import '../app/download_batch.dart';
+import '../app/transfer_center.dart';
 import 'download_tasks_dialog.dart';
 import '../app/upload_batch.dart';
 import 'upload_tasks_dialog.dart';
@@ -338,6 +339,7 @@ class FilesPaneState extends State<FilesPane> {
                 batch.progress(
                   index,
                   '$percent% · ${formatSize(sent)} / ${formatSize(total)}',
+                  sent: sent,
                 );
               }
             } catch (_) {
@@ -678,7 +680,6 @@ class FilesPaneState extends State<FilesPane> {
     );
     transferAccess?.retain();
     setState(() {
-      busy = true;
       dragging = false;
       error = null;
     });
@@ -740,11 +741,6 @@ class FilesPaneState extends State<FilesPane> {
               name == '..') {
             throw const FormatException('无效的文件名');
           }
-          if (mounted) {
-            setState(
-              () => activity = '上传 $name（${index + 1}/${files.length}）…',
-            );
-          }
           if (Platform.isMacOS && bookmark != null && bookmark.isNotEmpty) {
             scoped = await DesktopDrop.instance
                 .startAccessingSecurityScopedResource(bookmark: bookmark);
@@ -762,6 +758,7 @@ class FilesPaneState extends State<FilesPane> {
               '文件超过上传上限 ${pluginSettings.maxUploadSizeMb} MB',
             );
           }
+          batch.tasks[index].totalBytes = uploadBytes;
           temporary = await createAppTemporaryDirectory('wterm-upload-');
           final local = File('${temporary.path}/payload');
           await file.openRead().cast<List<int>>().pipe(local.openWrite());
@@ -784,6 +781,8 @@ class FilesPaneState extends State<FilesPane> {
                   batch.progress(
                     index,
                     '$percent% · ${formatSize(sent)} / ${formatSize(uploadBytes)}',
+                    sent: sent,
+                    total: uploadBytes,
                   );
                 }
               } catch (_) {
@@ -795,7 +794,7 @@ class FilesPaneState extends State<FilesPane> {
           );
           var policy = 'reject';
           try {
-            while (mounted) {
+            while (true) {
               try {
                 final result = await native.uploadFileWithPolicyProgress(
                   connectionId: widget.connectionId,
@@ -809,18 +808,14 @@ class FilesPaneState extends State<FilesPane> {
                   index,
                   '${result.remotePath} · ${formatSize(result.bytes)}',
                 );
-                if (mounted) {
-                  setState(
-                    () => activity =
-                        '已上传 ${result.remotePath.split('/').last} · ${formatSize(result.bytes)}',
-                  );
-                }
                 break;
               } catch (e) {
                 if (policy != 'reject' ||
-                    !e.toString().contains('Destination already exists') ||
-                    !mounted) {
+                    !e.toString().contains('Destination already exists')) {
                   rethrow;
+                }
+                if (!mounted) {
+                  throw StateError('文件面板已关闭，同名文件需重新发起上传');
                 }
                 final choice = await conflictDecisions.resolve(
                   () => chooseUploadConflict(context, relative),
@@ -868,28 +863,27 @@ class FilesPaneState extends State<FilesPane> {
       }
     } finally {
       cancelled = cancelled || batch.cancelRequested;
-      try {
-        if (mounted) {
-          setState(() => busy = false);
-          await load(directory);
-          if (mounted) {
-            setState(() {
-              if (failures.isNotEmpty) error = failures.join('\n');
-            });
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  '已上传 $uploaded 个文件${skipped == 0 ? '' : '，跳过 $skipped 个'}${cancelled ? '，已取消剩余上传' : ''}${failures.isEmpty ? '' : '，${failures.length} 个失败'}',
-                ),
-              ),
-            );
-          }
+      final keepForRetry = batch.failedIndices.isNotEmpty;
+      batch.finish();
+      uploadQueue.finish(keepForRetry: keepForRetry);
+      await transferAccess?.release();
+      if (mounted) {
+        if (failures.isNotEmpty) {
+          setState(() => error = failures.join('\n'));
         }
-      } finally {
-        final keepForRetry = batch.failedIndices.isNotEmpty;
-        batch.finish();
-        uploadQueue.finish(keepForRetry: keepForRetry);
-        await transferAccess?.release();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '后台上传结束：成功 $uploaded 个文件'
+              '${skipped == 0 ? '' : '，跳过 $skipped 个'}'
+              '${cancelled ? '，已取消剩余上传' : ''}'
+              '${failures.isEmpty ? '' : '，${failures.length} 个失败'}',
+            ),
+          ),
+        );
+        if (listing?.path == directory && !busy) {
+          unawaited(load(directory));
+        }
       }
     }
   }
@@ -908,16 +902,87 @@ class FilesPaneState extends State<FilesPane> {
 
   Future<void> download(native.RemoteEntry entry) async {
     if (busy) return;
+    if (transferCenter.singleDownload?.active ?? false) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已有单个下载正在进行，请等待完成')));
+      return;
+    }
     Directory? temporary;
     String? local;
     final task = DownloadTask(entry.name, entry.path);
     setState(() {
-      busy = true;
       error = null;
-      activity = '下载 ${entry.name}…';
       downloadTask = task;
       downloadEntry = entry;
     });
+    if (!Platform.isIOS) {
+      final destination = await getSaveLocation(suggestedName: entry.name);
+      if (destination == null || !mounted) return;
+      transferCenter.trackSingleDownload(task);
+      try {
+        await task.run(
+          fetch: () async {
+            temporary = await createAppTemporaryDirectory('wterm-download-');
+            local = '${temporary!.path}/download';
+            final operationId =
+                'download-single-${DateTime.now().microsecondsSinceEpoch}';
+            final total = entry.size;
+            task.updateProgress(0, total);
+            var polling = false;
+            final timer = Timer.periodic(const Duration(milliseconds: 200), (
+              _,
+            ) async {
+              if (polling) return;
+              polling = true;
+              try {
+                final sent = await native.transferProgress(
+                  operationId: operationId,
+                );
+                task.updateProgress(sent, total);
+              } catch (_) {
+                // Progress is best-effort; the result remains authoritative.
+              } finally {
+                polling = false;
+              }
+            });
+            try {
+              return await native.downloadFileProgress(
+                connectionId: widget.connectionId,
+                remotePath: entry.path,
+                localPath: local!,
+                operationId: operationId,
+              );
+            } finally {
+              timer.cancel();
+            }
+          },
+          deliver: () async {
+            await XFile(local!).saveTo(destination.path);
+            return DownloadOutcome.saved;
+          },
+          cleanup: () async {
+            if (temporary != null && await temporary!.exists()) {
+              await temporary!.delete(recursive: true);
+            }
+          },
+        );
+      } finally {
+        transferCenter.untrackSingleDownload(task);
+      }
+      if (mounted) {
+        setState(() {
+          error = [
+            task.error,
+            task.cleanupWarning,
+          ].whereType<String>().join('\n');
+          if (error!.isEmpty) error = null;
+        });
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(task.status)));
+      }
+      return;
+    }
+    setState(() => busy = true);
     await task.run(
       fetch: () async {
         temporary = await createAppTemporaryDirectory('wterm-download-');
@@ -931,26 +996,19 @@ class FilesPaneState extends State<FilesPane> {
       },
       deliver: () async {
         if (!mounted) return DownloadOutcome.cancelled;
-        setState(() => activity = '等待保存或分享 ${entry.name}…');
-        if (Platform.isIOS) {
-          final box = context.findRenderObject() as RenderBox;
-          final result = await SharePlus.instance.share(
-            ShareParams(
-              files: [XFile(local!)],
-              fileNameOverrides: [entry.name],
-              sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
-            ),
-          );
-          return switch (result.status) {
-            ShareResultStatus.success => DownloadOutcome.shared,
-            ShareResultStatus.dismissed => DownloadOutcome.cancelled,
-            ShareResultStatus.unavailable => DownloadOutcome.unconfirmed,
-          };
-        }
-        final destination = await getSaveLocation(suggestedName: entry.name);
-        if (destination == null || !mounted) return DownloadOutcome.cancelled;
-        await XFile(local!).saveTo(destination.path);
-        return DownloadOutcome.saved;
+        final box = context.findRenderObject() as RenderBox;
+        final result = await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(local!)],
+            fileNameOverrides: [entry.name],
+            sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+          ),
+        );
+        return switch (result.status) {
+          ShareResultStatus.success => DownloadOutcome.shared,
+          ShareResultStatus.dismissed => DownloadOutcome.cancelled,
+          ShareResultStatus.unavailable => DownloadOutcome.unconfirmed,
+        };
       },
       cleanup: () async {
         if (temporary != null && await temporary!.exists()) {

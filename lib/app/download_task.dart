@@ -12,8 +12,19 @@ class DownloadTask extends ChangeNotifier {
   String? error;
   String? cleanupWarning;
   int? bytes;
+  int sentBytes = 0;
+  int totalBytes = 0;
   DownloadOutcome? outcome;
   DownloadTask(this.name, this.remotePath);
+
+  double? get progress =>
+      totalBytes > 0 ? (sentBytes / totalBytes).clamp(0, 1) : null;
+
+  void updateProgress(int sent, int total) {
+    sentBytes = sent;
+    totalBytes = total;
+    notifyListeners();
+  }
 
   Future<void> run({
     required Future<int> Function() fetch,
@@ -25,6 +36,8 @@ class DownloadTask extends ChangeNotifier {
     error = null;
     cleanupWarning = null;
     bytes = null;
+    sentBytes = 0;
+    totalBytes = 0;
     outcome = null;
     status = '下载中';
     notifyListeners();

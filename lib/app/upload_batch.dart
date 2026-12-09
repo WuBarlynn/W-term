@@ -9,7 +9,12 @@ class UploadTask {
   final String name;
   UploadState state = UploadState.waiting;
   String? detail;
+  int sentBytes = 0;
+  int totalBytes = 0;
   UploadTask(this.name);
+
+  double? get progress =>
+      totalBytes > 0 ? (sentBytes / totalBytes).clamp(0, 1) : null;
 }
 
 /// One session-local batch. Cancellation never interrupts an atomic upload.
@@ -52,9 +57,12 @@ class UploadBatch extends ChangeNotifier {
     return true;
   }
 
-  void progress(int index, String detail) {
+  void progress(int index, String detail, {int? sent, int? total}) {
     if (tasks[index].state != UploadState.running) return;
-    tasks[index].detail = detail;
+    final task = tasks[index];
+    task.detail = detail;
+    if (sent != null) task.sentBytes = sent;
+    if (total != null) task.totalBytes = total;
     notifyListeners();
   }
 

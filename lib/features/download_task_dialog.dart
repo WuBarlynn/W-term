@@ -29,7 +29,11 @@ class DownloadTaskDialog extends StatelessWidget {
             const SizedBox(height: 12),
             Text(task.status),
             if (task.bytes != null) Text('已接收 ${task.bytes} 字节'),
-            if (task.active) const LinearProgressIndicator(),
+            if (task.active)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: LinearProgressIndicator(value: task.progress),
+              ),
             if (task.error != null) SelectableText(task.error!),
             if (task.cleanupWarning != null)
               SelectableText(task.cleanupWarning!),

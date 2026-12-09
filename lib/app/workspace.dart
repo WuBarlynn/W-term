@@ -65,6 +65,7 @@ import 'package:xterm/zmodem.dart';
 
 import '../features/connect_dialog.dart';
 import '../features/files_pane.dart';
+import '../features/transfer_status_button.dart';
 import '../features/terminal_pane.dart';
 import '../src/rust/api/client.dart' as native;
 import '../src/rust/api/proxy.dart' show ProxyProfile;
@@ -3689,6 +3690,7 @@ class _WorkspaceState extends State<Workspace>
                   ),
           ),
         ),
+        const TransferStatusButton(),
         if (_favoriteHosts.isNotEmpty && pluginSettings.showFavoritesBar)
           _favoriteMenu(),
         if (_syncProfile?.configured == true)

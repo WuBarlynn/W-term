@@ -10,6 +10,7 @@ class DownloadItem {
   DownloadState state = DownloadState.waiting;
   String? detail;
   String? localPath;
+  int sentBytes = 0;
   DownloadItem(
     this.name,
     this.remotePath, {
@@ -37,6 +38,14 @@ class DownloadBatch extends ChangeNotifier {
 
   int count(DownloadState state) =>
       tasks.where((task) => task.state == state).length;
+
+  double? get overallProgress {
+    final running = tasks
+        .where((task) => task.state == DownloadState.running)
+        .firstOrNull;
+    if (running == null || running.size <= 0) return null;
+    return (running.sentBytes / running.size).clamp(0, 1);
+  }
 
   List<int> get failedIndices => [
     for (var index = 0; index < tasks.length; index++)
@@ -69,9 +78,10 @@ class DownloadBatch extends ChangeNotifier {
     return true;
   }
 
-  void progress(int index, String detail) {
+  void progress(int index, String detail, {int? sent}) {
     if (tasks[index].state != DownloadState.running) return;
     tasks[index].detail = detail;
+    if (sent != null) tasks[index].sentBytes = sent;
     notifyListeners();
   }
 

@@ -134,8 +134,22 @@ class _UploadTasksDialogState extends State<UploadTasksDialog> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            subtitle: Text(
-                              '$label${task.detail == null ? '' : ' · ${task.detail}'}',
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '$label${task.detail == null ? '' : ' · ${task.detail}'}',
+                                ),
+                                if (task.state == UploadState.running &&
+                                    task.progress != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: LinearProgressIndicator(
+                                      value: task.progress,
+                                      minHeight: 3,
+                                    ),
+                                  ),
+                              ],
                             ),
                             leading: Icon(switch (task.state) {
                               UploadState.waiting => Icons.schedule,

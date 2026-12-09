@@ -69,14 +69,29 @@ class DownloadTasksDialog extends StatelessWidget {
                         size: 20,
                       ),
                       title: Text(task.name, overflow: TextOverflow.ellipsis),
-                      subtitle: Text(
-                        [
-                          downloadStateLabel(task.state),
-                          if (task.detail != null && task.detail!.isNotEmpty)
-                            task.detail!,
-                        ].join(' · '),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            [
+                              downloadStateLabel(task.state),
+                              if (task.detail != null &&
+                                  task.detail!.isNotEmpty)
+                                task.detail!,
+                            ].join(' · '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (task.state == DownloadState.running &&
+                              task.size > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: LinearProgressIndicator(
+                                value: (task.sentBytes / task.size).clamp(0, 1),
+                                minHeight: 3,
+                              ),
+                            ),
+                        ],
                       ),
                     );
                   },
