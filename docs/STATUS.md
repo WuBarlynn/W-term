@@ -9,6 +9,7 @@
 - 自动滚动间隔缩短到 30 ms，按指针离边缘的距离一次滚动 1–12 行；测试可从第 199 行连续选中到第 0 行，并在继续滚动后保持底部锚点不变。
 - 工具栏图标统一压缩到 30 px，状态指标改为更大的弹性宽度，延迟、CPU、内存、负载和磁盘文字不再被裁掉；文件面板/端口转发分组与收起入口保留。
 - 验证：Flutter 全量 **374 项**、`flutter analyze` 通过；macOS Debug 构建通过；选区测试覆盖整段历史与滚动后锚点稳定。
+- 发布：单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48213017408）成功；Release v1.1.7 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP，SHA256SUMS 已发布。
 
 ## 1.1.6 终端操作细节修复（2026-12-08）
 
