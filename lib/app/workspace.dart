@@ -1018,7 +1018,6 @@ class _WorkspaceState extends State<Workspace>
 
   bool _allowWindowClose = false, _closeDialogOpen = false;
   final _tabItemKeys = <String, GlobalKey>{};
-  final _tabWindowMover = MacWindowMover();
   DateTime? _lastEmptyTabTap;
   Offset? _lastEmptyTabPointer;
 
@@ -3590,22 +3589,12 @@ class _WorkspaceState extends State<Workspace>
         (event.position - pointer).distance < 8) {
       _lastEmptyTabTap = null;
       _lastEmptyTabPointer = null;
-      _tabWindowMover.end();
       unawaited(macToggleWindowZoom());
       return;
     }
     _lastEmptyTabTap = now;
     _lastEmptyTabPointer = event.position;
-    unawaited(_tabWindowMover.start(event.position));
-  }
-
-  void _tabStripMove(PointerMoveEvent event) {
-    if (!_tabWindowMover.active) return;
-    if (event.buttons & kPrimaryButton == 0) {
-      _tabWindowMover.end();
-      return;
-    }
-    _tabWindowMover.update(event.position);
+    unawaited(beginNativeWindowDrag());
   }
 
   Widget sessionBar(bool wide) => SizedBox(
@@ -3627,9 +3616,6 @@ class _WorkspaceState extends State<Workspace>
           child: Listener(
             behavior: HitTestBehavior.translucent,
             onPointerDown: _tabStripDown,
-            onPointerMove: _tabStripMove,
-            onPointerUp: (_) => _tabWindowMover.end(),
-            onPointerCancel: (_) => _tabWindowMover.end(),
             child: tabs.isEmpty
                 ? const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 14),

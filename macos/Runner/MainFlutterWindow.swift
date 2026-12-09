@@ -15,6 +15,13 @@ class MainFlutterWindow: NSWindow {
   private var fontChannel: FlutterMethodChannel?
   private var clipboardChannel: FlutterMethodChannel?
   private weak var mainFlutterController: FlutterViewController?
+  private var windowChannel: FlutterMethodChannel?
+  private var trafficOverlay: NSView?
+  private var fullScreenObservers: [NSObjectProtocol] = []
+  private var dragMonitor: Any?
+  private var windowDragActive = false
+  private var windowDragMouseStart = NSPoint.zero
+  private var windowDragOrigin = NSPoint.zero
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -53,6 +60,23 @@ class MainFlutterWindow: NSWindow {
       result(pasteboard.setData(data.data, forType: .png))
     }
     self.clipboardChannel = clipboardChannel
+
+    let windowChannel = FlutterMethodChannel(
+      name: "dev.wterm/window",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    windowChannel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "beginDrag":
+        self?.beginWindowDrag()
+        result(nil)
+      case "endDrag":
+        self?.windowDragActive = false
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.windowChannel = windowChannel
 
     let biometricChannel = FlutterMethodChannel(
       name: "dev.wterm/biometrics",
@@ -136,30 +160,138 @@ class MainFlutterWindow: NSWindow {
     configureTitlebar()
   }
 
-  /// Remove the native titlebar drag area; Flutter draws its own traffic
-  /// lights. The standard buttons stay hidden so tab drags reach the view.
+  /// Hide the native titlebar drag area but keep the real traffic lights by
+  /// hosting them in a small overlay above the Flutter view.
   private func configureTitlebar() {
     titleVisibility = .hidden
     titlebarAppearsTransparent = true
+    styleMask.insert(.fullSizeContentView)
     isOpaque = false
     hasShadow = true
     isMovableByWindowBackground = false
-    if let close = standardWindowButton(.closeButton),
-       let titlebar = close.superview?.superview {
-      titlebar.isHidden = true
-      standardWindowButton(.closeButton)?.isHidden = true
-      standardWindowButton(.miniaturizeButton)?.isHidden = true
-      standardWindowButton(.zoomButton)?.isHidden = true
+
+    guard let close = standardWindowButton(.closeButton),
+          let minimize = standardWindowButton(.miniaturizeButton),
+          let zoom = standardWindowButton(.zoomButton),
+          let titlebar = close.superview?.superview,
+          let content = contentView else {
+      return
     }
-    // A borderless window has no native titlebar drag region at all. Tabs
-    // receive drags; Flutter only moves the window from empty regions.
-    styleMask.remove(.titled)
-    styleMask.insert([.resizable, .miniaturizable, .closable, .fullSizeContentView])
-    collectionBehavior.insert(.fullScreenPrimary)
-    backgroundColor = .clear
-    contentView?.wantsLayer = true
-    contentView?.layer?.cornerRadius = 10
-    contentView?.layer?.masksToBounds = true
+    titlebar.isHidden = true
+
+    let overlay = NSView(
+      frame: NSRect(x: 0, y: content.bounds.height - 28, width: 70, height: 28))
+    overlay.autoresizingMask = [.minYMargin]
+    overlay.wantsLayer = true
+    overlay.layer?.backgroundColor = NSColor.clear.cgColor
+    overlay.layer?.zPosition = 1000
+    content.addSubview(overlay, positioned: .above, relativeTo: nil)
+    trafficOverlay = overlay
+
+    for (index, button) in [close, minimize, zoom].enumerated() {
+      button.removeFromSuperview()
+      button.frame = NSRect(
+        x: 7 + CGFloat(index) * 20,
+        y: 6,
+        width: 14,
+        height: 16)
+      button.autoresizingMask = []
+      button.isHidden = false
+      overlay.addSubview(button)
+    }
+
+    // Flutter can add its rendering surface after this method runs. Re-assert
+    // the native overlay above that surface once the first layout settles.
+    DispatchQueue.main.async { [weak self, weak content] in
+      guard let self, let content, self.trafficOverlay === overlay else { return }
+      content.addSubview(overlay, positioned: .above, relativeTo: nil)
+      overlay.layer?.zPosition = 1000
+    }
+
+    let center = NotificationCenter.default
+    fullScreenObservers.append(
+      center.addObserver(
+        forName: NSWindow.willEnterFullScreenNotification,
+        object: self,
+        queue: .main
+      ) { [weak self] _ in
+        self?.trafficOverlay?.isHidden = true
+      })
+    fullScreenObservers.append(
+      center.addObserver(
+        forName: NSWindow.didExitFullScreenNotification,
+        object: self,
+        queue: .main
+      ) { [weak self] _ in
+        self?.trafficOverlay?.isHidden = false
+        self?.bringTrafficOverlayToFront()
+      })
+    fullScreenObservers.append(
+      center.addObserver(
+        forName: NSWindow.didBecomeKeyNotification,
+        object: self,
+        queue: .main
+      ) { [weak self] _ in
+        self?.bringTrafficOverlayToFront()
+      })
+    fullScreenObservers.append(
+      center.addObserver(
+        forName: NSWindow.didResizeNotification,
+        object: self,
+        queue: .main
+      ) { [weak self] _ in
+        self?.bringTrafficOverlayToFront()
+      })
+
+    installWindowDragMonitor()
+  }
+
+  private func bringTrafficOverlayToFront() {
+    guard let overlay = trafficOverlay, let content = contentView else { return }
+    content.addSubview(overlay, positioned: .above, relativeTo: nil)
+    overlay.layer?.zPosition = 1000
+  }
+
+  private func beginWindowDrag() {
+    guard !windowDragActive else { return }
+    windowDragActive = true
+    windowDragMouseStart = NSEvent.mouseLocation
+    windowDragOrigin = frame.origin
+  }
+
+  private func installWindowDragMonitor() {
+    guard dragMonitor == nil else { return }
+    dragMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+    ) { [weak self] event in
+      guard let self else { return event }
+      if event.type == .leftMouseDown {
+        // A new click always ends any stale drag before Flutter decides
+        // whether this point is a drag region.
+        self.windowDragActive = false
+        return event
+      }
+      guard self.windowDragActive else { return event }
+      if event.type == .leftMouseUp {
+        self.windowDragActive = false
+        return event
+      }
+      let current = NSEvent.mouseLocation
+      let origin = NSPoint(
+        x: self.windowDragOrigin.x + current.x - self.windowDragMouseStart.x,
+        y: self.windowDragOrigin.y + current.y - self.windowDragMouseStart.y
+      )
+      self.setFrameOrigin(origin)
+      return nil
+    }
+  }
+
+  deinit {
+    let center = NotificationCenter.default
+    fullScreenObservers.forEach(center.removeObserver)
+    if let dragMonitor {
+      NSEvent.removeMonitor(dragMonitor)
+    }
   }
 
   private func setAsciiInput(_ ascii: Bool) {

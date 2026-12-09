@@ -24,7 +24,6 @@ import 'app/onboarding.dart';
 import 'app/folder_icons.dart';
 import 'app/vault_preferences.dart';
 import 'app/shortcuts.dart';
-import 'app/window_controls.dart';
 
 Map<String, String>? detachedPayload(List<String> args) {
   final index = args.indexOf('--wterm-detached');
@@ -217,14 +216,6 @@ class WTermApp extends StatelessWidget {
               overlay: terminalAppearance.activeSkinOverlay,
               image: terminalAppearance.activeSkinBackground,
               child: content,
-            );
-          }
-          if (Platform.isMacOS) {
-            content = Stack(
-              children: [
-                Positioned.fill(child: content),
-                const MacWindowControlsOverlay(),
-              ],
             );
           }
           return content;
