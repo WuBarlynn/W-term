@@ -7,7 +7,8 @@ plugins {
 android {
     namespace = "dev.wterm.wterm"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // Match the NDK used by Rust native assets on CI and developer machines.
+    ndkVersion = "27.3.13750724"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -150,7 +150,7 @@ jobs:
           sdkmanager="$(find "${ANDROID_HOME}/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)"
           test -x "$sdkmanager"
           yes | "$sdkmanager" --licenses >/dev/null || true
-          "$sdkmanager" "ndk;28.2.13676358" "platforms;android-36"
+          "$sdkmanager" "ndk;27.3.13750724" "platforms;android-36"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.4'
