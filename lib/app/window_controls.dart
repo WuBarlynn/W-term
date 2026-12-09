@@ -139,3 +139,94 @@ class _MacTrafficLightsState extends State<MacTrafficLights> {
     ),
   );
 }
+
+/// Moves the window while a pointer is held in a designated drag region.
+/// Native titlebar dragging is disabled, so this also works on the borderless
+/// macOS window and never steals gestures from tabs.
+class MacWindowMover {
+  Offset? _windowStart;
+  Offset? _pointerStart;
+  Offset? _pending;
+  bool _sending = false;
+  bool active = false;
+
+  Future<void> start(Offset globalPosition) async {
+    active = true;
+    _pointerStart = globalPosition;
+    _windowStart = null;
+    _pending = null;
+    try {
+      _windowStart = await windowManager.getPosition();
+    } catch (_) {
+      active = false;
+    }
+  }
+
+  void update(Offset globalPosition) {
+    if (!active) return;
+    final start = _windowStart;
+    final pointer = _pointerStart;
+    if (start == null || pointer == null) return;
+    _pending = start + (globalPosition - pointer);
+    if (!_sending) unawaited(_drain());
+  }
+
+  Future<void> _drain() async {
+    _sending = true;
+    while (_pending != null) {
+      final target = _pending!;
+      _pending = null;
+      try {
+        await windowManager.setPosition(target);
+      } catch (_) {
+        // Stop moving if the platform rejects the position.
+        break;
+      }
+    }
+    _sending = false;
+  }
+
+  void end() {
+    active = false;
+    _windowStart = null;
+    _pointerStart = null;
+    _pending = null;
+  }
+}
+
+Future<void> macToggleWindowZoom() async {
+  try {
+    if (await windowManager.isMaximized()) {
+      await windowManager.unmaximize();
+    } else {
+      await windowManager.maximize();
+    }
+  } catch (_) {
+    // Keep the window usable if the platform rejects the transition.
+  }
+}
+
+/// Window drag surface used where there are no tabs or controls. Double click
+/// mirrors the macOS titlebar zoom behavior.
+class MacWindowDragArea extends StatefulWidget {
+  final Widget child;
+  const MacWindowDragArea({super.key, required this.child});
+
+  @override
+  State<MacWindowDragArea> createState() => _MacWindowDragAreaState();
+}
+
+class _MacWindowDragAreaState extends State<MacWindowDragArea> {
+  final mover = MacWindowMover();
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onPanStart: (details) => unawaited(mover.start(details.globalPosition)),
+    onPanUpdate: (details) => mover.update(details.globalPosition),
+    onPanEnd: (_) => mover.end(),
+    onPanCancel: mover.end,
+    onDoubleTap: () => unawaited(macToggleWindowZoom()),
+    child: widget.child,
+  );
+}

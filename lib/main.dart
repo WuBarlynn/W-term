@@ -48,8 +48,8 @@ Future<void> main(List<String> args) async {
       // The tray/window plugin is optional for the main window.
     }
     if (Platform.isMacOS) {
-      // MainFlutterWindow hides the native titlebar drag area and embeds the
-      // traffic lights itself; window_manager would unhide that view.
+      // MainFlutterWindow hides the native titlebar; Flutter draws the
+      // traffic lights and owns window dragging.
     } else if (Platform.isWindows) {
       try {
         await windowManager.setTitleBarStyle(

@@ -4,6 +4,8 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { true }
   private let quickUnlockQueue = DispatchQueue(label: "dev.wterm.quick-unlock", qos: .userInitiated)
   private var detachedWindows: [NSWindow] = []
   private var detachedChannels: [FlutterMethodChannel] = []
@@ -139,29 +141,25 @@ class MainFlutterWindow: NSWindow {
   private func configureTitlebar() {
     titleVisibility = .hidden
     titlebarAppearsTransparent = true
-    styleMask.insert(.fullSizeContentView)
     isOpaque = false
     hasShadow = true
     isMovableByWindowBackground = false
-    guard let close = standardWindowButton(.closeButton),
-          let titlebar = close.superview?.superview else {
-      return
+    if let close = standardWindowButton(.closeButton),
+       let titlebar = close.superview?.superview {
+      titlebar.isHidden = true
+      standardWindowButton(.closeButton)?.isHidden = true
+      standardWindowButton(.miniaturizeButton)?.isHidden = true
+      standardWindowButton(.zoomButton)?.isHidden = true
     }
-    titlebar.isHidden = true
-    standardWindowButton(.closeButton)?.isHidden = true
-    standardWindowButton(.miniaturizeButton)?.isHidden = true
-    standardWindowButton(.zoomButton)?.isHidden = true
-    // AppKit can re-show the titlebar during the first layout pass.
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      self.standardWindowButton(.closeButton)?.isHidden = true
-      self.standardWindowButton(.miniaturizeButton)?.isHidden = true
-      self.standardWindowButton(.zoomButton)?.isHidden = true
-      if let button = self.standardWindowButton(.closeButton),
-         let bar = button.superview?.superview {
-        bar.isHidden = true
-      }
-    }
+    // A borderless window has no native titlebar drag region at all. Tabs
+    // receive drags; Flutter only moves the window from empty regions.
+    styleMask.remove(.titled)
+    styleMask.insert([.resizable, .miniaturizable, .closable, .fullSizeContentView])
+    collectionBehavior.insert(.fullScreenPrimary)
+    backgroundColor = .clear
+    contentView?.wantsLayer = true
+    contentView?.layer?.cornerRadius = 10
+    contentView?.layer?.masksToBounds = true
   }
 
   private func setAsciiInput(_ ascii: Bool) {

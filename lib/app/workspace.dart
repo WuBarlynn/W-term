@@ -45,6 +45,7 @@ import 'system_notifications.dart';
 import 'sync_automation.dart';
 import 'deep_links.dart';
 import 'window_bridge.dart';
+import 'window_controls.dart';
 import 'desktop_tray.dart';
 import '../features/hosts_page.dart';
 
@@ -52,6 +53,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1015,6 +1017,10 @@ class _WorkspaceState extends State<Workspace>
   }
 
   bool _allowWindowClose = false, _closeDialogOpen = false;
+  final _tabItemKeys = <String, GlobalKey>{};
+  final _tabWindowMover = MacWindowMover();
+  DateTime? _lastEmptyTabTap;
+  Offset? _lastEmptyTabPointer;
 
   @override
   void onWindowClose() {
@@ -3235,7 +3241,7 @@ class _WorkspaceState extends State<Workspace>
     child: Column(
       children: [
         if (Platform.isMacOS)
-          const DragToMoveArea(child: SizedBox(height: 28, width: 48)),
+          const MacWindowDragArea(child: SizedBox(height: 28, width: 48)),
         const SizedBox(height: 8),
         IconButton(
           tooltip: '展开主机列表',
@@ -3291,7 +3297,7 @@ class _WorkspaceState extends State<Workspace>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (Platform.isMacOS && !drawer)
-              const DragToMoveArea(child: SizedBox(height: 28)),
+              const MacWindowDragArea(child: SizedBox(height: 28)),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 20, 8, 12),
               child: Row(
@@ -3481,7 +3487,7 @@ class _WorkspaceState extends State<Workspace>
       ),
     );
     return Padding(
-      key: ValueKey('tab-${tab.id}'),
+      key: _tabItemKeys.putIfAbsent(tab.id, GlobalKey.new),
       padding: const EdgeInsets.fromLTRB(3, 3, 0, 3),
       child: DragTarget<String>(
         onWillAcceptWithDetails: (details) =>
@@ -3558,6 +3564,50 @@ class _WorkspaceState extends State<Workspace>
     focusMode: focusMode,
   );
 
+  bool _pointerOverTab(Offset position) {
+    for (final key in _tabItemKeys.values) {
+      final box = key.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached || !box.hasSize) continue;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      if (rect.contains(position)) return true;
+    }
+    return false;
+  }
+
+  void _tabStripDown(PointerDownEvent event) {
+    if (!Platform.isMacOS || event.buttons & kPrimaryButton == 0) return;
+    if (_pointerOverTab(event.position)) {
+      _lastEmptyTabTap = null;
+      _lastEmptyTabPointer = null;
+      return;
+    }
+    final now = DateTime.now();
+    final previous = _lastEmptyTabTap;
+    final pointer = _lastEmptyTabPointer;
+    if (previous != null &&
+        pointer != null &&
+        now.difference(previous) < const Duration(milliseconds: 400) &&
+        (event.position - pointer).distance < 8) {
+      _lastEmptyTabTap = null;
+      _lastEmptyTabPointer = null;
+      _tabWindowMover.end();
+      unawaited(macToggleWindowZoom());
+      return;
+    }
+    _lastEmptyTabTap = now;
+    _lastEmptyTabPointer = event.position;
+    unawaited(_tabWindowMover.start(event.position));
+  }
+
+  void _tabStripMove(PointerMoveEvent event) {
+    if (!_tabWindowMover.active) return;
+    if (event.buttons & kPrimaryButton == 0) {
+      _tabWindowMover.end();
+      return;
+    }
+    _tabWindowMover.update(event.position);
+  }
+
   Widget sessionBar(bool wide) => SizedBox(
     key: const ValueKey('session-bar'),
     height: pluginSettings.compactTabs
@@ -3574,19 +3624,26 @@ class _WorkspaceState extends State<Workspace>
             onPressed: () => scaffoldKey.currentState?.openDrawer(),
           ),
         Expanded(
-          child: tabs.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 14),
-                  child: Text('工作区', style: TextStyle(fontSize: 12)),
-                )
-              : ReorderableListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  buildDefaultDragHandles: false,
-                  itemCount: tabs.length,
-                  onReorderItem: _reorderTab,
-                  itemBuilder: (context, index) =>
-                      _tabItem(tabs[index], index, wide),
-                ),
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _tabStripDown,
+            onPointerMove: _tabStripMove,
+            onPointerUp: (_) => _tabWindowMover.end(),
+            onPointerCancel: (_) => _tabWindowMover.end(),
+            child: tabs.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14),
+                    child: Text('工作区', style: TextStyle(fontSize: 12)),
+                  )
+                : ReorderableListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    buildDefaultDragHandles: false,
+                    itemCount: tabs.length,
+                    onReorderItem: _reorderTab,
+                    itemBuilder: (context, index) =>
+                        _tabItem(tabs[index], index, wide),
+                  ),
+          ),
         ),
         if (_favoriteHosts.isNotEmpty && pluginSettings.showFavoritesBar)
           _favoriteMenu(),
