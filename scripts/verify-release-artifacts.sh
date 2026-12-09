@@ -66,6 +66,10 @@ if [[ "$(uname -s)" == "Darwin" || "$(uname -s)" == "Linux" ]]; then
     printf 'Android APK has no classes.dex: %s\n' "$apk" >&2
     exit 1
   }
+  unzip -l "$apk" | grep -E 'lib/.*/libwterm_core\.so$' >/dev/null || {
+    printf 'Android APK has no Rust core: %s\n' "$apk" >&2
+    exit 1
+  }
 fi
 
 (

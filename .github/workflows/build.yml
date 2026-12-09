@@ -168,6 +168,7 @@ jobs:
           apk=build/app/outputs/flutter-apk/app-release.apk
           test -s "$apk"
           unzip -l "$apk" | grep -q 'classes.dex'
+          unzip -l "$apk" | grep -q 'lib/.*/libwterm_core\.so'
       - name: Upload native asset logs
         if: failure()
         uses: actions/upload-artifact@v4
