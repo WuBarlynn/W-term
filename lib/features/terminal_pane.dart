@@ -105,9 +105,8 @@ class _TerminalPaneState extends State<TerminalPane> {
   bool _contextMenuOpen = false;
   final _terminalScroll = ScrollController();
   Timer? _selectionScrollTimer;
-  CellOffset? _selectionDragAnchor;
+  CellAnchor? _selectionDragAnchor;
   Offset? _selectionDragPointer;
-  int _selectionScrollWaitTicks = 0;
   bool _selectionRouteAdded = false;
   final _inputTracker = TerminalInputTracker();
   Timer? _highlightTimer;
@@ -873,6 +872,36 @@ class _TerminalPaneState extends State<TerminalPane> {
     ),
   );
 
+  void _addSelectionRoute() {
+    if (_selectionRouteAdded) return;
+    GestureBinding.instance.pointerRouter.addGlobalRoute(
+      _globalSelectionPointer,
+    );
+    _selectionRouteAdded = true;
+  }
+
+  void _removeSelectionRoute() {
+    if (!_selectionRouteAdded) return;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(
+      _globalSelectionPointer,
+    );
+    _selectionRouteAdded = false;
+  }
+
+  void _updateMouseSelection(dynamic render, Offset local) {
+    final anchor = _selectionDragAnchor;
+    if (anchor == null || !anchor.attached) return;
+    final buffer = widget.session.terminal.buffer;
+    var cell = render.getCellOffset(local) as CellOffset;
+    if (cell.x >= anchor.x) {
+      cell = CellOffset(cell.x + 1, cell.y);
+    }
+    controller.setSelection(
+      anchor.line!.createAnchor(anchor.x),
+      buffer.createAnchorFromOffset(cell),
+    );
+  }
+
   void _beginSelectionDrag(PointerDownEvent event) {
     _endSelectionDrag();
     if (ended ||
@@ -884,8 +913,11 @@ class _TerminalPaneState extends State<TerminalPane> {
     if (render == null) return;
     try {
       final local = render.globalToLocal(event.position) as Offset;
-      _selectionDragAnchor = render.getCellOffset(local) as CellOffset;
+      final cell = render.getCellOffset(local) as CellOffset;
+      _selectionDragAnchor = widget.session.terminal.buffer
+          .createAnchorFromOffset(cell);
       _selectionDragPointer = event.position;
+      _addSelectionRoute();
     } catch (_) {
       _selectionDragAnchor = null;
       _selectionDragPointer = null;
@@ -905,6 +937,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     if (render == null) return;
     try {
       final local = render.globalToLocal(event.position) as Offset;
+      _updateMouseSelection(render, local);
       final height = (render.size as Size).height;
       const edge = 28.0;
       if (local.dy < edge || local.dy > height - edge) {
@@ -925,29 +958,15 @@ class _TerminalPaneState extends State<TerminalPane> {
 
   void _startSelectionAutoScroll() {
     if (_selectionScrollTimer != null) return;
-    _selectionScrollWaitTicks = 0;
-    if (!_selectionRouteAdded) {
-      GestureBinding.instance.pointerRouter.addGlobalRoute(
-        _globalSelectionPointer,
-      );
-      _selectionRouteAdded = true;
-    }
     _selectionScrollTimer = Timer.periodic(
-      const Duration(milliseconds: 45),
+      const Duration(milliseconds: 30),
       (_) => _selectionAutoScrollTick(),
     );
   }
 
   void _stopSelectionAutoScroll() {
-    if (_selectionRouteAdded) {
-      GestureBinding.instance.pointerRouter.removeGlobalRoute(
-        _globalSelectionPointer,
-      );
-      _selectionRouteAdded = false;
-    }
     _selectionScrollTimer?.cancel();
     _selectionScrollTimer = null;
-    _selectionScrollWaitTicks = 0;
   }
 
   void _selectionAutoScrollTick() {
@@ -957,12 +976,6 @@ class _TerminalPaneState extends State<TerminalPane> {
       _stopSelectionAutoScroll();
       return;
     }
-    if (controller.selection == null) {
-      _selectionScrollWaitTicks++;
-      if (_selectionScrollWaitTicks > 20) _stopSelectionAutoScroll();
-      return;
-    }
-    _selectionScrollWaitTicks = 0;
     final dynamic render = _terminalViewKey.currentState?.renderTerminal;
     if (render == null || !_terminalScroll.hasClients) {
       _stopSelectionAutoScroll();
@@ -983,18 +996,17 @@ class _TerminalPaneState extends State<TerminalPane> {
         _stopSelectionAutoScroll();
         return;
       }
+      final distance = direction < 0
+          ? edge - local.dy
+          : local.dy - (height - edge);
+      final lines = (1 + distance / edge * 6).floor().clamp(1, 12);
       final position = _terminalScroll.position;
-      final target = (position.pixels + direction * lineHeight).clamp(
+      final target = (position.pixels + direction * lineHeight * lines).clamp(
         position.minScrollExtent,
         position.maxScrollExtent,
       );
       if (target != position.pixels) _terminalScroll.jumpTo(target);
-      final cell = render.getCellOffset(local) as CellOffset;
-      final buffer = widget.session.terminal.buffer;
-      controller.setSelection(
-        buffer.createAnchorFromOffset(anchor),
-        buffer.createAnchorFromOffset(cell),
-      );
+      _updateMouseSelection(render, local);
     } catch (_) {
       _stopSelectionAutoScroll();
     }
@@ -1002,6 +1014,7 @@ class _TerminalPaneState extends State<TerminalPane> {
 
   void _endSelectionDrag() {
     _stopSelectionAutoScroll();
+    _removeSelectionRoute();
     _selectionDragAnchor = null;
     _selectionDragPointer = null;
   }
@@ -1926,13 +1939,13 @@ class _TerminalPaneState extends State<TerminalPane> {
     ],
   );
 
-  Widget _paneTitle(String text, bool broadcasting) {
+  Widget _paneTitle(String text, bool broadcasting, {int flex = 3}) {
     final data = widget.paneDragData;
     if (data == null) {
-      return Expanded(flex: 3, child: _titleContent(text, broadcasting));
+      return Expanded(flex: flex, child: _titleContent(text, broadcasting));
     }
     return Expanded(
-      flex: 3,
+      flex: flex,
       child: Draggable<String>(
         data: data,
         dragAnchorStrategy: pointerDragAnchorStrategy,
@@ -2001,10 +2014,11 @@ class _TerminalPaneState extends State<TerminalPane> {
             '${ended ? '已断开 · ' : ''}${widget.session.title}'
             '${broadcasting ? ' · 广播 $targets' : ''}',
             broadcasting,
+            flex: showMetrics ? 2 : 3,
           ),
           if (showMetrics)
-            Flexible(
-              flex: 2,
+            Expanded(
+              flex: constraints.maxWidth >= 1000 ? 6 : 4,
               child: _metricsBar(showHostMetrics: constraints.maxWidth >= 1000),
             )
           else if (!compact && !ended && widget.active)
@@ -2107,13 +2121,6 @@ class _TerminalPaneState extends State<TerminalPane> {
           if (widget.onBroadcastChanged != null)
             PopupMenuButton<BroadcastScope>(
               tooltip: '广播输入',
-              icon: Icon(
-                Icons.podcasts,
-                color: broadcasting
-                    ? const Color(0xffffc66d)
-                    : const Color(0xffa5adba),
-                size: 17,
-              ),
               onSelected: widget.onBroadcastChanged,
               itemBuilder: (_) => [
                 if (broadcasting)
@@ -2137,11 +2144,28 @@ class _TerminalPaneState extends State<TerminalPane> {
                   child: const Text('全部已连接会话'),
                 ),
               ],
+              child: SizedBox(
+                width: 30,
+                height: 30,
+                child: Icon(
+                  Icons.podcasts,
+                  color: broadcasting
+                      ? const Color(0xffffc66d)
+                      : const Color(0xffa5adba),
+                  size: 17,
+                ),
+              ),
             ),
           if (!compact) ...[
             if (widget.snippets != null)
               IconButton(
                 tooltip: '命令片段',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 30,
+                  height: 30,
+                ),
                 onPressed: ended ? null : openSnippets,
                 icon: const Icon(
                   Icons.code,
@@ -2151,6 +2175,9 @@ class _TerminalPaneState extends State<TerminalPane> {
               ),
             IconButton(
               tooltip: '终端外观',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
               onPressed: editAppearance,
               icon: const Icon(
                 Icons.palette_outlined,
@@ -2160,6 +2187,9 @@ class _TerminalPaneState extends State<TerminalPane> {
             ),
             IconButton(
               tooltip: '搜索终端历史',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
               onPressed: searchHistory,
               icon: const Icon(
                 Icons.search,
@@ -2169,11 +2199,17 @@ class _TerminalPaneState extends State<TerminalPane> {
             ),
             IconButton(
               tooltip: '复制选中内容',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
               onPressed: copy,
               icon: const Icon(Icons.copy, color: Color(0xffa5adba), size: 17),
             ),
             IconButton(
               tooltip: '粘贴',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
               onPressed: ended ? null : paste,
               icon: const Icon(
                 Icons.content_paste,
@@ -2184,11 +2220,6 @@ class _TerminalPaneState extends State<TerminalPane> {
           ],
           PopupMenuButton<String>(
             tooltip: '窗格操作',
-            icon: const Icon(
-              Icons.more_vert,
-              color: Color(0xffa5adba),
-              size: 17,
-            ),
             onSelected: paneMenu,
             itemBuilder: (_) => [
               if (ended && widget.onReconnect != null)
@@ -2242,6 +2273,11 @@ class _TerminalPaneState extends State<TerminalPane> {
                 const PopupMenuItem(value: 'splitback', child: Text('拆回标签')),
               const PopupMenuItem(value: 'close', child: Text('关闭窗格')),
             ],
+            child: const SizedBox(
+              width: 30,
+              height: 30,
+              child: Icon(Icons.more_vert, color: Color(0xffa5adba), size: 17),
+            ),
           ),
         ],
       );
@@ -2257,12 +2293,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     _selectionMenuTimer?.cancel();
     _selectionMenuOverlay?.remove();
     _selectionScrollTimer?.cancel();
-    if (_selectionRouteAdded) {
-      GestureBinding.instance.pointerRouter.removeGlobalRoute(
-        _globalSelectionPointer,
-      );
-      _selectionRouteAdded = false;
-    }
+    _removeSelectionRoute();
     _terminalScroll.dispose();
     _highlightTimer?.cancel();
     _shellProbeTimer?.cancel();
@@ -2443,6 +2474,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                                           Theme.of(context).platform ==
                                               TargetPlatform.android,
                                       widget.session.terminal,
+                                      mouseSelection: false,
                                       theme: terminalAppearance.activeTheme,
                                       controller: controller,
                                       scrollController: _terminalScroll,

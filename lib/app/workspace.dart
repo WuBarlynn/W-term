@@ -3757,8 +3757,6 @@ class _WorkspaceState extends State<Workspace>
                     Expanded(
                       child: Column(
                         children: [
-                          if (Platform.isMacOS)
-                            const DragToMoveArea(child: SizedBox(height: 28)),
                           if (!focusMode) ...[
                             sessionBar(wide),
                             const Divider(height: 1),

@@ -22,6 +22,7 @@ class TerminalGestureHandler extends StatefulWidget {
     this.onTertiaryTapDown,
     this.onTertiaryTapUp,
     this.readOnly = false,
+    this.mouseSelection = true,
   });
 
   final TerminalViewState terminalView;
@@ -45,6 +46,7 @@ class TerminalGestureHandler extends StatefulWidget {
   final GestureTapUpCallback? onTertiaryTapUp;
 
   final bool readOnly;
+  final bool mouseSelection;
 
   @override
   State<TerminalGestureHandler> createState() => _TerminalGestureHandlerState();
@@ -176,15 +178,22 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
 
   void onDragStart(DragStartDetails details) {
     _lastDragStartDetails = details;
-
-    details.kind == PointerDeviceKind.mouse
-        ? renderTerminal.selectCharacters(details.localPosition)
-        : renderTerminal.selectWord(details.localPosition);
+    if (details.kind == PointerDeviceKind.mouse) {
+      if (widget.mouseSelection) {
+        renderTerminal.selectCharacters(details.localPosition);
+      }
+      return;
+    }
+    renderTerminal.selectWord(details.localPosition);
   }
 
   void onDragUpdate(DragUpdateDetails details) {
+    final start = _lastDragStartDetails;
+    if (start == null) return;
+    final mouse = start.kind == PointerDeviceKind.mouse;
+    if (mouse && !widget.mouseSelection) return;
     renderTerminal.selectCharacters(
-      _lastDragStartDetails!.localPosition,
+      start.localPosition,
       details.localPosition,
     );
   }

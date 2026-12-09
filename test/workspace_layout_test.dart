@@ -53,9 +53,7 @@ class OfflineSnippetStore extends KeychainHostStore implements SnippetStore {
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
-  testWidgets('macOS session bar starts below the titlebar drag area', (
-    tester,
-  ) async {
+  testWidgets('macOS session bar uses the top edge', (tester) async {
     if (!Platform.isMacOS) return;
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1;
@@ -67,7 +65,7 @@ void main() {
     await tester.pumpAndSettle();
     final bar = find.byKey(const ValueKey('session-bar'));
     expect(bar, findsOneWidget);
-    expect(tester.getTopLeft(bar).dy, greaterThanOrEqualTo(28));
+    expect(tester.getTopLeft(bar).dy, lessThan(1));
     expect(tester.takeException(), isNull);
   });
   testWidgets(

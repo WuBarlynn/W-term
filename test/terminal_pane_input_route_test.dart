@@ -250,7 +250,16 @@ void main() {
     expect(controller.selection, isNotNull);
     final selected = session.terminal.buffer.getText(controller.selection!);
     expect(selected, contains('line 0180'));
+    expect(selected, contains('line 0000'));
+    expect(selected, contains('line 0199'));
     expect(scroll.offset, lessThan(scroll.position.maxScrollExtent));
+    int bottomRow(BufferRange range) =>
+        range.begin.y > range.end.y ? range.begin.y : range.end.y;
+    final anchorBefore = bottomRow(controller.selection!);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(controller.selection, isNotNull);
+    expect(bottomRow(controller.selection!), anchorBefore);
+    expect(session.terminal.buffer.getText(controller.selection!), contains('line 0000'));
     await gesture.up();
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(seconds: 2));

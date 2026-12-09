@@ -50,6 +50,7 @@ class TerminalView extends StatefulWidget {
     this.readOnly = false,
     this.hardwareKeyboardOnly = false,
     this.simulateScroll = true,
+    this.mouseSelection = true,
   });
 
   /// The underlying terminal that this widget renders.
@@ -146,6 +147,11 @@ class TerminalView extends StatefulWidget {
   /// keys to the application. This is standard behavior for most terminal
   /// emulators. True by default.
   final bool simulateScroll;
+
+  /// Whether mouse drags update the text selection. Hosts that anchor
+  /// selections themselves can disable this to keep the anchor stable while
+  /// the viewport scrolls. Touch selection is unaffected.
+  final bool mouseSelection;
 
   @override
   State<TerminalView> createState() => TerminalViewState();
@@ -312,6 +318,7 @@ class TerminalViewState extends State<TerminalView> {
       onSecondaryTapUp:
           widget.onSecondaryTapUp != null ? _onSecondaryTapUp : null,
       readOnly: widget.readOnly,
+      mouseSelection: widget.mouseSelection,
       child: child,
     );
 
