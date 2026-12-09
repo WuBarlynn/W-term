@@ -9,6 +9,7 @@
 - 更新检查区分“当前已是最新版本”和网络/服务失败；失败提示可重试，下载失败可重试，SHA256 校验失败可打开发布页。
 - SVG/AVIF 完成评估但未引入：缺少跨平台一致的受控解码验证，插件还会增加发布体积；继续通过系统应用/分享打开。
 - 验证：Flutter 全量 **381 项**、`flutter analyze` 通过；新增 260 px 文件面板布局与重试入口测试。
+- 发布：单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48255368989）成功；Release v1.1.14 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP，SHA256SUMS 已发布。
 
 ## 1.1.13 搜索、补全与高亮性能（2026-12-08）
 
