@@ -144,8 +144,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "ndk;28.2.13676358" "platforms;android-36"
+      - name: Install Android NDK
+        run: |
+          set -euo pipefail
+          sdkmanager="$(find "${ANDROID_HOME}/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" "ndk;28.2.13676358" "platforms;android-36"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.4'
