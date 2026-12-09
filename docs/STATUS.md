@@ -9,6 +9,7 @@
 - macOS 在标签栏上方保留 28 px 原生标题栏拖拽区，标签栏整体下移，拖动标签或排序手柄不再触发窗口移动；聚焦模式同样避让该区域。
 - 文件面板的工具栏切换与面板头部收起共用同一状态，打开/收起不再需要在多个位置寻找入口。
 - 验证：Flutter 全量 **374 项**、`flutter analyze` 通过；新增工具栏状态测试与 macOS 标签栏偏移测试。
+- 发布：单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48207199863）成功；Release v1.1.6 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP，SHA256SUMS 已发布。
 
 ## 1.1.5 日常操作稳定性（2026-12-08）
 
