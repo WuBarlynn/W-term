@@ -9,6 +9,7 @@
 - 状态指标栏在空间不足时等比缩放而不是裁切文字。
 - 新增 `docs/PERFORMANCE_1.1.md` 与可复现微基准：Apple M1 上 1k/10k/50k 行朴素扫描 1.07/6.23/4.29 ms，相同查询缓存命中约 0.005 ms；3000 行高亮关键字 1.77 ms、正则 3.28 ms、签名 0.64 ms。
 - 验证：Flutter 全量 **382 项**、`flutter analyze` 通过；微基准为 VM JIT 结果，不是 Release AOT UI 帧剖析。
+- 发布：单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48259798315）成功；Release v1.1.15 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP，SHA256SUMS 已发布。
 
 ## 1.1.14 窄面板与错误恢复（2026-12-08）
 
