@@ -12,6 +12,7 @@
 - 左侧主机行图标改为 20 px 软底图标块，图标与文字间距 10 px、垂直居中，标题/副标题层级与颜色调整，行高仍为 40 px。
 - 新增 Android 工程与统一 Build 工作流 android job：Java 17、NDK 27.3、四个 Rust Android target、Android vendored OpenSSL 和 core library desugaring，构建通用 Release APK；APK 加入 Release 附件和 SHA256SUMS，使用调试签名，仅用于安装测试。
 - 验证：Flutter 全量 **388 项**、`flutter analyze` 通过；Rust 全量 **123 通过 / 19 ignored**；Android APK 由 CI 构建验证。
+- 发布：单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48290102469）成功；Release v1.1.19 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP、调试签名 Android APK，六项附件与 SHA256SUMS 已发布。
 
 ## 1.1.17 后台传输与全局进度（2026-12-08）
 
