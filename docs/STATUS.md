@@ -10,6 +10,7 @@
 - 无原生标题栏后窗口使用 10 px 圆角内容层；全屏、最小化、关闭和退出确认沿用现有流程。
 - 保留 1.1.7/1.1.8 的固定缓冲区锚点选区、30 ms 边缘滚动、完整状态指标、文件面板收起与自绘窗口按钮。
 - 验证：Flutter 全量 **375 项**、`flutter analyze` 通过；macOS Debug 构建通过；窗口按钮与标签栏布局测试通过。
+- 发布：单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48225940427）成功；Release v1.1.9 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP，SHA256SUMS 已发布。
 
 ## 1.1.8 窗口按钮与标签拖拽修复（2026-12-08）
 
