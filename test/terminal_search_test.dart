@@ -13,14 +13,14 @@ void main() {
       ),
     );
     await tester.enterText(find.byType(TextField), 'error');
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
     expect(find.text('匹配 2 行 · 当前历史快照'), findsOneWidget);
     await tester.tap(find.byType(Checkbox));
     await tester.pump();
     expect(find.text('匹配 1 行 · 当前历史快照'), findsOneWidget);
     lines = ['新的连接成功'];
     await tester.enterText(find.byType(TextField), '成功');
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
     expect(find.text('连接成功'), findsOneWidget);
     await tester.tap(find.byTooltip('刷新历史快照'));
     await tester.pump();

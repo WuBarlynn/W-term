@@ -63,6 +63,27 @@ void main() {
     final other = findRegexMatches(lines, rules, {'db'});
     expect(other.any((m) => m.line == 0), isFalse);
     expect(other.any((m) => m.line == 2), isTrue);
-    expect(findRegexMatches(lines, [const KeywordHighlightRule([], '[')], {}), isEmpty);
+    expect(
+      findRegexMatches(lines, [const KeywordHighlightRule([], '[')], {}),
+      isEmpty,
+    );
+  });
+
+  test('unsafe and oversized regex work stays bounded', () {
+    expect(isSafeHighlightPattern(r'(a+)+$'), isFalse);
+    expect(isSafeHighlightPattern(r'(.*)*x'), isFalse);
+    expect(isSafeHighlightPattern(r'^error$'), isTrue);
+    final unsafe = findRegexMatches(
+      ['aaaaaa'],
+      [const KeywordHighlightRule([], r'(a+)+$')],
+      {},
+    );
+    expect(unsafe, isEmpty);
+    final longLine = findRegexMatches(
+      ['x' * 5000 + ' error'],
+      [const KeywordHighlightRule([], 'error')],
+      {},
+    );
+    expect(longLine, isEmpty);
   });
 }

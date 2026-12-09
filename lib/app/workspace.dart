@@ -3542,6 +3542,7 @@ class _WorkspaceState extends State<Workspace>
     active: _activeTabIndex >= 0 && tabs[selected] == tab,
     sessions: sessions,
     snippets: hostStore is SnippetStore ? hostStore as SnippetStore : null,
+    history: commandHistory,
     ruleStore: hostStore is ForwardRuleStore
         ? hostStore as ForwardRuleStore
         : null,
@@ -3980,6 +3981,7 @@ class _TabView extends StatefulWidget {
   final List<_Session> sessions;
   final SnippetStore? snippets;
   final ForwardRuleStore? ruleStore;
+  final CommandHistory? history;
   final bool active;
   final BroadcastScope broadcastScope;
   final ValueChanged<BroadcastScope> onBroadcastChanged;
@@ -4003,6 +4005,7 @@ class _TabView extends StatefulWidget {
     required this.sessions,
     this.snippets,
     this.ruleStore,
+    this.history,
     required this.active,
     required this.broadcastScope,
     required this.onBroadcastChanged,
@@ -4134,6 +4137,7 @@ class _TabViewState extends State<_TabView> {
           tab: widget.tab,
           sessions: widget.sessions,
           snippets: widget.snippets,
+          history: widget.history,
           active: widget.active,
           broadcastScope: widget.broadcastScope,
           onBroadcastChanged: widget.onBroadcastChanged,
@@ -4192,6 +4196,7 @@ class _PaneTree extends StatelessWidget {
   final WorkspaceTab tab;
   final List<_Session> sessions;
   final SnippetStore? snippets;
+  final CommandHistory? history;
   final bool active;
   final BroadcastScope broadcastScope;
   final ValueChanged<BroadcastScope> onBroadcastChanged;
@@ -4218,6 +4223,7 @@ class _PaneTree extends StatelessWidget {
     required this.tab,
     required this.sessions,
     this.snippets,
+    this.history,
     required this.active,
     required this.broadcastScope,
     required this.onBroadcastChanged,
@@ -4262,6 +4268,7 @@ class _PaneTree extends StatelessWidget {
       key: ValueKey(session.id),
       session: session.terminal,
       snippets: snippets,
+      history: history,
       active: active && tab.activeSessionId == session.id,
       broadcastScope: broadcastScope,
       broadcastTargetCount: targets.length,
@@ -4318,6 +4325,7 @@ class _PaneTree extends StatelessWidget {
             tab: tab,
             sessions: sessions,
             snippets: snippets,
+            history: history,
             active: active,
             broadcastScope: broadcastScope,
             onBroadcastChanged: onBroadcastChanged,
@@ -4343,6 +4351,7 @@ class _PaneTree extends StatelessWidget {
             tab: tab,
             sessions: sessions,
             snippets: snippets,
+            history: history,
             active: active,
             broadcastScope: broadcastScope,
             onBroadcastChanged: onBroadcastChanged,

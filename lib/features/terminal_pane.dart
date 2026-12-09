@@ -1,3 +1,4 @@
+import '../app/command_history.dart';
 import '../app/snippet_store.dart';
 import '../app/command_completion.dart';
 import '../app/keyword_highlights.dart';
@@ -46,6 +47,7 @@ import '../app/workspace_layout.dart';
 class TerminalPane extends StatefulWidget {
   final TerminalSession session;
   final SnippetStore? snippets;
+  final CommandHistory? history;
   final bool active;
   final BroadcastScope broadcastScope;
   final int broadcastTargetCount;
@@ -67,6 +69,7 @@ class TerminalPane extends StatefulWidget {
     super.key,
     required this.session,
     this.snippets,
+    this.history,
     required this.active,
     this.broadcastScope = BroadcastScope.off,
     this.broadcastTargetCount = 0,
@@ -110,6 +113,7 @@ class _TerminalPaneState extends State<TerminalPane> {
   bool _selectionRouteAdded = false;
   final _inputTracker = TerminalInputTracker();
   Timer? _highlightTimer;
+  int? _highlightSignature;
   static const _imeChannel = MethodChannel('dev.wterm/biometrics');
   List<CommandCompletion> _completions = const [];
   String _completionSignature = '';
@@ -203,11 +207,33 @@ class _TerminalPaneState extends State<TerminalPane> {
 
   void _refreshCompletions() {
     if (!mounted) return;
-    final next = pluginSettings.commandCompletion && !ended
-        ? commandSuggestions(_inputTracker.current)
-        : <CommandCompletion>[];
+    final input = _inputTracker.current;
+    var next = <CommandCompletion>[];
+    if (pluginSettings.commandCompletion &&
+        !ended &&
+        !widget.session.terminal.isUsingAltBuffer) {
+      final history = widget.history;
+      final seen = <String>{};
+      if (history != null && input.trim().isNotEmpty) {
+        for (final entry in historyCommandSuggestions(
+          input,
+          history.entries,
+          host: widget.session.host,
+          username: widget.session.username,
+        )) {
+          if (seen.add(entry.value)) next.add(entry);
+        }
+      }
+      for (final entry in commandSuggestions(input)) {
+        if (seen.add(entry.value)) next.add(entry);
+      }
+      next = next.take(6).toList();
+    }
     final signature = next
-        .map((entry) => '${entry.group}\u0000${entry.value}')
+        .map(
+          (entry) =>
+              '${entry.group}\u0000${entry.value}\u0000${entry.insertionText}',
+        )
         .join('\u0001');
     if (signature == _completionSignature) return;
     setState(() {
@@ -310,6 +336,7 @@ class _TerminalPaneState extends State<TerminalPane> {
 
   void _markLinksDirty() {
     _linkRepaint.value++;
+    if (keywordHighlights.enabled) _scheduleHighlights();
   }
 
   void _imeFocusChanged() {
@@ -342,12 +369,17 @@ class _TerminalPaneState extends State<TerminalPane> {
 
   void _applyHighlights() {
     try {
-      for (final highlight in List.of(controller.highlights)) {
-        highlight.dispose();
-      }
-      if (!keywordHighlights.enabled ||
-          (keywordHighlights.keywords.isEmpty &&
-              keywordHighlights.hostRules.isEmpty)) {
+      final enabled =
+          keywordHighlights.enabled &&
+          (keywordHighlights.keywords.isNotEmpty ||
+              keywordHighlights.hostRules.isNotEmpty);
+      if (!enabled) {
+        if (_highlightSignature != null) {
+          for (final highlight in List.of(controller.highlights)) {
+            highlight.dispose();
+          }
+          _highlightSignature = null;
+        }
         return;
       }
       final lines = widget.session.terminal.buffer.lines;
@@ -356,6 +388,22 @@ class _TerminalPaneState extends State<TerminalPane> {
         for (var index = start; index < lines.length; index++)
           lines[index].getText(),
       ];
+      final signature = Object.hash(
+        start,
+        Object.hashAll(texts),
+        Object.hashAll(keywordHighlights.keywords),
+        Object.hashAll(
+          keywordHighlights.hostRules.map(
+            (rule) => '${rule.tags.join(',')}\u0000${rule.pattern}',
+          ),
+        ),
+        Object.hashAll(widget.hostTags),
+        keywordHighlights.colorArgb,
+      );
+      if (signature == _highlightSignature) return;
+      for (final highlight in List.of(controller.highlights)) {
+        highlight.dispose();
+      }
       final matches = [
         ...findKeywordMatches(texts, keywordHighlights.keywords),
         ...findRegexMatches(
@@ -379,6 +427,7 @@ class _TerminalPaneState extends State<TerminalPane> {
           color: Color(keywordHighlights.colorArgb),
         );
       }
+      _highlightSignature = signature;
     } catch (_) {
       // Highlights are best-effort; buffer edits can invalidate anchors.
     }
@@ -2788,9 +2837,14 @@ class _TerminalPaneState extends State<TerminalPane> {
                       child: ActionChip(
                         visualDensity: VisualDensity.compact,
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        label: Text(
-                          '${completion.value} · ${completion.description}',
-                          style: const TextStyle(fontSize: 11),
+                        label: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 340),
+                          child: Text(
+                            '${completion.value} · ${completion.description}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
                         ),
                         onPressed: () => _applyCompletion(completion),
                       ),

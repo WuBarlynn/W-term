@@ -75,18 +75,30 @@ class KeywordHighlightRule {
   }
 }
 
+/// Rejects patterns with common nested-quantifier blowups. Together with the
+/// line length and elapsed-time budgets this keeps user regexes bounded.
+bool isSafeHighlightPattern(String pattern) {
+  if (pattern.length > 256) return false;
+  if (RegExp(r'\([^)]*[+*][^)]*\)[+*]').hasMatch(pattern)) return false;
+  if (RegExp(r'\.\*[+*]|\.\+[+*]').hasMatch(pattern)) return false;
+  return true;
+}
+
 /// Finds non-overlapping regex matches for rules whose tags intersect [hostTags].
 List<KeywordMatch> findRegexMatches(
   List<String> lines,
   List<KeywordHighlightRule> rules,
   Set<String> hostTags, {
   int maxMatches = 200,
+  int maxLineLength = 4096,
+  Duration timeBudget = const Duration(milliseconds: 40),
 }) {
   final applicable = rules.where(
     (rule) => rule.tags.isEmpty || rule.tags.any(hostTags.contains),
   );
   final patterns = <RegExp>[];
   for (final rule in applicable) {
+    if (!isSafeHighlightPattern(rule.pattern)) continue;
     try {
       patterns.add(RegExp(rule.pattern, caseSensitive: false, multiLine: true));
     } catch (_) {
@@ -95,9 +107,13 @@ List<KeywordMatch> findRegexMatches(
   }
   if (patterns.isEmpty) return const [];
   final matches = <KeywordMatch>[];
+  final watch = Stopwatch()..start();
   for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    if (watch.elapsed > timeBudget) break;
+    final line = lines[lineIndex];
+    if (line.length > maxLineLength) continue;
     for (final pattern in patterns) {
-      for (final match in pattern.allMatches(lines[lineIndex])) {
+      for (final match in pattern.allMatches(line)) {
         if (match.start == match.end) continue;
         matches.add(KeywordMatch(lineIndex, match.start, match.end));
         if (matches.length >= maxMatches) return matches;

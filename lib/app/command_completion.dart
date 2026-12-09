@@ -1,3 +1,5 @@
+import 'command_history.dart';
+
 /// Shell-command palette used by the completion plugin. Entries are curated
 /// descriptions, not a replacement for the remote shell's own completion.
 const commandCompletionCatalog = <String, List<(String, String)>>{
@@ -265,11 +267,72 @@ const commandCompletionCatalog = <String, List<(String, String)>>{
 
 class CommandCompletion {
   final String value, description, group;
+
+  /// Full text to insert instead of completing the current token. History
+  /// suggestions use this so adopting one never appends a newline.
+  final String? insertionText;
   const CommandCompletion({
     required this.value,
     required this.description,
     required this.group,
+    this.insertionText,
   });
+}
+
+bool isSensitiveHistoryCommand(String command) {
+  final lower = command.toLowerCase();
+  if (RegExp(
+    r'(^|\s)(--?password|passwd|token|secret|api[-_]?key|authorization)(=|\s|$)',
+  ).hasMatch(lower)) {
+    return true;
+  }
+  if (RegExp(
+    r'(^|\s)(export\s+)?[a-z0-9_]*(token|secret|password|api_key)[a-z0-9_]*=',
+  ).hasMatch(lower)) {
+    return true;
+  }
+  if (RegExp(r'\b(gh[pousr]_|github_pat_|sk-|akia|xox[baprs]-)')
+      .hasMatch(command)) {
+    return true;
+  }
+  if (lower.contains('-----begin') && lower.contains('private key')) {
+    return true;
+  }
+  if (RegExp(r'\b(curl|wget)\b.*\s-u\s').hasMatch(lower)) return true;
+  return false;
+}
+
+/// Recent commands for the same saved host and user, newest first. Candidates
+/// are filtered for sensitive arguments and never include an execute newline.
+List<CommandCompletion> historyCommandSuggestions(
+  String input,
+  Iterable<CommandHistoryEntry> entries, {
+  required String host,
+  required String username,
+  int limit = 4,
+}) {
+  if (input.contains('\n') || input.contains('\r')) return const [];
+  final typed = input.trimLeft();
+  if (typed.isEmpty) return const [];
+  final seen = <String>{};
+  final result = <CommandCompletion>[];
+  for (final entry in entries) {
+    if (entry.host != host || entry.username != username) continue;
+    final command = entry.command.trim();
+    if (!command.startsWith(typed) || command == typed) continue;
+    if (isSensitiveHistoryCommand(command)) continue;
+    if (!seen.add(command)) continue;
+    result.add(
+      CommandCompletion(
+        value: command,
+        description: '历史命令',
+        group: '历史',
+        insertionText: command.substring(typed.length),
+      ),
+    );
+    if (result.length >= limit) break;
+  }
+  return result;
 }
 
 /// Returns completions for the token being typed. Only the first (and for
@@ -332,6 +395,8 @@ List<CommandCompletion> commandSuggestions(String input, {int limit = 6}) {
 
 /// Bytes that complete [completion] relative to [input] without executing it.
 String completionInsertion(String input, CommandCompletion completion) {
+  final explicit = completion.insertionText;
+  if (explicit != null) return explicit;
   final trailingSpace = RegExp(r'\s$').hasMatch(input);
   final trimmed = input.trimLeft();
   final tokens = input.trimRight().split(RegExp(r'\s+'));

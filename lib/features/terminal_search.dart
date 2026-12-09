@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import '../app/font_catalog.dart';
+import '../app/terminal_search_index.dart';
 
 import 'package:flutter/material.dart';
 
@@ -13,27 +16,43 @@ class TerminalSearch extends StatefulWidget {
 
 class _TerminalSearchState extends State<TerminalSearch> {
   final query = TextEditingController();
-  late List<String> lines = widget.snapshot();
+  late TerminalSearchIndex index;
+  List<int> matches = const [];
   bool caseSensitive = false;
+  Timer? _searchTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    index = TerminalSearchIndex(widget.snapshot());
+  }
+
   @override
   void dispose() {
+    _searchTimer?.cancel();
     query.dispose();
-    lines = [];
     super.dispose();
+  }
+
+  void _runSearch() {
+    _searchTimer?.cancel();
+    final next = index.search(query.text, caseSensitive: caseSensitive);
+    if (mounted) setState(() => matches = next);
+  }
+
+  void _scheduleSearch() {
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 90), _runSearch);
+  }
+
+  void _refreshSnapshot() {
+    index = TerminalSearchIndex(widget.snapshot());
+    _runSearch();
   }
 
   @override
   Widget build(BuildContext context) {
-    final needle = caseSensitive ? query.text : query.text.toLowerCase();
-    final matches = needle.isEmpty
-        ? <int>[]
-        : [
-            for (var i = 0; i < lines.length; i++)
-              if ((caseSensitive ? lines[i] : lines[i].toLowerCase()).contains(
-                needle,
-              ))
-                i,
-          ];
+    final needle = query.text;
     return AlertDialog(
       scrollable: true,
       title: const Text('搜索终端历史'),
@@ -51,7 +70,7 @@ class _TerminalSearchState extends State<TerminalSearch> {
               controller: query,
               autofocus: true,
               maxLength: 256,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(_scheduleSearch),
               decoration: const InputDecoration(
                 labelText: '查找文本',
                 prefixIcon: Icon(Icons.search),
@@ -61,13 +80,16 @@ class _TerminalSearchState extends State<TerminalSearch> {
               children: [
                 Checkbox(
                   value: caseSensitive,
-                  onChanged: (v) => setState(() => caseSensitive = v!),
+                  onChanged: (v) {
+                    setState(() => caseSensitive = v!);
+                    _runSearch();
+                  },
                 ),
                 const Text('区分大小写'),
                 const Spacer(),
                 IconButton(
                   tooltip: '刷新历史快照',
-                  onPressed: () => setState(() => lines = widget.snapshot()),
+                  onPressed: _refreshSnapshot,
                   icon: const Icon(Icons.refresh),
                 ),
               ],
@@ -83,8 +105,8 @@ class _TerminalSearchState extends State<TerminalSearch> {
                     )
                   : ListView.builder(
                       itemCount: matches.length,
-                      itemBuilder: (_, index) {
-                        final line = matches[index];
+                      itemBuilder: (_, matchIndex) {
+                        final line = matches[matchIndex];
                         return Padding(
                           padding: const EdgeInsets.symmetric(vertical: 8),
                           child: Row(
@@ -99,7 +121,7 @@ class _TerminalSearchState extends State<TerminalSearch> {
                               ),
                               Expanded(
                                 child: SelectableText(
-                                  lines[line],
+                                  index.lines[line],
                                   style: const TextStyle(
                                     fontFamily: 'Menlo',
                                     fontFamilyFallback: monoFontFallback,
