@@ -152,8 +152,9 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byTooltip('文件面板'), findsOneWidget);
+    expect(find.byTooltip('打开文件面板'), findsOneWidget);
     expect(find.byTooltip('端口转发'), findsOneWidget);
+    expect(find.byIcon(Icons.folder_outlined), findsOneWidget);
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(seconds: 2));
   });
@@ -272,5 +273,33 @@ void main() {
       find.byKey(const ValueKey('terminal-link-underlines')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('open files panel switches the toolbar button to collapse', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 520);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final session = _LiveSession();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TerminalPane(
+            session: session,
+            active: true,
+            onActivate: () {},
+            onToggleFiles: () {},
+            filesOpen: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byTooltip('收起文件面板'), findsOneWidget);
+    expect(find.byIcon(Icons.folder_open), findsOneWidget);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 2));
   });
 }

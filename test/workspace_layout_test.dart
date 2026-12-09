@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +53,23 @@ class OfflineSnippetStore extends KeychainHostStore implements SnippetStore {
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  testWidgets('macOS session bar starts below the titlebar drag area', (
+    tester,
+  ) async {
+    if (!Platform.isMacOS) return;
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(home: Workspace(hostStore: OfflineSnippetStore())),
+    );
+    await tester.pumpAndSettle();
+    final bar = find.byKey(const ValueKey('session-bar'));
+    expect(bar, findsOneWidget);
+    expect(tester.getTopLeft(bar).dy, greaterThanOrEqualTo(28));
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
     'full sidebar remains scrollable in landscape and opens proxy settings',
     (tester) async {

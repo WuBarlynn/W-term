@@ -57,6 +57,7 @@ class TerminalPane extends StatefulWidget {
   final VoidCallback? onOpenFiles;
   final VoidCallback? onToggleFiles;
   final VoidCallback? onOpenForwarding;
+  final bool filesOpen;
   final VoidCallback onActivate;
   final VoidCallback? onSplitHorizontal;
   final VoidCallback? onSplitVertical;
@@ -77,6 +78,7 @@ class TerminalPane extends StatefulWidget {
     this.onOpenFiles,
     this.onToggleFiles,
     this.onOpenForwarding,
+    this.filesOpen = false,
     required this.onActivate,
     this.onSplitHorizontal,
     this.onSplitVertical,
@@ -2030,30 +2032,63 @@ class _TerminalPaneState extends State<TerminalPane> {
                 size: 17,
               ),
             ),
-          if (!compact && widget.onOpenForwarding != null)
-            IconButton(
-              tooltip: '端口转发',
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-              onPressed: widget.onOpenForwarding,
-              icon: const Icon(
-                Icons.settings_ethernet,
-                color: Color(0xffa5adba),
-                size: 17,
+          if (constraints.maxWidth >= 360 &&
+              (widget.onOpenForwarding != null || widget.onToggleFiles != null))
+            Container(
+              height: 30,
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: .045),
+                borderRadius: BorderRadius.circular(8),
               ),
-            ),
-          if (!compact && widget.onToggleFiles != null)
-            IconButton(
-              tooltip: '文件面板',
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-              onPressed: widget.onToggleFiles,
-              icon: const Icon(
-                Icons.folder_outlined,
-                color: Color(0xffa5adba),
-                size: 17,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.onOpenForwarding != null)
+                    IconButton(
+                      tooltip: '端口转发',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 36,
+                        height: 30,
+                      ),
+                      onPressed: widget.onOpenForwarding,
+                      icon: const Icon(
+                        Icons.settings_ethernet,
+                        color: Color(0xffa5adba),
+                        size: 18,
+                      ),
+                    ),
+                  if (widget.onOpenForwarding != null &&
+                      widget.onToggleFiles != null)
+                    Container(
+                      width: 1,
+                      height: 16,
+                      color: Colors.white.withValues(alpha: .08),
+                    ),
+                  if (widget.onToggleFiles != null)
+                    IconButton(
+                      tooltip: widget.filesOpen ? '收起文件面板' : '打开文件面板',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 36,
+                        height: 30,
+                      ),
+                      onPressed: widget.onToggleFiles,
+                      icon: Icon(
+                        widget.filesOpen
+                            ? Icons.folder_open
+                            : Icons.folder_outlined,
+                        color: widget.filesOpen
+                            ? const Color(0xff8ecdf5)
+                            : const Color(0xffa5adba),
+                        size: 18,
+                      ),
+                    ),
+                ],
               ),
             ),
           if (widget.onSplitBack != null)
@@ -2164,9 +2199,9 @@ class _TerminalPaneState extends State<TerminalPane> {
               if (compact) ...[
                 const PopupMenuItem(value: 'copy', child: Text('复制选中内容')),
                 if (widget.onToggleFiles != null)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'files-toggle',
-                    child: Text('文件面板'),
+                    child: Text(widget.filesOpen ? '收起文件面板' : '打开文件面板'),
                   ),
                 if (widget.onOpenForwarding != null)
                   const PopupMenuItem(value: 'forwarding', child: Text('端口转发')),

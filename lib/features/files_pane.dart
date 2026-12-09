@@ -46,12 +46,14 @@ class FilesPane extends StatefulWidget {
   final String hostId;
   final bool dropActive;
   final String? followedPath;
+  final VoidCallback? onCollapse;
   const FilesPane({
     super.key,
     required this.connectionId,
     this.hostId = '',
     this.dropActive = true,
     this.followedPath,
+    this.onCollapse,
   });
   @override
   State<FilesPane> createState() => FilesPaneState();
@@ -1388,6 +1390,15 @@ class FilesPaneState extends State<FilesPane> {
                 padding: const EdgeInsets.all(10),
                 child: Row(
                   children: [
+                    if (widget.onCollapse != null)
+                      IconButton(
+                        tooltip: '收起文件面板',
+                        onPressed: widget.onCollapse,
+                        icon: const Icon(
+                          Icons.keyboard_double_arrow_right,
+                          size: 19,
+                        ),
+                      ),
                     IconButton(
                       tooltip: '上级目录',
                       onPressed: busy || listing == null

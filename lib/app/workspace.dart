@@ -3757,6 +3757,8 @@ class _WorkspaceState extends State<Workspace>
                     Expanded(
                       child: Column(
                         children: [
+                          if (Platform.isMacOS)
+                            const DragToMoveArea(child: SizedBox(height: 28)),
                           if (!focusMode) ...[
                             sessionBar(wide),
                             const Divider(height: 1),
@@ -4099,6 +4101,7 @@ class _TabViewState extends State<_TabView> {
           onOpenFiles: openFiles,
           onToggleFiles: toggleFiles,
           onOpenForwarding: openForwarding,
+          filesOpen: files,
           onLayoutChanged: () {
             if (mounted) setState(() {});
           },
@@ -4111,6 +4114,7 @@ class _TabViewState extends State<_TabView> {
           hostId: active.hostId,
           dropActive: widget.active && files && active.connected,
           followedPath: active.terminal.currentDirectory,
+          onCollapse: () => setState(() => files = false),
         );
         return Row(
           children: [
@@ -4160,6 +4164,7 @@ class _PaneTree extends StatelessWidget {
   final VoidCallback? onOpenFiles;
   final VoidCallback? onToggleFiles;
   final VoidCallback? onOpenForwarding;
+  final bool filesOpen;
   final VoidCallback onLayoutChanged;
   final VoidCallback onLayoutCommitted;
   const _PaneTree({
@@ -4180,6 +4185,7 @@ class _PaneTree extends StatelessWidget {
     this.onOpenFiles,
     this.onToggleFiles,
     this.onOpenForwarding,
+    this.filesOpen = false,
     required this.onLayoutChanged,
     required this.onLayoutCommitted,
   });
@@ -4221,6 +4227,7 @@ class _PaneTree extends StatelessWidget {
       onOpenFiles: onOpenFiles,
       onToggleFiles: onToggleFiles,
       onOpenForwarding: onOpenForwarding,
+      filesOpen: filesOpen,
       onActivate: () => onActivate(session.id),
       onSplitHorizontal: () => onSplit(session.id, Axis.horizontal),
       onSplitVertical: () => onSplit(session.id, Axis.vertical),
@@ -4278,6 +4285,7 @@ class _PaneTree extends StatelessWidget {
             onOpenFiles: onOpenFiles,
             onToggleFiles: onToggleFiles,
             onOpenForwarding: onOpenForwarding,
+            filesOpen: filesOpen,
             onLayoutChanged: onLayoutChanged,
             onLayoutCommitted: onLayoutCommitted,
           ),
@@ -4302,6 +4310,7 @@ class _PaneTree extends StatelessWidget {
             onOpenFiles: onOpenFiles,
             onToggleFiles: onToggleFiles,
             onOpenForwarding: onOpenForwarding,
+            filesOpen: filesOpen,
             onLayoutChanged: onLayoutChanged,
             onLayoutCommitted: onLayoutCommitted,
           ),
