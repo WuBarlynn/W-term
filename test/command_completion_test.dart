@@ -120,6 +120,7 @@ void historySuggestionTests() {
       entry('curl -u alice:secret https://example.test'),
       entry('mysql --password=hunter2'),
       entry('echo -----BEGIN OPENSSH PRIVATE KEY-----'),
+      entry('git status\nnpm publish'),
       entry('git status'),
     ];
     final suggestions = historyCommandSuggestions(

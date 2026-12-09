@@ -1007,7 +1007,14 @@ class FilesPaneState extends State<FilesPane> {
         ),
       );
     } catch (e) {
-      if (mounted) setState(() => error = userFacingError(e));
+      if (mounted) {
+        final message = userFacingError(e);
+        setState(() {
+          error = message;
+          _retryError = message;
+          _retry = () => preview(entry);
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }

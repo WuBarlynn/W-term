@@ -319,6 +319,7 @@ List<CommandCompletion> historyCommandSuggestions(
   for (final entry in entries) {
     if (entry.host != host || entry.username != username) continue;
     final command = entry.command.trim();
+    if (command.contains('\n') || command.contains('\r')) continue;
     if (!command.startsWith(typed) || command == typed) continue;
     if (isSensitiveHistoryCommand(command)) continue;
     if (!seen.add(command)) continue;

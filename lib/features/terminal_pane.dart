@@ -374,7 +374,7 @@ class _TerminalPaneState extends State<TerminalPane> {
           (keywordHighlights.keywords.isNotEmpty ||
               keywordHighlights.hostRules.isNotEmpty);
       if (!enabled) {
-        if (_highlightSignature != null) {
+        if (_highlightSignature != null || controller.highlights.isNotEmpty) {
           for (final highlight in List.of(controller.highlights)) {
             highlight.dispose();
           }
@@ -430,6 +430,10 @@ class _TerminalPaneState extends State<TerminalPane> {
       _highlightSignature = signature;
     } catch (_) {
       // Highlights are best-effort; buffer edits can invalidate anchors.
+      for (final highlight in List.of(controller.highlights)) {
+        highlight.dispose();
+      }
+      _highlightSignature = null;
     }
   }
 
@@ -806,8 +810,9 @@ class _TerminalPaneState extends State<TerminalPane> {
     ],
   );
 
-  Widget _metricsBar({required bool showHostMetrics}) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
+  Widget _metricsBar({required bool showHostMetrics}) => FittedBox(
+    fit: BoxFit.scaleDown,
+    alignment: Alignment.centerLeft,
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -2530,6 +2535,33 @@ class _TerminalPaneState extends State<TerminalPane> {
                                       focusNode: focus,
                                       onKeyEvent: (_, event) {
                                         if (event is KeyDownEvent &&
+                                            _completions.isNotEmpty) {
+                                          final keyboard =
+                                              HardwareKeyboard.instance;
+                                          if (keyboard.isAltPressed &&
+                                              !keyboard.isMetaPressed &&
+                                              !keyboard.isControlPressed) {
+                                            const digits = [
+                                              LogicalKeyboardKey.digit1,
+                                              LogicalKeyboardKey.digit2,
+                                              LogicalKeyboardKey.digit3,
+                                              LogicalKeyboardKey.digit4,
+                                              LogicalKeyboardKey.digit5,
+                                              LogicalKeyboardKey.digit6,
+                                            ];
+                                            final index = digits.indexOf(
+                                              event.logicalKey,
+                                            );
+                                            if (index >= 0 &&
+                                                index < _completions.length) {
+                                              _applyCompletion(
+                                                _completions[index],
+                                              );
+                                              return KeyEventResult.handled;
+                                            }
+                                          }
+                                        }
+                                        if (event is KeyDownEvent &&
                                             widget.onShortcut != null) {
                                           final keyboard =
                                               HardwareKeyboard.instance;
@@ -2831,22 +2863,27 @@ class _TerminalPaneState extends State<TerminalPane> {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 children: [
-                  for (final completion in _completions)
+                  for (var index = 0; index < _completions.length; index++)
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
-                      child: ActionChip(
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        label: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 340),
-                          child: Text(
-                            '${completion.value} · ${completion.description}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11),
+                      child: Tooltip(
+                        message: 'Alt+${index + 1} 采纳，不执行',
+                        child: ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          label: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 340),
+                            child: Text(
+                              '${_completions[index].value} · ${_completions[index].description}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11),
+                            ),
                           ),
+                          onPressed: () =>
+                              _applyCompletion(_completions[index]),
                         ),
-                        onPressed: () => _applyCompletion(completion),
                       ),
                     ),
                 ],
