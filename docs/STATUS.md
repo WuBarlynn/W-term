@@ -8,7 +8,7 @@
 - Android/iOS 竖屏侧栏改回自绘覆盖层：292 px 以内的实体面板加上右侧遮罩，不再依赖 `Scaffold.drawer`；点击遮罩、系统返回键、面板关闭按钮均可收起。选择主机、打开设置/片段/保险库锁定等操作先收起侧栏，设置对话框立即打开，不再等待 250 ms 抽屉动画。
 - 横屏与桌面侧栏保持原有可滚动、可折叠、可调宽行为；手机端文件夹与主机拖拽仍禁用。
 - 验证：Flutter 全量 **388 项**、`flutter analyze` 通过；Rust 本轮未改动（最近为 123 通过 / 19 ignored）。macOS Release 本机构建通过，红色按钮真实点击与 Android 真机侧栏仍需设备验收。
-- 发布：待统一 Build 工作流完成后补充 Release 链接与附件校验。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48315342459）成功；首次 apple-release 因 GitHub 托管 macOS arm64 runner 容量不足未分配机器而取消，重跑后成功。Release v1.1.20 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP、调试签名 Android APK，六项附件与 SHA256SUMS 已发布并通过下载后校验。
 
 ## 1.1.19 传输取消、关闭修复与 Android（2026-12-08）
 
