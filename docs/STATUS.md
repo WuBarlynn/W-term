@@ -10,6 +10,7 @@
 - 标签区域、排序手柄、标签关闭按钮仍不触发窗口拖动；空白标签栏和侧栏空白继续支持双击最大化/还原。
 - 窗口保持无标题栏，但保留系统红黄绿悬停符号、非活动窗口变灰、最小化、缩放、全屏和关闭确认行为。
 - 验证：Flutter 全量 **374 项**、`flutter analyze` 通过；macOS Debug 构建通过。
+- 发布：单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48233898028）成功；Release v1.1.12 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP，SHA256SUMS 已发布。
 
 ## 1.1.9 区域化窗口拖动（2026-12-08）
 
