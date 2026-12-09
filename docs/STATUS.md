@@ -9,6 +9,7 @@
 - 桌面单文件下载在选定保存位置后转为后台任务并轮询字节进度，文件面板不再等待下载完成；iOS 分享仍需前台系统面板，保持 busy。
 - 批量下载继续在后台执行，全局进度同时覆盖上传、批量下载和桌面单文件下载。
 - 验证：Flutter 全量 **385 项**、`flutter analyze` 通过；新增传输队列字节进度与全局入口测试。
+- 发布：单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48270326708）成功；Release v1.1.17 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP，SHA256SUMS 已发布。
 
 ## 1.1.16 主机侧栏紧凑化（2026-12-08）
 
