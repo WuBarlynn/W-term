@@ -202,7 +202,7 @@ class _WorkspaceState extends State<Workspace>
         ).setMethodCallHandler(_handleWindowRecall),
       );
     }
-    if (Platform.isWindows || Platform.isLinux) {
+    if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
       unawaited(windowManager.setPreventClose(true));
       windowManager.addListener(this);
     }

@@ -11,6 +11,7 @@ class UploadTask {
   String? detail;
   int sentBytes = 0;
   int totalBytes = 0;
+  String? operationId;
   UploadTask(this.name);
 
   double? get progress =>

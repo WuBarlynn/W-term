@@ -7,8 +7,13 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `clear_transfer_progress`, `download_file_inner`, `mutable_remote_path`, `numbered_upload_path`, `replace_upload`, `report_transfer_progress`, `transfer_progress_map`, `upload_file_with_policy_inner`, `upload_metadata`
+// These functions are ignored because they are not marked as `pub`: `begin_transfer`, `clear_transfer_progress`, `download_file_inner`, `mutable_remote_path`, `numbered_upload_path`, `replace_upload`, `report_transfer_progress`, `transfer_cancel_set`, `transfer_cancelled`, `transfer_progress_map`, `upload_file_with_policy_inner`, `upload_metadata`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// Stops an in-flight upload/download at the next chunk boundary. Returns
+/// false when the operation is not currently registered.
+Future<bool> cancelTransfer({required String operationId}) =>
+    RustLib.instance.api.crateApiClientCancelTransfer(operationId: operationId);
 
 Future<int> transferProgress({required String operationId}) => RustLib
     .instance

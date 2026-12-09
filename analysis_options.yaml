@@ -16,6 +16,7 @@ analyzer:
     - macos/**
     - windows/**
     - third_party/**
+    - android/**
 
 linter:
   # The lint rules applied to this project can be customized in the

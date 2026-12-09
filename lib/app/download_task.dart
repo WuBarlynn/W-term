@@ -14,6 +14,7 @@ class DownloadTask extends ChangeNotifier {
   int? bytes;
   int sentBytes = 0;
   int totalBytes = 0;
+  String? operationId;
   DownloadOutcome? outcome;
   DownloadTask(this.name, this.remotePath);
 
@@ -23,6 +24,13 @@ class DownloadTask extends ChangeNotifier {
   void updateProgress(int sent, int total) {
     sentBytes = sent;
     totalBytes = total;
+    notifyListeners();
+  }
+
+  void markCancelled() {
+    error = null;
+    outcome = DownloadOutcome.cancelled;
+    status = '已取消';
     notifyListeners();
   }
 

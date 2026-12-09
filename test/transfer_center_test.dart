@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/download_batch.dart';
+import 'package:wterm/app/transfer_cancel.dart';
 import 'package:wterm/app/transfer_center.dart';
 import 'package:wterm/app/upload_batch.dart';
 import 'package:wterm/features/transfer_status_button.dart';
@@ -28,6 +29,26 @@ void main() {
     download.finish();
   });
 
+  test('progress follows the icon when upload and download overlap', () {
+    final upload = UploadBatch('/tmp', ['file.bin']);
+    final download = DownloadBatch('/tmp', [
+      DownloadItem('other.bin', '/other.bin', size: 200),
+    ]);
+    uploadQueue.begin(upload);
+    downloadQueue.begin(download);
+    expect(upload.start(0), isTrue);
+    upload.progress(0, '30%', sent: 30, total: 100);
+    expect(download.start(0), isTrue);
+    download.progress(0, '80%', sent: 160);
+    expect(transferCenter.uploading, isTrue);
+    expect(transferCenter.progress, closeTo(0.3, 0.001));
+    upload.finish();
+    uploadQueue.finish();
+    expect(transferCenter.progress, closeTo(0.8, 0.001));
+    download.finish();
+    downloadQueue.finish();
+  });
+
   testWidgets('global indicator opens the upload queue', (tester) async {
     final batch = UploadBatch('/tmp/out', ['backup.tar']);
     final task = batch.tasks.single;
@@ -42,6 +63,7 @@ void main() {
     await tester.pump();
     expect(transferCenter.uploading, isTrue);
     expect(find.byTooltip('后台上传中'), findsOneWidget);
+    expect(find.byTooltip('停止当前传输'), findsOneWidget);
     expect(find.text('42%'), findsOneWidget);
     expect(task.progress, closeTo(0.42, 0.001));
     await tester.tap(find.byTooltip('后台上传中'));
@@ -52,5 +74,15 @@ void main() {
     await tester.pumpAndSettle();
     batch.finish();
     uploadQueue.finish();
+  });
+
+  test('stopping a dialog batch cancels its waiting items', () async {
+    final batch = UploadBatch('/tmp/out', ['a.bin', 'b.bin']);
+    expect(batch.start(0), isTrue);
+    await cancelActiveTransfers(uploadBatch: batch);
+    expect(batch.cancelRequested, isTrue);
+    expect(batch.tasks.last.state, UploadState.cancelled);
+    batch.complete(0, 'finished');
+    batch.finish();
   });
 }

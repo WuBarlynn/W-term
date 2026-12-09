@@ -27,13 +27,13 @@ class TransferCenter extends ChangeNotifier {
   bool get running => uploading || downloading;
 
   double? get progress {
-    if (downloadQueue.running) return _downloadBatch?.overallProgress;
     if (uploadQueue.running) {
       final running = _uploadBatch?.tasks
           .where((task) => task.state == UploadState.running)
           .firstOrNull;
       return running?.progress;
     }
+    if (downloadQueue.running) return _downloadBatch?.overallProgress;
     final single = _singleDownload;
     return single != null && single.active ? single.progress : null;
   }

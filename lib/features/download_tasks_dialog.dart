@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app/download_batch.dart';
+import '../app/transfer_cancel.dart';
 
 class DownloadTasksDialog extends StatelessWidget {
   final DownloadBatch batch;
@@ -112,10 +113,12 @@ class DownloadTasksDialog extends StatelessWidget {
               onPressed: () => Navigator.pop(context, true),
               child: const Text('重试失败项'),
             ),
-          if (batch.active && !batch.cancelRequested)
+          if (batch.active)
             TextButton(
-              onPressed: batch.cancelRemaining,
-              child: const Text('取消剩余'),
+              onPressed: batch.cancelRequested
+                  ? null
+                  : () => cancelActiveTransfers(downloadBatch: batch),
+              child: Text(batch.cancelRequested ? '已请求停止' : '停止传输'),
             ),
           FilledButton(
             onPressed: () => Navigator.pop(context),

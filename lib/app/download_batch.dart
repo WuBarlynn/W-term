@@ -11,6 +11,7 @@ class DownloadItem {
   String? detail;
   String? localPath;
   int sentBytes = 0;
+  String? operationId;
   DownloadItem(
     this.name,
     this.remotePath, {

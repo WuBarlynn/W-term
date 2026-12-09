@@ -24,6 +24,7 @@ import 'app/onboarding.dart';
 import 'app/folder_icons.dart';
 import 'app/vault_preferences.dart';
 import 'app/shortcuts.dart';
+import 'app/app_keys.dart';
 
 Map<String, String>? detachedPayload(List<String> args) {
   final index = args.indexOf('--wterm-detached');
@@ -204,6 +205,8 @@ class WTermApp extends StatelessWidget {
             };
       return MaterialApp(
         title: 'W Term',
+        navigatorKey: appNavigatorKey,
+        scaffoldMessengerKey: appScaffoldMessengerKey,
         builder: (context, child) {
           Widget content = VaultPrivacyShield(child: child!);
           if (hasSkin) {

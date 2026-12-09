@@ -11,6 +11,8 @@ import '../app/download_task.dart';
 import 'download_task_dialog.dart';
 import '../app/download_batch.dart';
 import '../app/transfer_center.dart';
+import '../app/transfer_cancel.dart';
+import '../app/app_keys.dart';
 import 'download_tasks_dialog.dart';
 import '../app/upload_batch.dart';
 import 'upload_tasks_dialog.dart';
@@ -323,6 +325,7 @@ class FilesPaneState extends State<FilesPane> {
         } else {
           final operationId =
               'download-${DateTime.now().microsecondsSinceEpoch}-$index';
+          item.operationId = operationId;
           final total = item.size;
           var polling = false;
           final timer = Timer.periodic(const Duration(milliseconds: 200), (
@@ -368,21 +371,19 @@ class FilesPaneState extends State<FilesPane> {
         );
         break;
       } catch (e) {
+        if (isTransferCancelled(e)) {
+          batch.cancelCurrent(index);
+          batch.cancelRemaining();
+          break;
+        }
         batch.fail(index, userFacingError(e));
       }
     }
     batch.finish();
     downloadQueue.finish();
-    if (!mounted) return;
     final completed = batch.count(DownloadState.completed);
     final failed = batch.count(DownloadState.failed);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '下载队列结束：成功 $completed${failed == 0 ? '' : '，失败 $failed'}',
-        ),
-      ),
-    );
+    _notify('下载队列结束：成功 $completed${failed == 0 ? '' : '，失败 $failed'}');
   }
 
   Future<void> load(String target, {int? historyIndex}) async {
@@ -461,6 +462,13 @@ class FilesPaneState extends State<FilesPane> {
 
   String remote(String name) =>
       '${listing!.path == '/' ? '' : listing!.path}/$name';
+
+  void _notify(String text) {
+    final messenger = mounted
+        ? ScaffoldMessenger.maybeOf(context)
+        : appScaffoldMessengerKey.currentState;
+    messenger?.showSnackBar(SnackBar(content: Text(text)));
+  }
 
   Widget _headerIcon({
     required String tooltip,
@@ -644,10 +652,13 @@ class FilesPaneState extends State<FilesPane> {
     FolderAccess? newFolderAccess,
     FolderAccess? retryAccess,
   }) async {
-    if (listing == null || busy || files.isEmpty) return;
+    if (listing == null || busy || files.isEmpty) {
+      newFolderAccess?.release().catchError((Object _) {});
+      return;
+    }
     if (retryBatch == null && uploadQueue.running) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('请先等待当前上传队列完成')));
+      newFolderAccess?.release().catchError((Object _) {});
+      _notify('请先等待当前上传队列完成');
       return;
     }
     final directory = retryBatch?.destination ?? destination ?? listing!.path;
@@ -764,6 +775,7 @@ class FilesPaneState extends State<FilesPane> {
           await file.openRead().cast<List<int>>().pipe(local.openWrite());
           final operationId =
               'upload-${DateTime.now().microsecondsSinceEpoch}-$index';
+          batch.tasks[index].operationId = operationId;
           var polling = false;
           final progressTimer = Timer.periodic(
             const Duration(milliseconds: 200),
@@ -814,11 +826,14 @@ class FilesPaneState extends State<FilesPane> {
                     !e.toString().contains('Destination already exists')) {
                   rethrow;
                 }
-                if (!mounted) {
-                  throw StateError('文件面板已关闭，同名文件需重新发起上传');
+                final dialogContext = mounted
+                    ? context
+                    : appNavigatorKey.currentContext;
+                if (dialogContext == null) {
+                  throw StateError('主窗口已关闭，同名文件需重新发起上传');
                 }
                 final choice = await conflictDecisions.resolve(
-                  () => chooseUploadConflict(context, relative),
+                  () => chooseUploadConflict(dialogContext, relative),
                 );
                 if (choice == null) {
                   cancelled = true;
@@ -838,9 +853,15 @@ class FilesPaneState extends State<FilesPane> {
             progressTimer.cancel();
           }
         } catch (e) {
-          final message = userFacingError(e);
-          batch.fail(index, message);
-          failures.add('${file.name}：$message');
+          if (isTransferCancelled(e)) {
+            batch.cancelCurrent(index);
+            batch.cancelRemaining();
+            cancelled = true;
+          } else {
+            final message = userFacingError(e);
+            batch.fail(index, message);
+            failures.add('${file.name}：$message');
+          }
         } finally {
           if (scoped && bookmark != null) {
             try {
@@ -867,24 +888,20 @@ class FilesPaneState extends State<FilesPane> {
       batch.finish();
       uploadQueue.finish(keepForRetry: keepForRetry);
       await transferAccess?.release();
+      final summary =
+          '后台上传结束：成功 $uploaded 个文件'
+          '${skipped == 0 ? '' : '，跳过 $skipped 个'}'
+          '${cancelled ? '，已取消剩余上传' : ''}'
+          '${failures.isEmpty ? '' : '，${failures.length} 个失败'}';
       if (mounted) {
         if (failures.isNotEmpty) {
           setState(() => error = failures.join('\n'));
         }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '后台上传结束：成功 $uploaded 个文件'
-              '${skipped == 0 ? '' : '，跳过 $skipped 个'}'
-              '${cancelled ? '，已取消剩余上传' : ''}'
-              '${failures.isEmpty ? '' : '，${failures.length} 个失败'}',
-            ),
-          ),
-        );
         if (listing?.path == directory && !busy) {
           unawaited(load(directory));
         }
       }
+      _notify(summary);
     }
   }
 
@@ -926,6 +943,7 @@ class FilesPaneState extends State<FilesPane> {
             local = '${temporary!.path}/download';
             final operationId =
                 'download-single-${DateTime.now().microsecondsSinceEpoch}';
+            task.operationId = operationId;
             final total = entry.size;
             task.updateProgress(0, total);
             var polling = false;
@@ -969,6 +987,7 @@ class FilesPaneState extends State<FilesPane> {
       } finally {
         transferCenter.untrackSingleDownload(task);
       }
+      if (isTransferCancelled(task.error)) task.markCancelled();
       if (mounted) {
         setState(() {
           error = [
@@ -977,9 +996,8 @@ class FilesPaneState extends State<FilesPane> {
           ].whereType<String>().join('\n');
           if (error!.isEmpty) error = null;
         });
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(task.status)));
       }
+      _notify(task.status);
       return;
     }
     setState(() => busy = true);

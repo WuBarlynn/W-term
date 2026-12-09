@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app/download_task.dart';
+import '../app/transfer_cancel.dart';
 
 class DownloadTaskDialog extends StatelessWidget {
   final DownloadTask task;
@@ -46,6 +47,11 @@ class DownloadTaskDialog extends StatelessWidget {
         ),
       ),
       actions: [
+        if (task.active)
+          TextButton(
+            onPressed: () => cancelActiveTransfers(),
+            child: const Text('停止下载'),
+          ),
         if (!task.active && allowRetry)
           TextButton(
             onPressed: () => Navigator.pop(context, true),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/transfer_cancel.dart';
 import '../app/upload_batch.dart';
 
 class UploadTasksDialog extends StatefulWidget {
@@ -170,8 +171,10 @@ class _UploadTasksDialogState extends State<UploadTasksDialog> {
         actions: [
           if (batch.active)
             TextButton(
-              onPressed: batch.cancelRequested ? null : batch.cancelRemaining,
-              child: Text(batch.cancelRequested ? '已请求取消' : '取消剩余任务'),
+              onPressed: batch.cancelRequested
+                  ? null
+                  : () => cancelActiveTransfers(uploadBatch: batch),
+              child: Text(batch.cancelRequested ? '已请求取消' : '停止传输'),
             ),
           if (widget.allowRetry &&
               !batch.active &&

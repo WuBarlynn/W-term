@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verifies the five required release binaries and writes SHA256SUMS.txt.
+# Verifies the six required release binaries and writes SHA256SUMS.txt.
 # Usage: scripts/verify-release-artifacts.sh <version> <build> <release-dir>
 set -euo pipefail
 version="${1:?version required}"
@@ -11,7 +11,8 @@ intel="$root/wterm-macos-$version-$build-intel.dmg"
 ipa="$root/wterm-ios-$version-$build-unsigned.ipa"
 setup="$root/wterm-windows-$version-$build-setup.exe"
 portable="$root/wterm-windows-$version-$build-portable.zip"
-for file in "$arm" "$intel" "$ipa" "$setup" "$portable"; do
+apk="$root/wterm-android-$version-$build.apk"
+for file in "$arm" "$intel" "$ipa" "$setup" "$portable" "$apk"; do
   if [[ ! -s "$file" ]]; then
     printf 'Missing or empty release artifact: %s\n' "$file" >&2
     exit 1
@@ -61,6 +62,10 @@ if [[ "$(uname -s)" == "Darwin" || "$(uname -s)" == "Linux" ]]; then
     printf 'Portable ZIP has no wterm.exe: %s\n' "$portable" >&2
     exit 1
   }
+  unzip -l "$apk" | grep -E '[[:space:]]classes\.dex$' >/dev/null || {
+    printf 'Android APK has no classes.dex: %s\n' "$apk" >&2
+    exit 1
+  }
 fi
 
 (
@@ -70,6 +75,7 @@ fi
     "wterm-macos-$version-$build-intel.dmg" \
     "wterm-ios-$version-$build-unsigned.ipa" \
     "wterm-windows-$version-$build-setup.exe" \
-    "wterm-windows-$version-$build-portable.zip" > SHA256SUMS.txt
+    "wterm-windows-$version-$build-portable.zip" \
+    "wterm-android-$version-$build.apk" > SHA256SUMS.txt
 )
 printf 'Release artifacts verified: %s (%s)\n' "$version" "$build"

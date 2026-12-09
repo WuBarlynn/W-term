@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -576,6 +577,17 @@ class HostsPageState extends State<HostsPage> {
 
   IconData hostIcon(String icon) => hostIconFor(icon);
 
+  Widget _sidebarGlyph(Widget child, {double size = 20}) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: .07),
+      borderRadius: BorderRadius.circular(6),
+    ),
+    alignment: Alignment.center,
+    child: child,
+  );
+
   Widget _sidebarIcon({
     required String tooltip,
     required IconData icon,
@@ -620,19 +632,22 @@ class HostsPageState extends State<HostsPage> {
                 ),
                 minTileHeight: 40,
                 minVerticalPadding: 0,
+                titleAlignment: ListTileTitleAlignment.center,
                 contentPadding: EdgeInsets.only(
-                  left: 28 + depth * 10.0,
-                  right: 0,
+                  left: 26 + depth * 10.0,
+                  right: 2,
                 ),
-                minLeadingWidth: 15,
-                horizontalTitleGap: 6,
-                leading: h.favorite
-                    ? Icon(
-                        Icons.star_rounded,
-                        size: 15,
-                        color: Theme.of(context).colorScheme.primary,
-                      )
-                    : hostIconWidget(h.icon, size: 15),
+                minLeadingWidth: 20,
+                horizontalTitleGap: 10,
+                leading: _sidebarGlyph(
+                  h.favorite
+                      ? Icon(
+                          Icons.star_rounded,
+                          size: 13,
+                          color: Theme.of(context).colorScheme.primary,
+                        )
+                      : hostIconWidget(h.icon, size: 13),
+                ),
                 title: Tooltip(
                   message: h.name,
                   child: Text(
@@ -641,7 +656,8 @@ class HostsPageState extends State<HostsPage> {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: FontWeight.w600,
+                      height: 1.2,
                     ),
                   ),
                 ),
@@ -657,7 +673,11 @@ class HostsPageState extends State<HostsPage> {
                         meta,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 10.5),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          height: 1.2,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     );
                   },
@@ -766,8 +786,15 @@ class HostsPageState extends State<HostsPage> {
     }
   }
 
+  bool get _folderDragEnabled => switch (defaultTargetPlatform) {
+    TargetPlatform.macOS ||
+    TargetPlatform.windows ||
+    TargetPlatform.linux => true,
+    _ => false,
+  };
+
   Widget folderDragRow(String path, Widget tile) {
-    if (path.isEmpty) return tile;
+    if (path.isEmpty || !_folderDragEnabled) return tile;
     final draggable = Draggable<String>(
       data: 'folder:$path',
       feedback: Material(

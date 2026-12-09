@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/transfer_cancel.dart';
 import '../app/transfer_center.dart';
 import 'download_task_dialog.dart';
 import 'download_tasks_dialog.dart';
@@ -88,6 +89,18 @@ class TransferStatusButton extends StatelessWidget {
                         .colorScheme
                         .surfaceContainerHighest,
                   ),
+                ),
+                const SizedBox(width: 2),
+                IconButton(
+                  tooltip: '停止当前传输',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 24,
+                    height: 24,
+                  ),
+                  onPressed: () => cancelActiveTransfers(),
+                  icon: const Icon(Icons.stop_circle_outlined, size: 15),
                 ),
               ],
             ),

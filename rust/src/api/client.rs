@@ -2,7 +2,7 @@ use crate::{frb_generated::StreamSink, session};
 use anyhow::{bail, Context, Result};
 use russh::ChannelMsg;
 use russh_sftp::protocol::OpenFlags;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -22,9 +22,29 @@ pub struct RemoteEntry {
     pub modified_at: Option<u32>,
 }
 static TRANSFER_PROGRESS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+static TRANSFER_CANCELLED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 fn transfer_progress_map() -> &'static Mutex<HashMap<String, u64>> {
     TRANSFER_PROGRESS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn transfer_cancel_set() -> &'static Mutex<HashSet<String>> {
+    TRANSFER_CANCELLED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn begin_transfer(operation_id: &str) {
+    report_transfer_progress(Some(operation_id), 0);
+    if let Ok(mut cancelled) = transfer_cancel_set().lock() {
+        cancelled.remove(operation_id);
+    }
+}
+
+fn transfer_cancelled(operation_id: Option<&str>) -> bool {
+    let Some(id) = operation_id else { return false };
+    transfer_cancel_set()
+        .lock()
+        .map(|set| set.contains(id))
+        .unwrap_or(false)
 }
 
 fn report_transfer_progress(operation_id: Option<&str>, bytes: u64) {
@@ -39,6 +59,24 @@ fn clear_transfer_progress(operation_id: Option<&str>) {
     if let Ok(mut map) = transfer_progress_map().lock() {
         map.remove(id);
     }
+    if let Ok(mut cancelled) = transfer_cancel_set().lock() {
+        cancelled.remove(id);
+    }
+}
+
+/// Stops an in-flight upload/download at the next chunk boundary. Returns
+/// false when the operation is not currently registered.
+pub fn cancel_transfer(operation_id: String) -> bool {
+    let active = transfer_progress_map()
+        .lock()
+        .map(|map| map.contains_key(&operation_id))
+        .unwrap_or(false);
+    if active {
+        if let Ok(mut cancelled) = transfer_cancel_set().lock() {
+            cancelled.insert(operation_id);
+        }
+    }
+    active
 }
 
 pub fn transfer_progress(operation_id: String) -> u64 {
@@ -258,6 +296,7 @@ pub async fn download_file_progress(
     local_path: String,
     operation_id: String,
 ) -> Result<u64> {
+    begin_transfer(&operation_id);
     let result =
         download_file_inner(connection_id, remote_path, local_path, Some(&operation_id)).await;
     clear_transfer_progress(Some(&operation_id));
@@ -286,6 +325,9 @@ async fn download_file_inner(
         let mut n = 0u64;
         report_transfer_progress(operation_id, 0);
         loop {
+            if transfer_cancelled(operation_id) {
+                bail!("传输已取消");
+            }
             let read = source.read(&mut buffer).await?;
             if read == 0 {
                 break;
@@ -293,6 +335,9 @@ async fn download_file_inner(
             target.write_all(&buffer[..read]).await?;
             n += read as u64;
             report_transfer_progress(operation_id, n);
+        }
+        if transfer_cancelled(operation_id) {
+            bail!("传输已取消");
         }
         target.flush().await?;
         let after = sftp.metadata(&remote_path).await?;
@@ -407,6 +452,7 @@ pub async fn upload_file_with_policy_progress(
     policy: String,
     operation_id: String,
 ) -> Result<UploadResult> {
+    begin_transfer(&operation_id);
     let result = upload_file_with_policy_inner(
         connection_id,
         local_path,
@@ -454,6 +500,9 @@ async fn upload_file_with_policy_inner(
         let mut n = 0u64;
         report_transfer_progress(operation_id, 0);
         loop {
+            if transfer_cancelled(operation_id) {
+                bail!("传输已取消");
+            }
             let read = source.read(&mut buffer).await?;
             if read == 0 {
                 break;
@@ -461,6 +510,9 @@ async fn upload_file_with_policy_inner(
             target.write_all(&buffer[..read]).await?;
             n += read as u64;
             report_transfer_progress(operation_id, n);
+        }
+        if transfer_cancelled(operation_id) {
+            bail!("传输已取消");
         }
         target.flush().await?;
         target.shutdown().await?;
@@ -758,7 +810,10 @@ pub async fn preview_text(connection_id: String, path: String) -> Result<String>
 
 #[cfg(test)]
 mod upload_tests {
-    use super::numbered_upload_path;
+    use super::{
+        begin_transfer, cancel_transfer, clear_transfer_progress, numbered_upload_path,
+        transfer_cancelled,
+    };
     #[test]
     fn suffix_preserves_remote_parent_extension_and_hidden_files() {
         assert_eq!(
@@ -767,6 +822,17 @@ mod upload_tests {
         );
         assert_eq!(numbered_upload_path("/.env", 1), "/.env (1)");
         assert_eq!(numbered_upload_path("file", 1), "file (1)");
+    }
+
+    #[test]
+    fn transfer_cancellation_requires_an_active_operation() {
+        let id = "cancel-fixture";
+        assert!(!cancel_transfer(id.into()));
+        begin_transfer(id);
+        assert!(cancel_transfer(id.into()));
+        assert!(transfer_cancelled(Some(id)));
+        clear_transfer_progress(Some(id));
+        assert!(!transfer_cancelled(Some(id)));
     }
 }
 

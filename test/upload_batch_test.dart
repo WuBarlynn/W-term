@@ -237,7 +237,7 @@ void main() {
       ),
     );
     expect(find.text('上传中'), findsOneWidget);
-    await tester.tap(find.text('取消剩余任务'));
+    await tester.tap(find.text('停止传输'));
     await tester.pump();
     expect(find.text('已取消'), findsOneWidget);
     expect(find.text('上传中'), findsOneWidget);
@@ -245,7 +245,7 @@ void main() {
     batch.finish();
     await tester.pump();
     expect(find.textContaining('完成 · /上传目录/active.txt'), findsOneWidget);
-    expect(find.text('取消剩余任务'), findsNothing);
+    expect(find.text('停止传输'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

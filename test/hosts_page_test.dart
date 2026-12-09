@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/host_store.dart';
@@ -101,12 +102,65 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final row = tester.getSize(find.byKey(const ValueKey('host-row-h0')));
+    final rowFinder = find.byKey(const ValueKey('host-row-h0'));
+    final row = tester.getSize(rowFinder);
     expect(row.height, lessThanOrEqualTo(40));
+    final tile = tester.widget<ListTile>(
+      find.descendant(of: rowFinder, matching: find.byType(ListTile)).first,
+    );
+    expect(tile.horizontalTitleGap, 10);
+    expect(tile.titleAlignment, ListTileTitleAlignment.center);
     final search = tester.getSize(find.byType(TextField));
     expect(search.height, lessThanOrEqualTo(36));
     expect(find.text('20 台主机'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('folder dragging is desktop-only', (tester) async {
+    final store = MemoryHosts()
+      ..hosts = [
+        HostProfile(
+          id: 'drag',
+          name: 'Drag target',
+          host: 'example.com',
+          username: 'alice',
+          group: 'Production',
+        ),
+      ];
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 256,
+            height: 600,
+            child: HostsPage(store: store, embedded: true),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Draggable<String>), findsNothing);
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 256,
+            height: 600,
+            child: HostsPage(
+              key: const ValueKey('mac-hosts'),
+              store: store,
+              embedded: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Draggable<String>), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets(
