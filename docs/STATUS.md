@@ -10,6 +10,7 @@
 - 保留 1.1.7 的缓冲区锚点选区、30 ms 边缘滚动、工具栏紧凑图标与完整状态指标。
 - 窗口按钮覆盖应用根节点，锁屏、首次引导和工作区都能使用；不再依赖 Workspace 是否已构建。
 - 验证：Flutter 全量 **375 项**、`flutter analyze` 通过；macOS Debug 构建通过；根节点窗口按钮存在性已加入布局测试。
+- 发布：单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48221902569）成功；Release v1.1.8 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP，SHA256SUMS 已发布。
 
 ## 1.1.7 标题栏与选区修复（2026-12-08）
 
