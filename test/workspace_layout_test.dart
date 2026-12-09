@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/host_store.dart';
 import 'package:wterm/app/workspace.dart';
+import 'package:wterm/main.dart';
 import 'package:wterm/app/snippet_store.dart';
 import 'package:wterm/app/identity_store.dart';
 import 'package:wterm/app/sync_store.dart';
@@ -53,6 +54,19 @@ class OfflineSnippetStore extends KeychainHostStore implements SnippetStore {
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  testWidgets('macOS draws window controls above every app screen', (
+    tester,
+  ) async {
+    if (!Platform.isMacOS) return;
+    await tester.pumpWidget(
+      const WTermApp(home: Scaffold(body: SizedBox.expand())),
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('mac-close')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mac-minimize')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mac-zoom')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('macOS session bar uses the top edge', (tester) async {
     if (!Platform.isMacOS) return;
     tester.view.physicalSize = const Size(1200, 800);

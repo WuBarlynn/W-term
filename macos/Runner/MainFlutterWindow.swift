@@ -13,8 +13,6 @@ class MainFlutterWindow: NSWindow {
   private var fontChannel: FlutterMethodChannel?
   private var clipboardChannel: FlutterMethodChannel?
   private weak var mainFlutterController: FlutterViewController?
-  private var titlebarWindowButtons: [NSButton] = []
-  private var fullScreenObservers: [NSObjectProtocol] = []
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -133,62 +131,37 @@ class MainFlutterWindow: NSWindow {
 
     registerShowHotKey()
     super.awakeFromNib()
-    embedTitlebarButtons()
+    configureTitlebar()
   }
 
-  /// Hide the native titlebar drag area so tab drags reach Flutter, then
-  /// re-attach the standard traffic lights over the sidebar strip.
-  private func embedTitlebarButtons() {
-    guard let contentView,
-          let close = standardWindowButton(.closeButton),
-          let minimize = standardWindowButton(.miniaturizeButton),
-          let zoom = standardWindowButton(.zoomButton),
-          let titlebar = close.superview?.superview else {
-      return
-    }
+  /// Remove the native titlebar drag area; Flutter draws its own traffic
+  /// lights. The standard buttons stay hidden so tab drags reach the view.
+  private func configureTitlebar() {
     titleVisibility = .hidden
     titlebarAppearsTransparent = true
     styleMask.insert(.fullSizeContentView)
     isOpaque = false
     hasShadow = true
-    titlebar.isHidden = true
-    let buttons = [close, minimize, zoom]
-    for (index, button) in buttons.enumerated() {
-      button.removeFromSuperview()
-      button.translatesAutoresizingMaskIntoConstraints = false
-      contentView.addSubview(button)
-      NSLayoutConstraint.activate([
-        button.leadingAnchor.constraint(
-          equalTo: contentView.leadingAnchor,
-          constant: 12 + CGFloat(index) * 20),
-        button.topAnchor.constraint(
-          equalTo: contentView.topAnchor,
-          constant: 8),
-      ])
+    isMovableByWindowBackground = false
+    guard let close = standardWindowButton(.closeButton),
+          let titlebar = close.superview?.superview else {
+      return
     }
-    titlebarWindowButtons = buttons
-    let center = NotificationCenter.default
-    fullScreenObservers.append(
-      center.addObserver(
-        forName: NSWindow.willEnterFullScreenNotification,
-        object: self,
-        queue: .main
-      ) { [weak self] _ in
-        self?.titlebarWindowButtons.forEach { $0.isHidden = true }
-      })
-    fullScreenObservers.append(
-      center.addObserver(
-        forName: NSWindow.didExitFullScreenNotification,
-        object: self,
-        queue: .main
-      ) { [weak self] _ in
-        self?.titlebarWindowButtons.forEach { $0.isHidden = false }
-      })
-  }
-
-  deinit {
-    let center = NotificationCenter.default
-    fullScreenObservers.forEach(center.removeObserver)
+    titlebar.isHidden = true
+    standardWindowButton(.closeButton)?.isHidden = true
+    standardWindowButton(.miniaturizeButton)?.isHidden = true
+    standardWindowButton(.zoomButton)?.isHidden = true
+    // AppKit can re-show the titlebar during the first layout pass.
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.standardWindowButton(.closeButton)?.isHidden = true
+      self.standardWindowButton(.miniaturizeButton)?.isHidden = true
+      self.standardWindowButton(.zoomButton)?.isHidden = true
+      if let button = self.standardWindowButton(.closeButton),
+         let bar = button.superview?.superview {
+        bar.isHidden = true
+      }
+    }
   }
 
   private func setAsciiInput(_ ascii: Bool) {

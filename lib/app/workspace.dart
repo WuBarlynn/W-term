@@ -3393,82 +3393,87 @@ class _WorkspaceState extends State<Workspace>
     final active = _sessionById(tab.activeSessionId);
     final isSelected = selected == index;
     final scheme = Theme.of(context).colorScheme;
-    final draggable = Draggable<String>(
-      data: tab.id,
-      dragAnchorStrategy: pointerDragAnchorStrategy,
-      feedback: Material(
-        elevation: 4,
-        color: scheme.inverseSurface,
-        borderRadius: BorderRadius.circular(6),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Text(
-            _tabTitle(tab),
-            style: TextStyle(fontSize: 12, color: scheme.onInverseSurface),
+    final draggable = MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: Draggable<String>(
+        data: tab.id,
+        rootOverlay: true,
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: Material(
+          elevation: 4,
+          color: scheme.inverseSurface,
+          borderRadius: BorderRadius.circular(6),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Text(
+              _tabTitle(tab),
+              style: TextStyle(fontSize: 12, color: scheme.onInverseSurface),
+            ),
           ),
         ),
-      ),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onSecondaryTapDown: (details) =>
-            _showTabMenu(tab, details.globalPosition),
-        onLongPressStart: (details) =>
-            _showTabMenu(tab, details.globalPosition),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(6),
-          onTap: () {
-            setState(() => selected = index);
-            if (pluginSettings.clickTabLocates &&
-                active?.hostId.isNotEmpty == true) {
-              hostPanelKey.currentState?.locateHost(active!.hostId);
-            }
-            _scheduleLayoutSave();
-          },
-          onDoubleTap: () => _renameTab(tab),
-          child: Tooltip(
-            message:
-                '${active?.username ?? ''}@${active?.host ?? ''}\n'
-                '拖动标签到窗格边缘分屏；双击重命名；右键或长按更多',
-            child: Container(
-              constraints: BoxConstraints(maxWidth: wide ? 150 : 120),
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              alignment: Alignment.center,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.circle,
-                    size: 6,
-                    color: active?.connected == true
-                        ? scheme.primary
-                        : Colors.grey,
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      _tabTitle(tab),
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onSecondaryTapDown: (details) =>
+              _showTabMenu(tab, details.globalPosition),
+          onLongPressStart: Platform.isIOS || Platform.isAndroid
+              ? (details) => _showTabMenu(tab, details.globalPosition)
+              : null,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () {
+              setState(() => selected = index);
+              if (pluginSettings.clickTabLocates &&
+                  active?.hostId.isNotEmpty == true) {
+                hostPanelKey.currentState?.locateHost(active!.hostId);
+              }
+              _scheduleLayoutSave();
+            },
+            onDoubleTap: () => _renameTab(tab),
+            child: Tooltip(
+              message:
+                  '${active?.username ?? ''}@${active?.host ?? ''}\n'
+                  '拖动标签到窗格边缘分屏；双击重命名；右键或长按更多',
+              child: Container(
+                constraints: BoxConstraints(maxWidth: wide ? 150 : 120),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                alignment: Alignment.center,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.circle,
+                      size: 6,
+                      color: active?.connected == true
+                          ? scheme.primary
+                          : Colors.grey,
                     ),
-                  ),
-                  if (count > 1) ...[
-                    const SizedBox(width: 4),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
+                    const SizedBox(width: 6),
+                    Flexible(
                       child: Text(
-                        '$count',
-                        style: const TextStyle(fontSize: 9),
+                        _tabTitle(tab),
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
                       ),
                     ),
+                    if (count > 1) ...[
+                      const SizedBox(width: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '$count',
+                          style: const TextStyle(fontSize: 9),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
@@ -3560,8 +3565,8 @@ class _WorkspaceState extends State<Workspace>
         : (wide ? 36 : 44),
     child: Row(
       children: [
-        if (Platform.isMacOS && sidebarCollapsed && !focusMode)
-          const SizedBox(width: 32),
+        if (Platform.isMacOS && !focusMode && (sidebarCollapsed || !wide))
+          SizedBox(width: sidebarCollapsed && wide ? 32 : 76),
         if (!wide)
           IconButton(
             tooltip: '主机管理',
