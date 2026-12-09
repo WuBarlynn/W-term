@@ -30,7 +30,11 @@ base64ct = { version = "=1.8.3", features = ["alloc"] }
 [target.'cfg(windows)'.dependencies]
 rusqlite = { version = "0.38", features = ["bundled-sqlcipher"] }
 
-[target.'cfg(not(windows))'.dependencies]
+# Android has no system OpenSSL headers; build OpenSSL with the NDK toolchain.
+[target.'cfg(target_os = "android")'.dependencies]
+rusqlite = { version = "0.38", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[target.'cfg(all(not(windows), not(target_os = "android")))'.dependencies]
 rusqlite = { version = "0.38", features = ["bundled-sqlcipher"] }
 
 
