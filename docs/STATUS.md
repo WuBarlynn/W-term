@@ -8,6 +8,7 @@
 - 主机标签显示在副标题中，名称与完整地址/标签通过悬停 Tooltip 查看；搜索框 48→34 px，标题栏图标 30 px，收藏筛选与底部工具条同步压缩。
 - 默认侧栏宽度 272→256 px，终端获得更多横向空间；侧栏仍可拖拽调宽与折叠。
 - 验证：Flutter 全量 **383 项**、`flutter analyze` 通过；新增 20 台主机的紧凑行高/搜索框高度回归测试。
+- 发布：单一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48265850271）成功；Release v1.1.16 含 macOS arm64/Intel DMG、未签名 IPA、Windows 安装包与便携 ZIP，SHA256SUMS 已发布。
 
 ## 1.1.15 补全键盘与性能证据（2026-12-08）
 
