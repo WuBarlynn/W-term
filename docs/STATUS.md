@@ -10,6 +10,7 @@
 - APK 固定签名：改用仓库外的长期 release keystore，GitHub Actions 通过 Secrets 注入，只有标签发布强制要求 release 签名；CI 用 apksigner 校验证书 SHA-256 指纹，后续版本签名保持一致。
 - 由于 1.1.20 及更早 APK 使用一次性 CI debug 密钥，1.1.21 首次从旧版升级会提示签名不一致；需先导出加密备份，再卸载旧版并安装 1.1.21。之后各版本可直接覆盖更新，签名不再变化。
 - 验证：Flutter 全量 **389 项**、`flutter analyze` 通过；Rust 本轮未改动。Android 生物识别、抽屉手感和固定签名仍需真机安装升级验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48457642403）成功；Release v1.1.21 含重新构建的未签名 iOS IPA、macOS arm64/Intel DMG、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验，APK 由 CI apksigner 核对固定证书 SHA-256，并包含 classes.dex 与三种 ABI 的 Rust 核心库。
 ## 1.1.20 关闭确认与 Android 侧栏（2026-12-09）
 
 - macOS 红色关闭按钮不再走无标题窗口的 `performClose` 默认路径：改为通过 `dev.wterm/window` 的 `requestClose` 通知 Dart，与 Cmd+W、菜单关闭共用同一确认流程；无会话时直接退出，存在会话时窗口保持可见并弹出确认，避免此前系统提示音且不关闭。
