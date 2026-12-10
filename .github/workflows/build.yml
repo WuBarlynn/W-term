@@ -140,7 +140,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      WTERM_ANDROID_KEYSTORE: ${{ runner.temp }}/wterm-release.jks
       WTERM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       WTERM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       WTERM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -170,11 +169,15 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - name: Prepare release signing
         if: env.ANDROID_KEYSTORE_BASE64 != ''
+        env:
+          WTERM_ANDROID_KEYSTORE: ${{ runner.temp }}/wterm-release.jks
         run: |
           set -euo pipefail
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$WTERM_ANDROID_KEYSTORE"
           test -s "$WTERM_ANDROID_KEYSTORE"
       - run: flutter build apk --release --verbose
+        env:
+          WTERM_ANDROID_KEYSTORE: ${{ runner.temp }}/wterm-release.jks
       - name: Verify APK
         run: |
           set -euo pipefail
