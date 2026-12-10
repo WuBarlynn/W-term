@@ -9,6 +9,7 @@
 - 原生复制与上传计划限制对齐：最多 2000 项、32 层、4 GB，文件复制前保留至少 64 MB 可用空间；超限时整体失败并提示分批上传，不产生部分上传。
 - 缓存生命周期：上传结束、取消或预览阶段退出时释放临时副本；应用启动时清理超过 24 小时的残留导入目录。iOS 继续使用安全作用域，桌面继续读取本地路径。
 - 验证：Flutter 全量 **394 项**、`flutter analyze` 通过；新增移动端原生目录访问与上传入口判定测试。Rust 本轮未改动。Android 真实 SAF 目录（本地与第三方云盘）的复制速度、超限提示和取消后清理仍需真机验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48518772496）成功；Release v1.1.25 含 macOS arm64/Intel DMG、未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.25 (158)，APK 含 classes.dex、三种 ABI 的 Rust 核心库与 1.1.25 (158) 版本字符串，APK 签名指纹由 CI apksigner 校验。
 
 ## 1.1.24 SVG 内嵌预览（2026-12-10）
 
