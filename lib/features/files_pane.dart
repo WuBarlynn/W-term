@@ -1,6 +1,7 @@
 import '../app/plugins.dart';
 import '../app/font_catalog.dart';
 import '../app/errors.dart';
+import '../app/file_export.dart';
 import '../app/directory_history.dart';
 import 'directory_history_bar.dart';
 import '../app/upload_conflict.dart';
@@ -219,11 +220,11 @@ class FilesPaneState extends State<FilesPane> {
           .showSnackBar(const SnackBar(content: Text('请选择要下载的文件或目录')));
       return;
     }
-    if (Platform.isIOS) {
+    if (usesFileShareSheet) {
       if (files.isEmpty) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('iOS 批量分享暂不支持文件夹，请选择文件')));
+        ).showSnackBar(const SnackBar(content: Text('移动端批量分享暂不支持文件夹，请选择文件')));
         return;
       }
       Directory temp = await createAppTemporaryDirectory('wterm-batch-');
@@ -932,7 +933,7 @@ class FilesPaneState extends State<FilesPane> {
       downloadTask = task;
       downloadEntry = entry;
     });
-    if (!Platform.isIOS) {
+    if (!usesFileShareSheet) {
       final destination = await getSaveLocation(suggestedName: entry.name);
       if (destination == null || !mounted) return;
       transferCenter.trackSingleDownload(task);

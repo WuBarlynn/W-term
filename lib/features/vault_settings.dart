@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import '../app/identity_store.dart';
 import '../app/auto_backup.dart';
 import '../app/errors.dart';
+import '../app/file_export.dart';
 import '../app/quick_unlock.dart';
 import '../app/vault_preferences.dart';
 
@@ -86,7 +87,7 @@ class _VaultSettingsState extends State<VaultSettings> {
         if (kind == 'export') {
           await widget.store.exportBackup(path, values[0]);
           if (!mounted) return;
-          if (Platform.isIOS) {
+          if (usesFileShareSheet) {
             final box = context.findRenderObject() as RenderBox?;
             final result = await SharePlus.instance.share(
               ShareParams(

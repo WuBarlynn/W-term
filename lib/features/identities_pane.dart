@@ -12,6 +12,7 @@ import 'package:file_selector/file_selector.dart';
 import '../app/identity_store.dart';
 import '../app/ssh_key_material.dart';
 import '../app/errors.dart';
+import '../app/file_export.dart';
 
 class IdentitiesPane extends StatefulWidget {
   final IdentityStore store;
@@ -164,7 +165,7 @@ class _IdentitiesPaneState extends State<IdentitiesPane> {
               password,
             );
             if (!mounted) return false;
-            if (Platform.isIOS) {
+            if (usesFileShareSheet) {
               final box = context.findRenderObject() as RenderBox?;
               final result = await SharePlus.instance.share(
                 ShareParams(
@@ -193,7 +194,7 @@ class _IdentitiesPaneState extends State<IdentitiesPane> {
     if (saved == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(Platform.isIOS ? '加密私钥已交给分享面板，请确认保存位置' : '加密私钥已保存'),
+          content: Text(usesFileShareSheet ? '加密私钥已交给分享面板，请确认保存位置' : '加密私钥已保存'),
         ),
       );
     }

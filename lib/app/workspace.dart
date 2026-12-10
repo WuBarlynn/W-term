@@ -47,6 +47,7 @@ import 'deep_links.dart';
 import 'window_bridge.dart';
 import 'window_controls.dart';
 import 'app_keys.dart';
+import 'file_export.dart';
 import 'desktop_tray.dart';
 import '../features/hosts_page.dart';
 
@@ -942,7 +943,7 @@ class _WorkspaceState extends State<Workspace>
     }
     try {
       String? path;
-      if (Platform.isIOS) {
+      if (usesFileShareSheet) {
         final directory = await getTemporaryDirectory();
         path =
             '${directory.path}/wterm-zmodem-${DateTime.now().microsecondsSinceEpoch}-$name';
@@ -966,7 +967,7 @@ class _WorkspaceState extends State<Workspace>
         await sink.close();
       }
       if (!mounted) return;
-      if (Platform.isIOS) {
+      if (usesFileShareSheet) {
         final box = context.findRenderObject() as RenderBox;
         await SharePlus.instance.share(
           ShareParams(
