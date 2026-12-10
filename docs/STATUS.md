@@ -8,6 +8,7 @@
 - SVG 单独限制 10 MB，其他图片仍为 50 MB；文件面板与终端路径入口共用同一上限，超限时提示先下载或使用系统应用打开。
 - AVIF 仍未内嵌，继续通过系统应用或系统分享打开；预览确认阈值与格式上限保持不变。
 - 新增 SVG 扩展名识别与上限测试；Flutter 全量 **392 项**、`flutter analyze` 通过。SVG 在真实设备上的性能与异常文件兼容性仍需验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48494230751）成功；Release v1.1.24 含 macOS arm64/Intel DMG、重新构建的未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.24 (157)。
 ## 1.1.23 Android 文件导出修复（2026-12-10）
 
 - 修复 Android 上 `file_selector` 没有 `getSaveLocation` 导致单文件下载、批量文件下载、ZMODEM 接收、保险库加密备份导出和加密私钥导出直接失败的问题。
