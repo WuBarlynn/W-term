@@ -160,6 +160,7 @@ class FilesPaneState extends State<FilesPane> {
     required void Function(String name, int count) onProgress,
     bool skipExisting = false,
     bool Function()? cancelled,
+    void Function(String? operationId)? onOperation,
   }) async {
     var downloaded = 0;
     var skipped = 0;
@@ -200,11 +201,28 @@ class FilesPaneState extends State<FilesPane> {
           continue;
         }
         onProgress(entry.name, downloaded + skipped);
-        await native.downloadFile(
-          connectionId: widget.connectionId,
-          remotePath: entry.path,
-          localPath: _uniqueLocal(local, entry.name),
-        );
+        final operationId = onOperation == null
+            ? null
+            : 'tree-${DateTime.now().microsecondsSinceEpoch}-$downloaded';
+        onOperation?.call(operationId);
+        try {
+          if (operationId == null) {
+            await native.downloadFile(
+              connectionId: widget.connectionId,
+              remotePath: entry.path,
+              localPath: _uniqueLocal(local, entry.name),
+            );
+          } else {
+            await native.downloadFileProgress(
+              connectionId: widget.connectionId,
+              remotePath: entry.path,
+              localPath: _uniqueLocal(local, entry.name),
+              operationId: operationId,
+            );
+          }
+        } finally {
+          onOperation?.call(null);
+        }
         downloaded++;
       }
     }
@@ -253,6 +271,7 @@ class FilesPaneState extends State<FilesPane> {
               entry.path,
               localPath,
               cancelled: () => cancelShare,
+              onOperation: (id) => _shareOperationId = id,
               onProgress: (name, count) {
                 if (mounted) {
                   setState(
@@ -417,6 +436,7 @@ class FilesPaneState extends State<FilesPane> {
             localRoot,
             skipExisting: resuming,
             cancelled: () => batch.cancelRequested,
+            onOperation: (id) => item.operationId = id,
             onProgress: (name, completed) {
               batch.progress(index, '$name（$completed 个文件）');
             },
