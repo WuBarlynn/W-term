@@ -560,6 +560,7 @@ bool isImagePath(String path) {
     '.gif',
     '.webp',
     '.bmp',
+    '.svg',
   ].any(lower.endsWith);
 }
 

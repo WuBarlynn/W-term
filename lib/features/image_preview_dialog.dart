@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../app/errors.dart';
@@ -9,7 +10,11 @@ import '../app/errors.dart';
 class ImagePreviewDialog extends StatefulWidget {
   final String title;
   final String path;
-  const ImagePreviewDialog({super.key, required this.title, required this.path});
+  const ImagePreviewDialog({
+    super.key,
+    required this.title,
+    required this.path,
+  });
 
   @override
   State<ImagePreviewDialog> createState() => _ImagePreviewDialogState();
@@ -62,10 +67,20 @@ class _ImagePreviewDialogState extends State<ImagePreviewDialog> {
               child: RotatedBox(
                 quarterTurns: quarterTurns,
                 child: Center(
-                  child: Image.file(
-                    File(widget.path),
-                    errorBuilder: (_, _, _) => const Text('无法解码图片'),
-                  ),
+                  child: widget.path.toLowerCase().endsWith('.svg')
+                      ? SvgPicture.file(
+                          File(widget.path),
+                          width: double.infinity,
+                          height: double.infinity,
+                          fit: BoxFit.contain,
+                          placeholderBuilder: (_) =>
+                              const Center(child: CircularProgressIndicator()),
+                          errorBuilder: (_, _, _) => const Text('无法解析 SVG'),
+                        )
+                      : Image.file(
+                          File(widget.path),
+                          errorBuilder: (_, _, _) => const Text('无法解码图片'),
+                        ),
                 ),
               ),
             ),

@@ -140,6 +140,8 @@ void main() {
     expect(resolveRemotePath('a.txt', null), isNull);
     expect(resolveRemotePath('a\nb.txt', '/tmp'), isNull);
     expect(isImagePath('/tmp/a.webp'), isTrue);
+    expect(isImagePath('/tmp/a.svg'), isTrue);
+    expect(isImagePath('/tmp/a.SVG'), isTrue);
     expect(isImagePath('/tmp/a.log'), isFalse);
     expect(isSystemPreviewPath('/tmp/a.pdf'), isTrue);
     expect(isSystemPreviewPath('/tmp/a.MP4'), isTrue);

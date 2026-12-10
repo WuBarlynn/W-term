@@ -1123,8 +1123,9 @@ class FilesPaneState extends State<FilesPane> {
   }
 
   Future<void> previewImage(native.RemoteEntry entry) async {
-    if (entry.size > maxImagePreviewBytes) {
-      setState(() => error = '图片超过 50 MB，请先下载到本地再打开');
+    final limit = imagePreviewLimit(entry.name);
+    if (entry.size > limit) {
+      setState(() => error = '图片超过 ${limit ~/ (1024 * 1024)} MB，请先下载到本地再打开');
       return;
     }
     if (!await _confirmLargePreview(entry.name, entry.size)) return;
@@ -1146,8 +1147,8 @@ class FilesPaneState extends State<FilesPane> {
         remotePath: entry.path,
         localPath: local,
       );
-      if (await File(local).length() > maxImagePreviewBytes) {
-        throw StateError('图片超过 50 MB，请先下载到本地再打开');
+      if (await File(local).length() > limit) {
+        throw StateError('图片超过 ${limit ~/ (1024 * 1024)} MB，请先下载到本地再打开');
       }
       if (!mounted) return;
       await showDialog<void>(

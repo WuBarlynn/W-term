@@ -4,6 +4,8 @@ import 'package:wterm/app/preview_policy.dart';
 void main() {
   test('preview hard limits follow the file kind', () {
     expect(previewHardLimit('photo.png'), maxImagePreviewBytes);
+    expect(previewHardLimit('diagram.svg'), maxSvgPreviewBytes);
+    expect(imagePreviewLimit('photo.webp'), maxImagePreviewBytes);
     expect(previewHardLimit('report.docx'), 50 * 1024 * 1024);
     expect(previewHardLimit('report.pdf'), 100 * 1024 * 1024);
     expect(previewHardLimit('movie.mp4'), maxMediaPreviewBytes);
