@@ -4,8 +4,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const appVersion = '1.1.21';
-const appBuild = '154';
+const appVersion = '1.1.22';
+const appBuild = '155';
 
 class UpdateAsset {
   final String name, url;
@@ -35,9 +35,16 @@ class UpdateInfo {
       final name = asset.name.toLowerCase();
       if (lower == 'windows') return name.endsWith('.exe');
       if (lower == 'macos') return name.endsWith('.dmg');
+      if (lower == 'android') return name.endsWith('.apk');
       return false;
     }).toList();
     if (matches.isEmpty) return null;
+    if (lower == 'android') {
+      return matches.where((asset) {
+            return asset.name.toLowerCase().contains('android');
+          }).firstOrNull ??
+          (matches.length == 1 ? matches.single : null);
+    }
     if (lower == 'windows') {
       return matches.where((asset) {
             return asset.name.toLowerCase().contains('setup');
@@ -107,7 +114,14 @@ String get currentMacArchitecture {
   return '';
 }
 
-/// Update checks and installers are a desktop-only feature.
+/// Update checks cover desktop installers and the directly distributed APK.
+bool get supportsUpdateChecks =>
+    Platform.isMacOS ||
+    Platform.isWindows ||
+    Platform.isLinux ||
+    Platform.isAndroid;
+
+/// Desktop installers can replace the running app without a store.
 bool get supportsDesktopUpdates =>
     Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 
@@ -166,7 +180,10 @@ Future<UpdateInfo?> checkForUpdate({
   }
 }
 
-Future<File> downloadUpdateAsset(UpdateAsset asset) async {
+Future<File> downloadUpdateAsset(
+  UpdateAsset asset, {
+  Directory? directory,
+}) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
   try {
     var uri = Uri.parse(asset.url);
@@ -183,8 +200,12 @@ Future<File> downloadUpdateAsset(UpdateAsset asset) async {
       if (response.statusCode != 200) {
         throw StateError('更新下载失败：HTTP ${response.statusCode}');
       }
-      final directory = await Directory.systemTemp.createTemp('wterm-update-');
-      final file = File('${directory.path}/${asset.name}');
+      final name = asset.name.split(RegExp(r'[/\\]')).last;
+      if (name.isEmpty) throw StateError('更新文件名无效');
+      final target =
+          directory ?? await Directory.systemTemp.createTemp('wterm-update-');
+      await target.create(recursive: true);
+      final file = File('${target.path}/$name');
       final sink = file.openWrite();
       await response.pipe(sink);
       await sink.close();

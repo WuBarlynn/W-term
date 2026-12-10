@@ -1,16 +1,21 @@
 package dev.wterm.wterm
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -27,7 +32,8 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler {
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, CHANNEL).setMethodCallHandler {
             call,
             result,
             ->
@@ -51,6 +57,94 @@ class MainActivity : FlutterFragmentActivity() {
                 "quickUnlockRead" -> read(result)
                 else -> result.notImplemented()
             }
+        }
+        MethodChannel(messenger, UPDATER_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "installApk" -> installApk(call.argument<String>("path"), result)
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun installApk(
+        path: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (path.isNullOrBlank()) {
+            result.error("install_failed", "安装包路径为空", null)
+            return
+        }
+        try {
+            val file = File(path).canonicalFile
+            val updates = File(cacheDir, "updates").canonicalFile
+            if (!file.path.startsWith(updates.path + File.separator) ||
+                !file.isFile ||
+                !file.name.endsWith(".apk")
+            ) {
+                result.error("install_failed", "更新包路径无效", null)
+                return
+            }
+            val archive =
+                packageManager.getPackageArchiveInfo(file.path, 0)
+                    ?: run {
+                        result.error("install_failed", "无法读取更新包", null)
+                        return
+                    }
+            if (archive.packageName != packageName) {
+                result.error("install_failed", "更新包不属于 W Term", null)
+                return
+            }
+            @Suppress("DEPRECATION")
+            val archiveCode =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    archive.longVersionCode
+                } else {
+                    archive.versionCode.toLong()
+                }
+            @Suppress("DEPRECATION")
+            val installed = packageManager.getPackageInfo(packageName, 0)
+            val installedCode =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    installed.longVersionCode
+                } else {
+                    installed.versionCode.toLong()
+                }
+            if (archiveCode <= installedCode) {
+                result.error("install_failed", "下载的 APK 不是更新版本", null)
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !packageManager.canRequestPackageInstalls()
+            ) {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName"),
+                    ),
+                )
+                result.error(
+                    "install_permission",
+                    "请在系统设置中允许 W Term 安装未知应用，然后重新检查更新",
+                    null,
+                )
+                return
+            }
+            val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+            startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_ACTIVITY_NEW_TASK,
+                    ),
+            )
+            result.success(true)
+        } catch (error: Exception) {
+            result.error(
+                "install_failed",
+                "无法启动系统安装程序：${error.message ?: "未知错误"}",
+                null,
+            )
         }
     }
 
@@ -296,6 +390,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         private const val CHANNEL = "dev.wterm/biometrics"
+        private const val UPDATER_CHANNEL = "dev.wterm/updater"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "wterm-quick-unlock-v1"
         private const val PREFERENCES_NAME = "wterm-quick-unlock"

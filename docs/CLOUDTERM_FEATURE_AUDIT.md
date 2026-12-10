@@ -223,7 +223,7 @@
 - [x] 自定义终端主题编辑器（16 色、背景/前景、光标、选区）
 - [x] 自定义皮肤：背景图片压缩并随设置同步、界面底色/主色、0–60% 色罩、自动玻璃或指定终端主题、实时预览、编辑与删除
 - [x] Windows 安装包已加入 CI（Inno Setup）；macOS DMG 已加入脚本
-- [~] GitHub Release 检查；SHA256SUMS 校验；Windows 静默安装/重启；macOS 下载并打开 DMG；iOS 无自动安装
+- [~] GitHub Release 检查；SHA256SUMS 校验；Windows 静默安装/重启；macOS 下载并打开 DMG；Android 应用内下载 APK、校验后交给系统安装器，首次需允许未知来源；iOS 无自动安装
 - [ ] Web 端
 - [x] macOS Apple Silicon 与 Intel 双架构 DMG；Windows 仍为 x64
 - [x] 桌面托盘/菜单栏（保存连接子菜单、本地终端、设置、GitHub 同步）、`wterm://connect` 深链接、固定全局快捷键、本地 Shell（桌面 PTY）、Windows/Linux 关闭确认；输入法自动切换在 macOS 实现，Windows 使用硬件键盘兼容模式
@@ -240,9 +240,9 @@
 
 ## 验收边界
 
-本表只说明代码能力；真实 Apple 设备、Windows 桌面输入、真实 GitHub 双设备、真实 OpenSSH/代理/转发、弱网和四周日用仍需单独验收。当前 **1.1.21（154）** 构建有三端安装包、签名/版本核验和 Flutter 测试（含真实 lrzsz ZMODEM 双向测试），但仍不能称为 Cloud Term 全功能等价。
+本表只说明代码能力；真实 Apple 设备、Windows 桌面输入、真实 GitHub 双设备、真实 OpenSSH/代理/转发、弱网和四周日用仍需单独验收。当前 **1.1.22（155）** 构建有三端安装包、签名/版本核验和 Flutter 测试（含真实 lrzsz ZMODEM 双向测试），但仍不能称为 Cloud Term 全功能等价。
 
-### 1.1.21 仍未完成
+### 1.1.22 仍未完成
 
 - 同步/协作：Gist/S3 后端、多端在线状态（随云同步暂缓）、Cloud Term 云账号、组织/团队共享与角色权限、SSH 公钥目录、审计日志、Web 端。
 - 平台验收：iPad 多窗口真机共享解锁、最后一个窗口关闭时的锁定行为；Windows/Apple 真机输入、更新与双设备同步验收。

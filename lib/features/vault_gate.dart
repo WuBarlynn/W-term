@@ -165,7 +165,10 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (Theme.of(context).platform != TargetPlatform.iOS) return;
+    final platform = Theme.of(context).platform;
+    if (platform != TargetPlatform.iOS && platform != TargetPlatform.android) {
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
       if (mounted) {
         setState(() => hidden = false);

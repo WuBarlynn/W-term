@@ -21,10 +21,13 @@ void main() {
         UpdateAsset('a.dmg', 'https://example.com/a.dmg'),
         UpdateAsset('a.exe', 'https://example.com/a.exe'),
         UpdateAsset('a.ipa', 'https://example.com/a.ipa'),
+        UpdateAsset('wterm-android-1.0.4-9.apk', 'https://example.com/a.apk'),
+        UpdateAsset('notes.apk', 'https://example.com/notes.apk'),
       ],
     );
     expect(info.assetFor('macos')?.name, 'a.dmg');
     expect(info.assetFor('windows')?.name, 'a.exe');
+    expect(info.assetFor('android')?.name, 'wterm-android-1.0.4-9.apk');
     expect(info.assetFor('ios'), isNull);
   });
 

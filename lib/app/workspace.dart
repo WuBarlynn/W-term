@@ -215,7 +215,7 @@ class _WorkspaceState extends State<Workspace>
       const Duration(minutes: 1),
       (_) => unawaited(_refreshTrayHosts()),
     );
-    if (supportsDesktopUpdates) {
+    if (supportsUpdateChecks) {
       _updateTimer = Timer(const Duration(seconds: 6), _autoCheckUpdates);
     }
   }
@@ -2115,7 +2115,7 @@ class _WorkspaceState extends State<Workspace>
   }
 
   Future<void> _autoCheckUpdates() async {
-    if (!supportsDesktopUpdates || !mounted) return;
+    if (!supportsUpdateChecks || !mounted) return;
     final info = await checkForUpdate();
     if (!mounted || info == null) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -2131,8 +2131,8 @@ class _WorkspaceState extends State<Workspace>
   }
 
   Future<void> _checkUpdates() async {
-    if (!supportsDesktopUpdates) {
-      message('检查更新仅在桌面端可用；移动端请通过 App Store 更新。');
+    if (!supportsUpdateChecks) {
+      message('当前平台不支持应用内更新；iOS 请通过签名渠道重新安装。');
       return;
     }
     Object? failure;
@@ -2163,6 +2163,8 @@ class _WorkspaceState extends State<Workspace>
         ? 'windows'
         : Platform.isMacOS
         ? 'macos'
+        : Platform.isAndroid
+        ? 'android'
         : null;
     final asset = platform == null
         ? null
@@ -2204,7 +2206,7 @@ class _WorkspaceState extends State<Workspace>
           if (asset != null)
             FilledButton(
               onPressed: () => Navigator.pop(context, 'download'),
-              child: Text(Platform.isWindows ? '下载并安装' : '下载并打开'),
+              child: Text(Platform.isMacOS ? '下载并打开' : '下载并安装'),
             ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'open'),
@@ -2240,7 +2242,12 @@ class _WorkspaceState extends State<Workspace>
       }
       message('正在下载 ${asset.name}…');
       try {
-        final file = await downloadUpdateAsset(asset);
+        final file = await downloadUpdateAsset(
+          asset,
+          directory: Platform.isAndroid
+              ? Directory('${(await getTemporaryDirectory()).path}/updates')
+              : null,
+        );
         final verified = await verifyUpdateDownload(file, info);
         if (!mounted) return;
         if (!verified) {
@@ -2267,6 +2274,10 @@ class _WorkspaceState extends State<Workspace>
         if (Platform.isMacOS) {
           await Process.run('open', [file.path]);
           message('安装包已下载并打开：${file.path}');
+        } else if (Platform.isAndroid) {
+          await const MethodChannel('dev.wterm/updater')
+              .invokeMethod<bool>('installApk', {'path': file.path});
+          message('系统安装程序已打开；确认安装后 W Term 会被新版本替换。');
         } else if (Platform.isWindows) {
           // Launch a detached helper first, then exit: the installer must not
           // race a still-running app (which would keep file locks and fail
@@ -2289,6 +2300,18 @@ class _WorkspaceState extends State<Workspace>
           message('更新程序已启动，W Term 将退出并自动安装…');
           await Future<void>.delayed(const Duration(milliseconds: 500));
           exit(0);
+        }
+      } on PlatformException catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(e.message ?? '无法启动系统安装程序'),
+              action: SnackBarAction(
+                label: '重试',
+                onPressed: () => unawaited(_promptUpdate(info)),
+              ),
+            ),
+          );
         }
       } catch (e) {
         if (mounted) {
@@ -3170,7 +3193,7 @@ class _WorkspaceState extends State<Workspace>
             ),
         ],
       ),
-    if (supportsDesktopUpdates)
+    if (supportsUpdateChecks)
       SettingsSection(
         title: '更新',
         icon: Icons.system_update,

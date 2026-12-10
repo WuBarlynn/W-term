@@ -1,7 +1,13 @@
 # 开发与验证记录
 
-更新日期：2026-12-10。当前版本：1.1.21 (154) 四端开发预览。Android 生物识别快速解锁、原生抽屉动画与固定 APK 签名。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-10。当前版本：1.1.22 (155) 四端开发预览。Android 应用内更新、后台隐私遮罩，生物识别与固定签名延续。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
 
+## 1.1.22 Android 应用内更新与隐私遮罩（2026-12-10）
+
+- Android 接入应用内更新：发现 GitHub Release 新版本后下载通用 APK，沿用 SHA256SUMS 校验，再交给系统 Package Installer；原生侧校验包名、目标版本必须更高，并使用 FileProvider 只暴露缓存 updates 目录。首次安装需在系统设置允许 W Term 安装未知应用，原生会直接打开对应设置页。固定签名使 1.1.21 及以后可直接覆盖升级。
+- Android 解锁后的保险库加入应用切换隐私遮罩：应用进入 inactive/hidden/paused 时覆盖内容，返回前台清除；生物识别系统面板期间不触发遮罩，避免解锁完成后残留。
+- iOS 仍隐藏应用内更新入口，使用签名渠道重装；Android 更新入口与自动检查复用同一 GitHub Release 流程。
+- 验证：Flutter 全量 **390 项**、`flutter analyze` 通过；新增 Android 更新资产选择与隐私遮罩测试。Rust 未改动。Android 原生编译、安装器与真实覆盖升级由统一 Build/真机验收。
 ## 1.1.21 Android 生物识别、原生抽屉与固定签名（2026-12-10）
 
 - Android 快速解锁接入系统 BiometricPrompt：MainActivity 改为 FlutterFragmentActivity，统一支持各厂商指纹、面部和虹膜；启用与读取前必须通过系统生物识别，凭证由 Android Keystore AES-256-GCM 加密，关闭或凭证失效时同时清除密文和密钥。设备未录入生物识别时保持主密码解锁。

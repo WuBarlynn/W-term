@@ -130,9 +130,7 @@ void main() {
     final service = FakeService()
       ..hasVault = true
       ..shared = FakeVault();
-    await tester.pumpWidget(
-      MaterialApp(home: VaultGate(service: service)),
-    );
+    await tester.pumpWidget(MaterialApp(home: VaultGate(service: service)));
     await tester.pumpAndSettle();
     expect(find.byType(Workspace), findsOneWidget);
     expect(find.text('解锁'), findsNothing);
@@ -275,6 +273,30 @@ void main() {
     expect(quick.reads, 1);
     expect(vaultPrivacy.value, isFalse);
   });
+  testWidgets(
+    'Android background covers the unlocked vault with privacy shield',
+    (tester) async {
+      final service = FakeService()..hasVault = true;
+      final quick = FakeQuickUnlock();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          home: VaultGate(service: service, quickUnlock: quick),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(service.vault.locked, isFalse);
+      expect(vaultPrivacy.value, isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(vaultPrivacy.value, isTrue);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(vaultPrivacy.value, isFalse);
+      expect(quick.reads, 1);
+      addTearDown(() => vaultPrivacy.value = false);
+    },
+  );
   testWidgets('cancelled biometrics retains master password fallback', (
     tester,
   ) async {
