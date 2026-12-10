@@ -7,7 +7,8 @@
 - 修复 Android 上 `file_selector` 没有 `getSaveLocation` 导致单文件下载、批量文件下载、ZMODEM 接收、保险库加密备份导出和加密私钥导出直接失败的问题。
 - 新增统一导出策略：iOS/Android 使用系统分享/保存面板，macOS/Windows/Linux 保留保存对话框；桌面传输队列、取消和进度行为不变。
 - Android 多选下载支持一次分享多个文件；包含文件夹时明确提示移动端暂不支持批量文件夹分享，不再尝试写入不受支持的目录。
-- 验证：Flutter 全量 **392 项**、`flutter analyze` 通过；新增移动端/桌面端导出策略测试。Android 分享面板与真实文件落地仍需真机验收。
+- 验证：Flutter 全量 **392 项**、`flutter analyze` 通过；新增移动端/桌面端导出策略测试。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48484602969）成功；Release v1.1.23 含 macOS arm64/Intel DMG、iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA/APK 版本核对为 1.1.23 (156)，APK 含 dex 与三种 ABI 的 Rust 核心库。Android 分享面板与真实文件落地仍需真机验收。
 ## 1.1.22 Android 应用内更新与隐私遮罩（2026-12-10）
 
 - Android 接入应用内更新：发现 GitHub Release 新版本后下载通用 APK，沿用 SHA256SUMS 校验，再交给系统 Package Installer；原生侧校验包名、目标版本必须更高，并使用 FileProvider 只暴露缓存 updates 目录。首次安装需在系统设置允许 W Term 安装未知应用，原生会直接打开对应设置页。固定签名使 1.1.21 及以后可直接覆盖升级。
