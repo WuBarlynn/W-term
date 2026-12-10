@@ -8,6 +8,7 @@
 - 新增“取消分享”：可中断当前文件传输或 ZIP 打包；取消后删除临时下载与半成品压缩包。文件数量沿用 1 万项保护，超出提示分批下载。
 - ZIP 使用流式写入，保留目录结构和空目录；临时目录在分享流程结束后统一清理。
 - 验证：Flutter 全量 **396 项**、`flutter analyze` 通过；新增 ZIP 目录结构与取消清理测试。Rust 本轮未改动。真实移动设备上的大目录下载、分享落地与临时文件清理仍需验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48530615547）成功；Release v1.1.26 含 macOS arm64/Intel DMG、未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.26 (159)，APK 含 classes.dex、三种 ABI 的 Rust 核心库与 1.1.26 (159) 版本字符串，APK 签名指纹由 CI apksigner 校验。
 
 ## 1.1.25 Android 文件夹上传修复（2026-12-10）
 
