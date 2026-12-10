@@ -6,7 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:local_auth_windows/local_auth_windows.dart';
 
 /// iOS uses biometric Keychain access; macOS uses a Secure Enclave protected
-/// envelope, which also works with a stable self-signed application identity.
+/// envelope; Android uses BiometricPrompt plus an Android Keystore envelope.
 class QuickUnlock {
   static const _channel = MethodChannel('dev.wterm/biometrics');
   static const _key = 'vault-master-v1';
@@ -18,25 +18,30 @@ class QuickUnlock {
     ),
   );
 
-  Future<T?> _invokeMac<T>(
+  Future<T?> _invokeNative<T>(
     String method, [
     Map<String, Object>? arguments,
   ]) async {
     try {
       return await _channel.invokeMethod<T>(method, arguments);
     } on PlatformException catch (error) {
-      throw QuickUnlockException(error.message ?? 'Touch ID 未完成，请重试或使用主密码解锁');
+      throw QuickUnlockException(
+        error.message ??
+            (Platform.isAndroid
+                ? '生物识别未完成，请重试或使用主密码解锁'
+                : 'Touch ID 未完成，请重试或使用主密码解锁'),
+      );
     }
   }
+
+  bool get _usesNativeStore => Platform.isMacOS || Platform.isAndroid;
 
   final _windowsAuth = LocalAuthWindows();
 
   Future<String?> availableType() async {
     if (Platform.isWindows) {
       try {
-        return await _windowsAuth.isDeviceSupported()
-            ? 'Windows Hello'
-            : null;
+        return await _windowsAuth.isDeviceSupported() ? 'Windows Hello' : null;
       } catch (_) {
         return null;
       }
@@ -54,8 +59,8 @@ class QuickUnlock {
     '${(await getApplicationSupportDirectory()).path}/biometric-unlock.enabled',
   );
   Future<bool> enabled() async {
-    if (Platform.isMacOS) {
-      return await _invokeMac<bool>('quickUnlockEnabled') ?? false;
+    if (_usesNativeStore) {
+      return await _invokeNative<bool>('quickUnlockEnabled') ?? false;
     }
     return (await _marker()).exists();
   }
@@ -76,8 +81,8 @@ class QuickUnlock {
       }
       if (!ok) throw const QuickUnlockException('Windows Hello 验证未通过');
     }
-    if (Platform.isMacOS) {
-      await _invokeMac<void>('quickUnlockEnroll', {'password': password});
+    if (_usesNativeStore) {
+      await _invokeNative<void>('quickUnlockEnroll', {'password': password});
       return;
     }
     try {
@@ -110,8 +115,8 @@ class QuickUnlock {
       }
       if (!ok) throw const QuickUnlockException('Windows Hello 验证未通过');
     }
-    final secret = Platform.isMacOS
-        ? await _invokeMac<String>('quickUnlockRead')
+    final secret = _usesNativeStore
+        ? await _invokeNative<String>('quickUnlockRead')
         : await _storage.read(key: _key);
     if (secret == null || secret.isEmpty) {
       throw StateError('快速解锁已失效，请使用主密码解锁并重新启用');
@@ -120,8 +125,8 @@ class QuickUnlock {
   }
 
   Future<void> disable() async {
-    if (Platform.isMacOS) {
-      await _invokeMac<void>('quickUnlockDisable');
+    if (_usesNativeStore) {
+      await _invokeNative<void>('quickUnlockDisable');
       return;
     }
     await _storage.delete(key: _key);

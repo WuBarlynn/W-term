@@ -168,14 +168,14 @@ class _VaultSettingsState extends State<VaultSettings> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              '切换应用不会锁定保险库；完全退出后重新启动需要解锁。可在解锁页启用 Touch ID / Face ID / Windows Hello。',
+              '切换应用不会锁定保险库；完全退出后重新启动需要解锁。可在解锁页启用指纹、面部识别、Touch ID、Face ID 或 Windows Hello。',
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('启动时自动解锁'),
               subtitle: Text(
                 quickEnabled
-                    ? '使用 Windows Hello / Touch ID / Face ID 自动验证；关闭后进入解锁页手动操作。'
+                    ? '使用 Android 生物识别 / Windows Hello / Touch ID / Face ID 自动验证；关闭后进入解锁页手动操作。'
                     : '启用快速解锁后才会自动验证；关闭后启动时手动解锁。',
               ),
               value: autoUnlock,

@@ -1,7 +1,15 @@
 # 开发与验证记录
 
-更新日期：2026-12-09。当前版本：1.1.20 (153) 四端开发预览。macOS 红色关闭按钮接入确认流程、Android 竖屏侧栏重做。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-10。当前版本：1.1.21 (154) 四端开发预览。Android 生物识别快速解锁、原生抽屉动画与固定 APK 签名。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
 
+## 1.1.21 Android 生物识别、原生抽屉与固定签名（2026-12-10）
+
+- Android 快速解锁接入系统 BiometricPrompt：MainActivity 改为 FlutterFragmentActivity，统一支持各厂商指纹、面部和虹膜；启用与读取前必须通过系统生物识别，凭证由 Android Keystore AES-256-GCM 加密，关闭或凭证失效时同时清除密文和密钥。设备未录入生物识别时保持主密码解锁。
+- 快速解锁 Dart 层在 Android 复用 `quickUnlockEnabled/Enroll/Read/Disable` 原生通道；解锁页、保险库设置和 Android 构建版本标签同步支持。
+- 手机侧栏恢复 `Scaffold.drawer`：重新获得原生滑入/滑出动画、遮罩点击关闭、屏幕边缘滑动和系统返回键行为；抽屉使用不透明背景与完整 292 px 宽度，修复 Android 只出现遮罩、看不到面板的问题。新增边缘滑动回归测试。
+- APK 固定签名：改用仓库外的长期 release keystore，GitHub Actions 通过 Secrets 注入，只有标签发布强制要求 release 签名；CI 用 apksigner 校验证书 SHA-256 指纹，后续版本签名保持一致。
+- 由于 1.1.20 及更早 APK 使用一次性 CI debug 密钥，1.1.21 首次从旧版升级会提示签名不一致；需先导出加密备份，再卸载旧版并安装 1.1.21。之后各版本可直接覆盖更新，签名不再变化。
+- 验证：Flutter 全量 **389 项**、`flutter analyze` 通过；Rust 本轮未改动。Android 生物识别、抽屉手感和固定签名仍需真机安装升级验收。
 ## 1.1.20 关闭确认与 Android 侧栏（2026-12-09）
 
 - macOS 红色关闭按钮不再走无标题窗口的 `performClose` 默认路径：改为通过 `dev.wterm/window` 的 `requestClose` 通知 Dart，与 Cmd+W、菜单关闭共用同一确认流程；无会话时直接退出，存在会话时窗口保持可见并弹出确认，避免此前系统提示音且不关闭。

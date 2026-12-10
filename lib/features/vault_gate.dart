@@ -369,7 +369,8 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
                                   FilledButton.icon(
                                     onPressed: busy ? null : biometricUnlock,
                                     icon: Icon(
-                                      biometricType == 'Face ID'
+                                      biometricType == 'Face ID' ||
+                                              biometricType!.contains('面部')
                                           ? Icons.face
                                           : Icons.fingerprint,
                                     ),

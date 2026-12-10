@@ -226,6 +226,36 @@ void main() {
     },
   );
 
+  testWidgets('phone drawer follows an edge swipe and keeps animation', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = KeychainHostStore();
+    await store.write([
+      HostProfile(
+        id: 'a',
+        name: 'Swipe Host',
+        host: 'example.com',
+        username: 'alice',
+      ),
+    ]);
+    await tester.pumpWidget(MaterialApp(home: Workspace(hostStore: store)));
+    await tester.pumpAndSettle();
+    expect(find.text('Swipe Host'), findsNothing);
+    await tester.dragFrom(const Offset(2, 320), const Offset(250, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Swipe Host'), findsOneWidget);
+    final drawer = tester.getTopLeft(find.byType(Drawer));
+    expect(drawer.dx, 0);
+    await tester.tapAt(const Offset(360, 320));
+    await tester.pumpAndSettle();
+    expect(find.text('Swipe Host'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('desktop sidebar collapses to a rail and expands', (
     tester,
   ) async {
