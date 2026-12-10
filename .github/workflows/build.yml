@@ -194,7 +194,7 @@ jobs:
           apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
           test -x "$apksigner"
           normalize() { tr '[:lower:]' '[:upper:]' | tr -d ':[:space:]'; }
-          actual="$("$apksigner" verify --print-certs "$apk" | awk -F': ' '/certificate SHA-256 digest/{print $2; exit}' | normalize)"
+          actual="$("$apksigner" verify --print-certs "$apk" | awk '/certificate SHA-256 digest/{print $NF; exit}' | normalize)"
           expected="$(normalize < scripts/android-signing-fingerprint.txt)"
           test -n "$actual"
           if [[ "$actual" != "$expected" ]]; then
