@@ -39,7 +39,9 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - SFTP 浏览、路径编辑、上传、下载、重命名、删除、权限管理。
 - 拖拽上传开关、单文件大小上限、覆盖 / 自动重命名 / 跳过冲突策略。
 - 多选与目录递归下载，跨标签下载队列。
-- 文本编辑与文本、图片、Markdown、PDF、OOXML 文档预览。
+- 文件夹上传：macOS / iOS 使用原生目录选择器，Android 经系统目录选择器复制到应用缓存后上传；桌面同时支持拖拽。
+- iOS / Android 的单文件与批量下载、ZMODEM 接收、保险库备份和私钥导出统一使用系统分享面板。
+- 文本编辑与文本、图片、Markdown、PDF、OOXML 文档预览；系统级文件可直接交给系统应用或分享面板打开。
 - 目录跟随终端 OSC 7 上报，支持 bash / zsh / fish 与自动探测。
 - ZMODEM `rz` / `sz` 传输入口。
 
@@ -76,7 +78,8 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 
 - 命令历史不记录手动输入与密码提示；仅记录应用明确发送的命令，使用系统安全存储密钥进行 AES-GCM 加密，旧明文历史需选择迁移或删除。
 - AI 自动执行仅限参数受限的诊断命令；终端上下文、用户问题与工具输出在发送模型前遮蔽可识别凭据/私钥/Token，并提供上下文预览与完全访问风险提示。
-- SQLCipher 加密保险库，主密码解锁，支持 Touch ID / Face ID / Windows Hello 快速解锁与启动自动解锁开关。
+- SQLCipher 加密保险库，主密码解锁，支持 Touch ID / Face ID / Windows Hello 与 Android 指纹、面部或虹膜快速解锁，以及启动自动解锁开关。
+- Android 应用切换时显示隐私遮罩；生物识别系统面板期间不触发，避免解锁后残留。
 - 加密身份、主机、片段与文件夹统一存储。
 - 本机自动加密备份与手动导出 / 恢复。
 - GitHub 私有仓库端到端加密同步，支持冲突审阅、密钥轮换、自动同步与版本历史恢复；恢复以新提交写入，不强制推送。
@@ -86,8 +89,9 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - macOS：自签名 Release、DMG。
 - iOS / iPadOS：未签名 IPA。
 - Windows：Inno Setup 安装程序与便携包，静默安装 / 卸载。
-- 桌面端 GitHub Release 更新检查；macOS 按运行架构选择 ARM64/Intel 包。
-- Release 门禁校验同一提交的四端产物、版本、DMG 架构、附件结构与 SHA256。
+- Android：固定 release 签名的通用 APK；应用内下载更新，沿用 SHA256 校验并交给系统安装器；1.1.21 起签名保持一致。
+- macOS / Windows / Android 的 GitHub Release 更新检查；macOS 按运行架构选择 ARM64/Intel 包。
+- Release 门禁校验同一提交的四端产物、版本、DMG 架构、附件结构、APK 签名指纹与 SHA256。
 - Windows 界面使用微软雅黑，终端与代码区域使用等宽字体回退链。
 - MIT License。
 
@@ -98,6 +102,8 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - macOS：`wterm-macos-<version>-arm64.dmg`（Apple Silicon）、`wterm-macos-<version>-intel.dmg`（Intel）
 - iOS：`wterm-ios-<version>-unsigned.ipa`
 - Windows：`wterm-windows-<version>-setup.exe`、`wterm-windows-<version>-portable.zip`
+- Android：`wterm-android-<version>-<build>.apk`（固定签名；1.1.21 及以后可直接覆盖安装）
+- 每个 Release 同时提供 `SHA256SUMS`。
 
 ## 构建
 
@@ -107,6 +113,7 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - Rust 1.98.1
 - flutter_rust_bridge 2.13.0
 - Xcode（Apple 平台）
+- Android SDK 36 / NDK 27.3.13750724（Android 构建）
 - macOS 14+ / Apple Silicon 或 Intel，iOS / iPadOS 17+
 
 项目内工具链：
