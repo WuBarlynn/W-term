@@ -1253,13 +1253,15 @@ class _TerminalPaneState extends State<TerminalPane> {
           throw StateError('文件超过预览上限 ${previewLimitLabel(path)}');
         }
         if (!mounted) return;
-        if (Platform.isIOS) {
+        if (Platform.isIOS || Platform.isAndroid) {
           final box = context.findRenderObject() as RenderBox;
           await SharePlus.instance.share(
             ShareParams(
               files: [XFile(file.path)],
               fileNameOverrides: [path.split('/').last],
-              sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+              sharePositionOrigin: Platform.isIOS
+                  ? box.localToGlobal(Offset.zero) & box.size
+                  : null,
             ),
           );
         } else if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {

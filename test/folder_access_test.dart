@@ -126,6 +126,13 @@ void main() {
     expect(nativeFolderAccessRequired(TargetPlatform.windows), isFalse);
     expect(nativeFolderAccessRequired(TargetPlatform.linux), isFalse);
   });
+  test('folder upload menu is available on macOS, iOS and Android', () {
+    expect(folderPickerSupported(TargetPlatform.macOS), isTrue);
+    expect(folderPickerSupported(TargetPlatform.iOS), isTrue);
+    expect(folderPickerSupported(TargetPlatform.android), isTrue);
+    expect(folderPickerSupported(TargetPlatform.windows), isFalse);
+    expect(folderPickerSupported(TargetPlatform.linux), isFalse);
+  });
   test('cancelled picker returns no scope', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(FolderAccess.channel, (_) async => null);

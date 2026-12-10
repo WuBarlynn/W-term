@@ -1669,7 +1669,7 @@ class FilesPaneState extends State<FilesPane> {
                           value: 'files',
                           child: Text('上传文件'),
                         ),
-                        if (Platform.isMacOS || Platform.isIOS)
+                        if (folderPickerSupported(defaultTargetPlatform))
                           const PopupMenuItem(
                             value: 'folder',
                             child: Text('上传文件夹'),
