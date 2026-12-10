@@ -29,6 +29,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -523,7 +524,7 @@ class FilesPaneState extends State<FilesPane> {
       if (dropped != null) {
         selectedAccess = await FolderAccess.fromDrop(dropped);
         selected = selectedAccess.path;
-      } else if (Platform.isIOS) {
+      } else if (nativeFolderAccessRequired(defaultTargetPlatform)) {
         selectedAccess = await FolderAccess.pick();
         selected = selectedAccess?.path;
       } else {

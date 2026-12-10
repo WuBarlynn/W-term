@@ -1,7 +1,12 @@
 import 'package:flutter/services.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 
-/// A session-only Apple security scope, retained while a transfer is still running.
+/// iOS needs a security scope and Android copies the tree out of SAF, so both
+/// go through the native folder picker instead of a filesystem path.
+bool nativeFolderAccessRequired(TargetPlatform platform) =>
+    platform == TargetPlatform.iOS || platform == TargetPlatform.android;
+
+/// A session-only folder scope, retained while a transfer is still running.
 class FolderAccess {
   static const channel = MethodChannel('dev.wterm/folders');
   final String path;

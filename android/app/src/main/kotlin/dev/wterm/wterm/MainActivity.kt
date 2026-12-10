@@ -4,19 +4,25 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.documentfile.provider.DocumentFile
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -29,6 +35,22 @@ class MainActivity : FlutterFragmentActivity() {
     }
     private var pending: MethodChannel.Result? = null
     private var prompt: BiometricPrompt? = null
+    private var pendingFolder: MethodChannel.Result? = null
+    private val folderPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            val result = pendingFolder ?: return@registerForActivityResult
+            pendingFolder = null
+            if (uri == null) {
+                result.success(null)
+            } else {
+                importFolder(uri, result)
+            }
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pruneImports()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -63,6 +85,203 @@ class MainActivity : FlutterFragmentActivity() {
                 "installApk" -> installApk(call.argument<String>("path"), result)
                 else -> result.notImplemented()
             }
+        }
+        MethodChannel(messenger, FOLDERS_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pick" -> pickFolder(result)
+                "release" -> releaseFolder(call.arguments as? String, result)
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun pickFolder(result: MethodChannel.Result) {
+        if (pendingFolder != null) {
+            result.error("folder_busy", "文件夹选择正在进行，请稍候", null)
+            return
+        }
+        pendingFolder = result
+        try {
+            folderPicker.launch(null)
+        } catch (error: Exception) {
+            pendingFolder = null
+            result.error(
+                "folder_failed",
+                "无法打开系统文件夹选择器：${error.message ?: "未知错误"}",
+                null,
+            )
+        }
+    }
+
+    private fun importFolder(uri: Uri, result: MethodChannel.Result) {
+        val imports = File(cacheDir, "imports")
+        val root = File(imports, UUID.randomUUID().toString())
+        Thread({
+            try {
+                val document =
+                    DocumentFile.fromTreeUri(applicationContext, uri)
+                        ?: throw FolderFailure("无法读取所选文件夹")
+                if (!document.isDirectory) {
+                    throw FolderFailure("请选择普通文件夹")
+                }
+                if (!root.mkdirs()) {
+                    throw FolderFailure("无法创建临时文件夹，请检查设备存储空间")
+                }
+                val target = File(root, safeFileName(document.name ?: "folder"))
+                if (!target.mkdirs()) {
+                    throw FolderFailure("无法创建临时文件夹，请检查设备存储空间")
+                }
+                val budget = CopyBudget()
+                copyChildren(document, target, budget, 0)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        deleteTree(root)
+                        result.error("folder_failed", "文件夹导入已取消，请重试", null)
+                    } else {
+                        result.success(
+                            mapOf(
+                                "path" to target.absolutePath,
+                                "token" to target.absolutePath,
+                            ),
+                        )
+                    }
+                }
+            } catch (error: FolderFailure) {
+                deleteTree(root)
+                runOnUiThread { result.error("folder_failed", error.message, null) }
+            } catch (error: Exception) {
+                deleteTree(root)
+                runOnUiThread {
+                    result.error(
+                        "folder_failed",
+                        "读取文件夹失败：${error.message ?: "未知错误"}",
+                        null,
+                    )
+                }
+            }
+        }, "wterm-folder-import").start()
+    }
+
+    private fun copyChildren(
+        directory: DocumentFile,
+        target: File,
+        budget: CopyBudget,
+        depth: Int,
+    ) {
+        if (depth >= MAX_FOLDER_DEPTH) {
+            throw FolderFailure("文件夹层级超过限制")
+        }
+        for (child in directory.listFiles()) {
+            budget.enter()
+            val name = safeFileName(child.name)
+            if (child.isDirectory) {
+                val next = uniqueChild(target, name)
+                if (!next.mkdirs()) {
+                    throw FolderFailure("无法创建临时文件夹，请检查设备存储空间")
+                }
+                copyChildren(child, next, budget, depth + 1)
+            } else if (child.isFile) {
+                if (target.usableSpace < MIN_FREE_BYTES) {
+                    throw FolderFailure("设备存储空间不足，请清理后重试")
+                }
+                val file = uniqueChild(target, name)
+                val input =
+                    contentResolver.openInputStream(child.uri)
+                        ?: throw FolderFailure("无法读取文件：$name")
+                input.use { source ->
+                    file.outputStream().use { destination ->
+                        copyLimited(source, destination, budget, name)
+                    }
+                }
+            } else {
+                throw FolderFailure("不支持的文件类型：$name")
+            }
+        }
+    }
+
+    private fun copyLimited(
+        input: InputStream,
+        output: OutputStream,
+        budget: CopyBudget,
+        name: String,
+    ) {
+        val buffer = ByteArray(COPY_BUFFER_BYTES)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            budget.add(count.toLong(), name)
+            output.write(buffer, 0, count)
+        }
+    }
+
+    private fun safeFileName(raw: String?): String {
+        val cleaned =
+            (raw ?: "item").map { character ->
+                if (character == '/' ||
+                    character == '\\' ||
+                    character == '\u0000' ||
+                    Character.isISOControl(character)
+                ) {
+                    '_'
+                } else {
+                    character
+                }
+            }.joinToString("").trim().trimEnd('.')
+        val name = if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "item" else cleaned
+        return if (name.length > MAX_NAME_LENGTH) name.take(MAX_NAME_LENGTH) else name
+    }
+
+    private fun uniqueChild(parent: File, name: String): File {
+        val direct = File(parent, name)
+        if (!direct.exists()) return direct
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val extension = if (dot > 0) name.substring(dot) else ""
+        for (index in 2..999) {
+            val candidate = File(parent, "$base ($index)$extension")
+            if (!candidate.exists()) return candidate
+        }
+        return File(parent, "$base-${UUID.randomUUID()}$extension")
+    }
+
+    private fun releaseFolder(token: String?, result: MethodChannel.Result) {
+        if (token.isNullOrBlank()) {
+            result.success(null)
+            return
+        }
+        Thread({
+            try {
+                val file = File(token).canonicalFile
+                val imports = File(cacheDir, "imports").canonicalFile
+                if (file.path.startsWith(imports.path + File.separator)) {
+                    deleteTree(file)
+                }
+            } catch (_: Exception) {
+                // The transfer no longer needs this copy; cleanup can be best-effort.
+            }
+            runOnUiThread { result.success(null) }
+        }, "wterm-folder-release").start()
+    }
+
+    private fun pruneImports() {
+        Thread({
+            val cutoff = System.currentTimeMillis() - IMPORT_RETENTION_MILLIS
+            File(cacheDir, "imports").listFiles()?.forEach { child ->
+                if (child.lastModified() < cutoff) deleteTree(child)
+            }
+        }, "wterm-folder-cleanup").start()
+    }
+
+    private fun deleteTree(file: File) {
+        try {
+            if (file.isDirectory) file.listFiles()?.forEach(::deleteTree)
+        } catch (_: Exception) {
+            // Ignore partial listings; delete what is reachable below.
+        }
+        try {
+            file.delete()
+        } catch (_: Exception) {
+            // Best-effort cache cleanup.
         }
     }
 
@@ -154,6 +373,9 @@ class MainActivity : FlutterFragmentActivity() {
         prompt?.cancelAuthentication()
         prompt = null
         outstanding?.error("quick_unlock_failed", "生物识别已取消，请重试或使用主密码解锁", null)
+        val outstandingFolder = pendingFolder
+        pendingFolder = null
+        outstandingFolder?.error("folder_failed", "文件夹选择已取消，请重试", null)
         super.onDestroy()
     }
 
@@ -388,9 +610,35 @@ class MainActivity : FlutterFragmentActivity() {
         override val message: String,
     ) : Exception(message)
 
+    private class FolderFailure(
+        override val message: String,
+    ) : Exception(message)
+
+    private class CopyBudget {
+        private var entries = 0
+        private var bytes = 0L
+
+        fun enter() {
+            entries++
+            if (entries > MAX_FOLDER_ENTRIES) {
+                throw FolderFailure("文件夹项目超过限制（最多 $MAX_FOLDER_ENTRIES 项），请分批上传")
+            }
+        }
+
+        fun add(count: Long, name: String) {
+            bytes += count
+            if (bytes > MAX_FOLDER_BYTES) {
+                throw FolderFailure(
+                    "文件夹超过 ${MAX_FOLDER_BYTES / (1024L * 1024L * 1024L)} GB，请分批上传",
+                )
+            }
+        }
+    }
+
     companion object {
         private const val CHANNEL = "dev.wterm/biometrics"
         private const val UPDATER_CHANNEL = "dev.wterm/updater"
+        private const val FOLDERS_CHANNEL = "dev.wterm/folders"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "wterm-quick-unlock-v1"
         private const val PREFERENCES_NAME = "wterm-quick-unlock"
@@ -401,5 +649,12 @@ class MainActivity : FlutterFragmentActivity() {
         private const val MAX_PASSWORD_BYTES = 65536
         private const val MAX_PAYLOAD_BYTES = MAX_PASSWORD_BYTES + 16
         private const val MAX_ENCODED_LENGTH = 4 * (MAX_PAYLOAD_BYTES + GCM_IV_BYTES) / 3 + PREFIX.length + 8
+        private const val MAX_FOLDER_ENTRIES = 2000
+        private const val MAX_FOLDER_DEPTH = 32
+        private const val MAX_FOLDER_BYTES = 4L * 1024L * 1024L * 1024L
+        private const val MIN_FREE_BYTES = 64L * 1024L * 1024L
+        private const val COPY_BUFFER_BYTES = 64 * 1024
+        private const val MAX_NAME_LENGTH = 120
+        private const val IMPORT_RETENTION_MILLIS = 24L * 60L * 60L * 1000L
     }
 }

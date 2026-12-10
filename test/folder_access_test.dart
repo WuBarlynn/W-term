@@ -119,6 +119,13 @@ void main() {
     await access.release();
     expect(calls.length, 2);
   });
+  test('native folder access is required on iOS and Android', () {
+    expect(nativeFolderAccessRequired(TargetPlatform.iOS), isTrue);
+    expect(nativeFolderAccessRequired(TargetPlatform.android), isTrue);
+    expect(nativeFolderAccessRequired(TargetPlatform.macOS), isFalse);
+    expect(nativeFolderAccessRequired(TargetPlatform.windows), isFalse);
+    expect(nativeFolderAccessRequired(TargetPlatform.linux), isFalse);
+  });
   test('cancelled picker returns no scope', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(FolderAccess.channel, (_) async => null);
