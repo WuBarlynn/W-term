@@ -41,13 +41,17 @@ import '../app/preview_policy.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app/temporary_directory.dart';
+import '../app/share_archive.dart';
 
 import 'package:share_plus/share_plus.dart';
 
 import '../src/rust/api/client.dart' as native;
 
-class FilesPane extends StatefulWidget {
-  final String connectionId;
+class _ShareCancelled implements Exception {
+  const _ShareCancelled();
+}
+
+class FilesPane extends StatefulWidget {  final String connectionId;
   final String hostId;
   final bool dropActive;
   final String? followedPath;
@@ -72,6 +76,8 @@ class FilesPaneState extends State<FilesPane> {
   bool busy = false, dragging = false;
   String activity = '';
   bool scanningFolder = false, cancelFolderScan = false;
+  bool preparingShare = false, cancelShare = false;
+  String? _shareOperationId;
   UploadBatch? uploadBatch;
   FolderAccess? folderAccess;
   DownloadTask? downloadTask;
@@ -215,43 +221,105 @@ class FilesPaneState extends State<FilesPane> {
               entry.name != '..',
         )
         .toList();
-    final files = items.where((entry) => !entry.isDirectory).toList();
     if (items.isEmpty) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('请选择要下载的文件或目录')));
       return;
     }
     if (usesFileShareSheet) {
-      if (files.isEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('移动端批量分享暂不支持文件夹，请选择文件')));
-        return;
-      }
+      final hasFolders = items.any((entry) => entry.isDirectory);
       Directory temp = await createAppTemporaryDirectory('wterm-batch-');
       setState(() {
         busy = true;
-        activity = '准备批量下载…';
+        preparingShare = true;
+        cancelShare = false;
+        activity = hasFolders ? '准备打包下载…' : '准备批量下载…';
         error = null;
       });
       try {
-        final shared = <XFile>[];
-        for (var index = 0; index < files.length; index++) {
-          final entry = files[index];
+        var downloadedFiles = 0;
+        final localPaths = <String>[];
+        for (var index = 0; index < items.length; index++) {
+          if (cancelShare) throw const _ShareCancelled();
           if (!mounted) return;
+          final entry = items[index];
+          final localPath = _uniqueLocal(temp.path, entry.name);
+          localPaths.add(localPath);
           setState(
-            () => activity = '下载 ${index + 1}/${files.length}：${entry.name}',
+            () => activity = '下载 ${index + 1}/${items.length}：${entry.name}',
           );
-          final local = '${temp.path}/${entry.name}';
-          await native.downloadFile(
-            connectionId: widget.connectionId,
-            remotePath: entry.path,
-            localPath: local,
-          );
-          shared.add(XFile(local));
+          if (entry.isDirectory) {
+            final result = await _downloadTree(
+              entry.path,
+              localPath,
+              cancelled: () => cancelShare,
+              onProgress: (name, count) {
+                if (mounted) {
+                  setState(
+                    () => activity = '${entry.name}：$name（$count 个文件）',
+                  );
+                }
+              },
+            );
+            downloadedFiles += result.downloaded + result.skipped;
+            if (downloadedFiles > 10000) {
+              throw StateError('批量分享文件超过 10000 个，请分批下载');
+            }
+          } else {
+            if (downloadedFiles >= 10000) {
+              throw StateError('批量分享文件超过 10000 个，请分批下载');
+            }
+            final operationId =
+                'share-${DateTime.now().microsecondsSinceEpoch}-$index';
+            _shareOperationId = operationId;
+            await native.downloadFileProgress(
+              connectionId: widget.connectionId,
+              remotePath: entry.path,
+              localPath: localPath,
+              operationId: operationId,
+            );
+            _shareOperationId = null;
+            downloadedFiles++;
+          }
         }
+        if (cancelShare) throw const _ShareCancelled();
+        final shared = <XFile>[];
+        if (hasFolders) {
+          if (mounted) setState(() => activity = '正在打包 ZIP…');
+          final archiveName = items.length == 1
+              ? '${_safeLocalName(items.single.name)}.zip'
+              : 'W Term 导出.zip';
+          final zipPath = '${temp.path}/share/$archiveName';
+          await createShareArchive(
+            zipPath,
+            [
+              for (var index = 0; index < items.length; index++)
+                ShareArchiveEntry(
+                  localPath: localPaths[index],
+                  name: _safeLocalName(items[index].name),
+                  isDirectory: items[index].isDirectory,
+                ),
+            ],
+            isCancelled: () => cancelShare,
+          );
+          shared.add(XFile(zipPath));
+        } else {
+          for (final localPath in localPaths) {
+            shared.add(XFile(localPath));
+          }
+        }
+        if (!mounted) return;
+        final box = context.findRenderObject() as RenderBox;
         await SharePlus.instance.share(
-          ShareParams(files: shared, text: 'W Term · ${files.length} 个文件'),
+          ShareParams(
+            files: shared,
+            text: hasFolders
+                ? 'W Term · ${items.length} 项'
+                : 'W Term · ${items.length} 个文件',
+            sharePositionOrigin: Platform.isIOS
+                ? box.localToGlobal(Offset.zero) & box.size
+                : null,
+          ),
         );
         if (mounted) {
           setState(() {
@@ -259,10 +327,34 @@ class FilesPaneState extends State<FilesPane> {
             selected.clear();
           });
         }
+      } on _ShareCancelled {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('已取消分享')));
+        }
+      } on DownloadCancelled {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('已取消分享')));
+        }
       } catch (e) {
-        if (mounted) setState(() => error = '批量下载失败：${userFacingError(e)}');
+        if (isTransferCancelled(e)) {
+          if (mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('已取消分享')));
+          }
+        } else if (mounted) {
+          setState(() => error = '批量下载失败：${userFacingError(e)}');
+        }
       } finally {
-        if (mounted) setState(() => busy = false);
+        _shareOperationId = null;
+        if (mounted) {
+          setState(() {
+            busy = false;
+            preparingShare = false;
+            cancelShare = false;
+          });
+        }
         await temp.delete(recursive: true).catchError((Object _) => temp);
       }
       return;
@@ -296,6 +388,17 @@ class FilesPaneState extends State<FilesPane> {
     });
     unawaited(_runDownloadBatch(batch));
     unawaited(showDownloadTasks());
+  }
+
+  void _cancelShare() {
+    setState(() {
+      cancelShare = true;
+      activity = '正在取消分享…';
+    });
+    final operationId = _shareOperationId;
+    if (operationId != null) {
+      unawaited(native.cancelTransfer(operationId: operationId));
+    }
   }
 
   Future<void> _runDownloadBatch(DownloadBatch batch) async {
@@ -1742,6 +1845,11 @@ class FilesPaneState extends State<FilesPane> {
                           activity = '正在取消扫描…';
                         }),
                   child: Text(cancelFolderScan ? '正在取消…' : '取消扫描'),
+                ),
+              if (preparingShare)
+                TextButton(
+                  onPressed: cancelShare ? null : _cancelShare,
+                  child: Text(cancelShare ? '正在取消…' : '取消分享'),
                 ),
               if (error != null)
                 Padding(
