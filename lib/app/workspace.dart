@@ -8,6 +8,7 @@ import 'forward_store.dart';
 import 'plugins.dart';
 import 'terminal_session.dart';
 import 'temporary_directory.dart';
+import 'local_names.dart';
 import 'terminal_appearance.dart';
 import 'command_history.dart';
 import 'update_checker.dart';
@@ -913,9 +914,11 @@ class _WorkspaceState extends State<Workspace>
     }
     final info = offer.info;
     final rawName = info.pathname.split(RegExp(r'[/\\]')).last.trim();
-    final name = rawName.isEmpty || rawName == '.' || rawName == '..'
-        ? 'zmodem-file'
-        : rawName;
+    final name = safeLocalFileName(
+      rawName,
+      maxLength: 120,
+      fallback: 'zmodem-file',
+    );
     final size = info.length;
     final accepted = await showDialog<bool>(
       context: context,
