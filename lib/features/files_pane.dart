@@ -51,7 +51,8 @@ class _ShareCancelled implements Exception {
   const _ShareCancelled();
 }
 
-class FilesPane extends StatefulWidget {  final String connectionId;
+class FilesPane extends StatefulWidget {
+  final String connectionId;
   final String hostId;
   final bool dropActive;
   final String? followedPath;
@@ -274,9 +275,7 @@ class FilesPaneState extends State<FilesPane> {
               onOperation: (id) => _shareOperationId = id,
               onProgress: (name, count) {
                 if (mounted) {
-                  setState(
-                    () => activity = '${entry.name}：$name（$count 个文件）',
-                  );
+                  setState(() => activity = '${entry.name}：$name（$count 个文件）');
                 }
               },
             );
@@ -291,12 +290,41 @@ class FilesPaneState extends State<FilesPane> {
             final operationId =
                 'share-${DateTime.now().microsecondsSinceEpoch}-$index';
             _shareOperationId = operationId;
-            await native.downloadFileProgress(
-              connectionId: widget.connectionId,
-              remotePath: entry.path,
-              localPath: localPath,
-              operationId: operationId,
-            );
+            final total = entry.size;
+            var polling = false;
+            final timer = Timer.periodic(const Duration(milliseconds: 200), (
+              _,
+            ) async {
+              if (polling) return;
+              polling = true;
+              try {
+                final sent = await native.transferProgress(
+                  operationId: operationId,
+                );
+                if (total > 0 && mounted) {
+                  final percent = (sent * 100 / total).clamp(0, 100).round();
+                  setState(
+                    () => activity =
+                        '下载 ${index + 1}/${items.length}：${entry.name} '
+                        '$percent% · ${formatSize(sent)} / ${formatSize(total)}',
+                  );
+                }
+              } catch (_) {
+                // Progress is best-effort; the transfer result is authoritative.
+              } finally {
+                polling = false;
+              }
+            });
+            try {
+              await native.downloadFileProgress(
+                connectionId: widget.connectionId,
+                remotePath: entry.path,
+                localPath: localPath,
+                operationId: operationId,
+              );
+            } finally {
+              timer.cancel();
+            }
             _shareOperationId = null;
             downloadedFiles++;
           }
@@ -309,6 +337,7 @@ class FilesPaneState extends State<FilesPane> {
               ? '${_safeLocalName(items.single.name)}.zip'
               : 'W Term 导出.zip';
           final zipPath = '${temp.path}/share/$archiveName';
+          var lastArchivePercent = -1;
           await createShareArchive(
             zipPath,
             [
@@ -320,6 +349,12 @@ class FilesPaneState extends State<FilesPane> {
                 ),
             ],
             isCancelled: () => cancelShare,
+            onProgress: (value) {
+              final percent = (value * 100).clamp(0, 100).round();
+              if (percent == lastArchivePercent || !mounted) return;
+              lastArchivePercent = percent;
+              setState(() => activity = '正在打包 ZIP… $percent%');
+            },
           );
           shared.add(XFile(zipPath));
         } else {

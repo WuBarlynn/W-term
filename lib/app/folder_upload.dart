@@ -21,6 +21,13 @@ class FolderScanCancelled implements Exception {
   const FolderScanCancelled();
 }
 
+/// Local folder names may use either separator; upload paths are always POSIX.
+String folderUploadBasename(String path) {
+  final normalized = path.replaceAll('\\', '/');
+  final trimmed = normalized.replaceFirst(RegExp(r'/+$'), '');
+  return trimmed.split('/').last;
+}
+
 /// Fully scan before changing the server. Links and special files are rejected.
 Future<List<FolderUploadItem>> planFolderUpload(
   String root, {
@@ -36,8 +43,11 @@ Future<List<FolderUploadItem>> planFolderUpload(
   checkCancelled();
   final items = <FolderUploadItem>[];
   final normalized = Directory(root).absolute.path
-      .replaceFirst(RegExp(r'/+$'), '');
-  final rootName = normalized.split('/').last;
+      .replaceFirst(RegExp(r'[\\/]+$'), '');
+  final rootName = folderUploadBasename(normalized);
+  if (rootName.isEmpty || rootName.contains(':')) {
+    throw const FormatException('请选择普通文件夹，不能选择磁盘根目录');
+  }
   Future<void> visit(
     String local,
     String relative,
@@ -88,7 +98,7 @@ Future<List<FolderUploadItem>> planFolderUpload(
       for (final child in children) {
         await visit(
           child.path,
-          '$relative/${child.path.split('/').last}',
+          '$relative/${folderUploadBasename(child.path)}',
           index,
           depth + 1,
         );

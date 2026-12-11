@@ -6,10 +6,12 @@ import 'package:desktop_drop/desktop_drop.dart';
 bool nativeFolderAccessRequired(TargetPlatform platform) =>
     platform == TargetPlatform.iOS || platform == TargetPlatform.android;
 
-/// Platforms that can pick a folder from the upload menu. Windows/Linux still
-/// support drag-and-drop uploads but do not expose a picker here.
+/// Platforms that can pick a folder from the upload menu. Windows/Linux use
+/// the file_selector path picker directly.
 bool folderPickerSupported(TargetPlatform platform) =>
     platform == TargetPlatform.macOS ||
+    platform == TargetPlatform.windows ||
+    platform == TargetPlatform.linux ||
     nativeFolderAccessRequired(platform);
 
 /// A session-only folder scope, retained while a transfer is still running.

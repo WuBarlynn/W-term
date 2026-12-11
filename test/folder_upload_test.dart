@@ -6,6 +6,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/folder_upload.dart';
 
 void main() {
+  test('folder basenames accept Windows and POSIX separators', () {
+    expect(folderUploadBasename(r'C:\Users\a\folder\'), 'folder');
+    expect(folderUploadBasename('/Users/a/folder/'), 'folder');
+    expect(folderUploadBasename(r'D:\folder'), 'folder');
+    expect(folderUploadBasename('folder'), 'folder');
+  });
+  test('folder scan builds POSIX relative paths for nested files', () async {
+    final root = await Directory.systemTemp.createTemp('wterm-folder-plan-');
+    addTearDown(() => root.delete(recursive: true));
+    final sub = Directory('${root.path}/sub')..createSync();
+    File('${sub.path}/one.txt').writeAsStringSync('one');
+    final items = await planFolderUpload(root.path);
+    final name = folderUploadBasename(root.path);
+    expect(items.first.relativePath, name);
+    expect(items.first.isDirectory, isTrue);
+    expect(
+      items.map((item) => item.relativePath),
+      contains('$name/sub/one.txt'),
+    );
+    expect(
+      items.firstWhere((item) => item.relativePath.endsWith('one.txt')).path,
+      endsWith('/one.txt'),
+    );
+  });
   test(
     'hidden subtree exclusion reindexes parents without changing sources',
     () {

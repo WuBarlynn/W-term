@@ -21,6 +21,7 @@ void main() {
     Directory('${folder.path}/empty').createSync();
     File('${root.path}/notes.md').writeAsStringSync('notes');
     final zipPath = '${root.path}/out/share.zip';
+    final progress = <double>[];
 
     await createShareArchive(zipPath, [
       ShareArchiveEntry(
@@ -33,11 +34,12 @@ void main() {
         name: 'notes.md',
         isDirectory: false,
       ),
-    ]);
+    ], onProgress: progress.add);
 
-    final archive = ZipDecoder().decodeBytes(
-      await File(zipPath).readAsBytes(),
-    );
+    expect(progress, isNotEmpty);
+    expect(progress.last, 1.0);
+
+    final archive = ZipDecoder().decodeBytes(await File(zipPath).readAsBytes());
     final names = archive.files.map((file) => file.name).toSet();
     expect(names, contains('alpha/one.txt'));
     expect(names, contains('alpha/nested/two.txt'));
@@ -55,17 +57,13 @@ void main() {
     final zipPath = '${root.path}/out/share.zip';
 
     await expectLater(
-      createShareArchive(
-        zipPath,
-        [
-          ShareArchiveEntry(
-            localPath: folder.path,
-            name: 'alpha',
-            isDirectory: true,
-          ),
-        ],
-        isCancelled: () => true,
-      ),
+      createShareArchive(zipPath, [
+        ShareArchiveEntry(
+          localPath: folder.path,
+          name: 'alpha',
+          isDirectory: true,
+        ),
+      ], isCancelled: () => true),
       throwsA(isA<ShareArchiveCancelled>()),
     );
     expect(File(zipPath).existsSync(), isFalse);

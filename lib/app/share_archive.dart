@@ -23,12 +23,14 @@ Future<void> createShareArchive(
   String outputPath,
   List<ShareArchiveEntry> entries, {
   bool Function()? isCancelled,
+  void Function(double progress)? onProgress,
 }) async {
   await Directory(File(outputPath).parent.path).create(recursive: true);
   final encoder = ZipFileEncoder();
   encoder.create(outputPath);
   try {
-    for (final entry in entries) {
+    for (var index = 0; index < entries.length; index++) {
+      final entry = entries[index];
       if (isCancelled?.call() ?? false) {
         throw const ShareArchiveCancelled();
       }
@@ -36,15 +38,19 @@ Future<void> createShareArchive(
         await encoder.addDirectory(
           Directory(entry.localPath),
           followLinks: false,
+          onProgress: (fraction) {
+            onProgress?.call((index + fraction) / entries.length);
+          },
           filter: (file, progress) => (isCancelled?.call() ?? false)
               ? ZipFileOperation.cancel
               : ZipFileOperation.include,
         );
-        if (isCancelled?.call() ?? false) {
-          throw const ShareArchiveCancelled();
-        }
       } else {
         await encoder.addFile(File(entry.localPath), entry.name);
+      }
+      onProgress?.call((index + 1) / entries.length);
+      if (isCancelled?.call() ?? false) {
+        throw const ShareArchiveCancelled();
       }
     }
   } catch (_) {
