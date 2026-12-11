@@ -1036,6 +1036,8 @@ class _WorkspaceState extends State<Workspace>
   final _tabItemKeys = <String, GlobalKey>{};
   DateTime? _lastEmptyTabTap;
   Offset? _lastEmptyTabPointer;
+  String? _lastTabTapId;
+  DateTime? _lastTabTapAt;
 
   @override
   void onWindowClose() {
@@ -3526,14 +3528,30 @@ class _WorkspaceState extends State<Workspace>
           child: InkWell(
             borderRadius: BorderRadius.circular(6),
             onTap: () {
-              setState(() => selected = index);
+              final now = DateTime.now();
+              final previousAt = _lastTabTapAt;
+              final doubleTap =
+                  _lastTabTapId == tab.id &&
+                  previousAt != null &&
+                  now.difference(previousAt) <
+                      const Duration(milliseconds: 350);
+              _lastTabTapId = tab.id;
+              _lastTabTapAt = now;
+              if (doubleTap) {
+                _lastTabTapId = null;
+                _lastTabTapAt = null;
+                _renameTab(tab);
+                return;
+              }
+              if (selected != index) {
+                setState(() => selected = index);
+              }
               if (pluginSettings.clickTabLocates &&
                   active?.hostId.isNotEmpty == true) {
                 hostPanelKey.currentState?.locateHost(active!.hostId);
               }
               _scheduleLayoutSave();
             },
-            onDoubleTap: () => _renameTab(tab),
             child: Tooltip(
               message:
                   '${active?.username ?? ''}@${active?.host ?? ''}\n'

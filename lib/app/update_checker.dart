@@ -4,8 +4,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const appVersion = '1.1.32';
-const appBuild = '165';
+const appVersion = '1.1.33';
+const appBuild = '166';
 
 class UpdateAsset {
   final String name, url;
