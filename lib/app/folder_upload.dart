@@ -45,7 +45,8 @@ Future<List<FolderUploadItem>> planFolderUpload(
   final normalized = Directory(root).absolute.path
       .replaceFirst(RegExp(r'[\\/]+$'), '');
   final rootName = folderUploadBasename(normalized);
-  if (rootName.isEmpty || rootName.contains(':')) {
+  if (rootName.isEmpty ||
+      (Platform.isWindows && RegExp(r'^[A-Za-z]:$').hasMatch(rootName))) {
     throw const FormatException('请选择普通文件夹，不能选择磁盘根目录');
   }
   Future<void> visit(
