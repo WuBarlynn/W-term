@@ -969,12 +969,17 @@ class _WorkspaceState extends State<Workspace>
       if (!mounted) return;
       if (usesFileShareSheet) {
         final box = context.findRenderObject() as RenderBox;
-        await SharePlus.instance.share(
+        final result = await SharePlus.instance.share(
           ShareParams(
             files: [XFile(path)],
             sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
           ),
         );
+        if (result.status == ShareResultStatus.success) {
+          scheduleSharedFileCleanup(file);
+        } else {
+          await file.delete().catchError((Object _) => file);
+        }
       } else {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('ZMODEM 文件已保存：$path')));

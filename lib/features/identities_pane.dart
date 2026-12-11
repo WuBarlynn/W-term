@@ -157,6 +157,7 @@ class _IdentitiesPaneState extends State<IdentitiesPane> {
           final staging = await createAppTemporaryDirectory(
             'private-key-export-',
           );
+          var keepForShare = false;
           try {
             final path = '${staging.path}/wterm-key';
             await (widget.store as PrivateKeyExportStore).exportPrivateKey(
@@ -175,6 +176,7 @@ class _IdentitiesPaneState extends State<IdentitiesPane> {
                       : box.localToGlobal(Offset.zero) & box.size,
                 ),
               );
+              keepForShare = result.status == ShareResultStatus.success;
               return result.status == ShareResultStatus.success;
             }
             final target = await getSaveLocation(suggestedName: 'wterm-key');
@@ -182,10 +184,14 @@ class _IdentitiesPaneState extends State<IdentitiesPane> {
             await XFile(path).saveTo(target.path);
             return true;
           } finally {
-            try {
-              await staging.delete(recursive: true);
-            } on FileSystemException {
-              /* OS may already remove cache. */
+            if (keepForShare) {
+              scheduleSharedFileCleanup(staging);
+            } else {
+              try {
+                await staging.delete(recursive: true);
+              } on FileSystemException {
+                /* OS may already remove cache. */
+              }
             }
           }
         },

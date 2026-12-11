@@ -255,6 +255,7 @@ class FilesPaneState extends State<FilesPane> {
         activity = hasFolders ? '准备打包下载…' : '准备批量下载…';
         error = null;
       });
+      var keepForShare = false;
       try {
         var downloadedFiles = 0;
         final localPaths = <String>[];
@@ -364,7 +365,7 @@ class FilesPaneState extends State<FilesPane> {
         }
         if (!mounted) return;
         final box = context.findRenderObject() as RenderBox;
-        await SharePlus.instance.share(
+        final result = await SharePlus.instance.share(
           ShareParams(
             files: shared,
             text: hasFolders
@@ -375,6 +376,7 @@ class FilesPaneState extends State<FilesPane> {
                 : null,
           ),
         );
+        keepForShare = result.status == ShareResultStatus.success;
         if (mounted) {
           setState(() {
             selecting = false;
@@ -409,7 +411,11 @@ class FilesPaneState extends State<FilesPane> {
             cancelShare = false;
           });
         }
-        await temp.delete(recursive: true).catchError((Object _) => temp);
+        if (keepForShare) {
+          scheduleSharedFileCleanup(temp);
+        } else {
+          await temp.delete(recursive: true).catchError((Object _) => temp);
+        }
       }
       return;
     }
@@ -1214,7 +1220,12 @@ class FilesPaneState extends State<FilesPane> {
       },
       cleanup: () async {
         if (temporary != null && await temporary!.exists()) {
-          await temporary!.delete(recursive: true);
+          if (task.outcome == DownloadOutcome.shared ||
+              task.outcome == DownloadOutcome.unconfirmed) {
+            scheduleSharedFileCleanup(temporary!);
+          } else {
+            await temporary!.delete(recursive: true);
+          }
         }
       },
     );

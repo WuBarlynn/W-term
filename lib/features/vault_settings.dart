@@ -72,6 +72,7 @@ class _VaultSettingsState extends State<VaultSettings> {
       message = '';
     });
     Directory? staging;
+    var keepForShare = false;
     try {
       if (kind == 'change') {
         await widget.store.changePassword(values[0], values[1]);
@@ -97,6 +98,7 @@ class _VaultSettingsState extends State<VaultSettings> {
                     : box.localToGlobal(Offset.zero) & box.size,
               ),
             );
+            keepForShare = result.status == ShareResultStatus.success;
             if (mounted) {
               setState(
                 () => message = result.status == ShareResultStatus.dismissed
@@ -136,10 +138,14 @@ class _VaultSettingsState extends State<VaultSettings> {
         values[i] = '';
       }
       if (staging != null) {
-        try {
-          await staging.delete(recursive: true);
-        } on FileSystemException {
-          /* The OS may have already removed temporary files. */
+        if (keepForShare) {
+          scheduleSharedFileCleanup(staging);
+        } else {
+          try {
+            await staging.delete(recursive: true);
+          } on FileSystemException {
+            /* The OS may have already removed temporary files. */
+          }
         }
       }
       if (mounted) setState(() => busy = false);

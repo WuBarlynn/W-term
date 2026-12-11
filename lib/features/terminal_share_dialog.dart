@@ -11,6 +11,7 @@ import 'package:xterm/xterm.dart';
 
 import '../app/clipboard_image.dart';
 import '../app/errors.dart';
+import '../app/temporary_directory.dart';
 
 enum ShareImageTemplate { terminal, gradient, plain }
 
@@ -98,13 +99,18 @@ class _TerminalShareDialogState extends State<TerminalShareDialog> {
         await file.writeAsBytes(bytes, flush: true);
         if (!mounted) return;
         final box = context.findRenderObject() as RenderBox;
-        await SharePlus.instance.share(
+        final result = await SharePlus.instance.share(
           ShareParams(
             files: [XFile(file.path)],
             text: _title.text.trim(),
             sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
           ),
         );
+        if (result.status == ShareResultStatus.success) {
+          scheduleSharedFileCleanup(file);
+        } else {
+          await file.delete().catchError((Object _) => file);
+        }
         if (mounted) setState(() => message = '已打开系统分享');
       } else {
         final location = await getSaveLocation(
@@ -131,20 +137,26 @@ class _TerminalShareDialogState extends State<TerminalShareDialog> {
     });
     try {
       final text = widget.lines.join('\n');
-      final path = '${(await getTemporaryDirectory()).path}/'
+      final path =
+          '${(await getTemporaryDirectory()).path}/'
           'wterm-terminal-${DateTime.now().millisecondsSinceEpoch}.txt';
       final file = File(path);
       await file.writeAsString(text, flush: true);
       if (Platform.isIOS || Platform.isAndroid) {
         if (!mounted) return;
         final box = context.findRenderObject() as RenderBox;
-        await SharePlus.instance.share(
+        final result = await SharePlus.instance.share(
           ShareParams(
             files: [XFile(file.path)],
             text: _title.text.trim(),
             sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
           ),
         );
+        if (result.status == ShareResultStatus.success) {
+          scheduleSharedFileCleanup(file);
+        } else {
+          await file.delete().catchError((Object _) => file);
+        }
       } else {
         final location = await getSaveLocation(
           suggestedName: 'wterm-terminal.txt',
@@ -154,6 +166,7 @@ class _TerminalShareDialogState extends State<TerminalShareDialog> {
         );
         if (location == null) return;
         await File(location.path).writeAsString(text, flush: true);
+        await file.delete().catchError((Object _) => file);
         if (mounted) setState(() => message = '文本已保存：${location.path}');
       }
     } catch (e) {
@@ -176,13 +189,18 @@ class _TerminalShareDialogState extends State<TerminalShareDialog> {
       await file.writeAsBytes(bytes, flush: true);
       if (!mounted) return;
       final box = context.findRenderObject() as RenderBox;
-      await SharePlus.instance.share(
+      final result = await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path)],
           text: _title.text.trim(),
           sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
         ),
       );
+      if (result.status == ShareResultStatus.success) {
+        scheduleSharedFileCleanup(file);
+      } else {
+        await file.delete().catchError((Object _) => file);
+      }
     } catch (e) {
       if (mounted) setState(() => message = '分享失败：${userFacingError(e)}');
     } finally {
@@ -421,9 +439,7 @@ class _TerminalShareDialogState extends State<TerminalShareDialog> {
               ],
             ),
             const SizedBox(height: 14),
-            HorizontalSingleChildScrollView(
-              child: _preview(),
-            ),
+            HorizontalSingleChildScrollView(child: _preview()),
             if (message.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 10),

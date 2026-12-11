@@ -12,7 +12,23 @@ Future<Directory> createAppTemporaryDirectory(
   return parent.createTemp(prefix);
 }
 
-/// Removes preview downloads left behind by an app crash or a system viewer.
+/// Keeps a shared export alive long enough for the receiving app to read it,
+/// then removes it. Startup pruning handles files left by an app exit.
+void scheduleSharedFileCleanup(
+  FileSystemEntity entity, {
+  Duration delay = const Duration(minutes: 15),
+}) {
+  Future<void>.delayed(delay, () async {
+    try {
+      if (await entity.exists()) await entity.delete(recursive: true);
+    } catch (_) {
+      // Cache cleanup is best-effort.
+    }
+  });
+}
+
+/// Removes preview downloads and shared exports left behind by an app crash,
+/// system viewer, or deferred cleanup.
 Future<void> pruneStalePreviewFiles({
   Duration maxAge = const Duration(days: 1),
 }) async {
@@ -26,7 +42,14 @@ Future<void> pruneStalePreviewFiles({
           name.startsWith('wterm-preview-') ||
           name.startsWith('wterm-image-') ||
           name.startsWith('wterm-office-') ||
-          name.startsWith('wterm-pdf-');
+          name.startsWith('wterm-pdf-') ||
+          name.startsWith('wterm-batch-') ||
+          name.startsWith('wterm-download-') ||
+          name.startsWith('wterm-zmodem-') ||
+          name.startsWith('wterm-share-') ||
+          name.startsWith('wterm-terminal-') ||
+          name.startsWith('vault-backup-') ||
+          name.startsWith('private-key-export-');
       if (!preview) continue;
       try {
         final stat = await entity.stat();
