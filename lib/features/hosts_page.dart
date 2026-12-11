@@ -43,6 +43,8 @@ class HostsPageState extends State<HostsPage> {
   final collapsed = <String>{};
   String? error;
   String? selectedHostId, hoveredHostId, anchorHostId;
+  String? _lastHostTapId;
+  DateTime? _lastHostTapAt;
   final selectedIds = <String>{};
   @override
   void initState() {
@@ -617,12 +619,26 @@ class HostsPageState extends State<HostsPage> {
         children: [
           Expanded(
             child: InkWell(
-              onTap: saving ? null : () => selectHost(h),
-              onDoubleTap: saving
+              onTap: saving
                   ? null
                   : () {
+                      final now = DateTime.now();
+                      final previous = _lastHostTapAt;
+                      final doubleTap =
+                          _lastHostTapId == h.id &&
+                          previous != null &&
+                          now.difference(previous) <
+                              const Duration(milliseconds: 350);
+                      _lastHostTapId = h.id;
+                      _lastHostTapAt = now;
+                      if (doubleTap) {
+                        _lastHostTapId = null;
+                        _lastHostTapAt = null;
+                        selectHost(h);
+                        connectHost(h);
+                        return;
+                      }
                       selectHost(h);
-                      connectHost(h);
                     },
               child: ListTile(
                 dense: true,
