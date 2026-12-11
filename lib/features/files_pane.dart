@@ -723,6 +723,7 @@ class FilesPaneState extends State<FilesPane> {
         }
         selectedAccess = await FolderAccess.pick();
         selected = selectedAccess?.path;
+        if (mounted) setState(() => importingFolder = false);
         if (cancelFolderImport) {
           await selectedAccess?.release();
           selectedAccess = null;
