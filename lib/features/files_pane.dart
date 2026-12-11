@@ -589,7 +589,13 @@ class FilesPaneState extends State<FilesPane> {
 
   Future<void> showDirectory(String target) async {
     _pendingDirectory = target;
-    await _drainPendingDirectory();
+    while (mounted && _pendingDirectory != null) {
+      if (!busy) {
+        await _drainPendingDirectory();
+        if (_pendingDirectory == null) return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
   }
 
   Future<void> _drainPendingDirectory() async {
