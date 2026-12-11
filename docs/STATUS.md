@@ -9,6 +9,7 @@
 - 状态采样返回时若标签已切走，不再更新隐藏界面。
 - 分屏分割线 8 px 拖动命中区改用终端主题背景填充，静态线为终端前景色 14% 的 1 px，悬停/拖动为 36% 的 2 px；纯黑终端不再出现白条，并随皮肤/配色实时更新。
 - 验证：Flutter 全量 **407 项**、`flutter analyze` 通过。Rust 本轮未改动。实际 CPU/GPU 占用、切回刷新与各主题下线宽/对比度仍需真机验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48755977139）成功，apple-release 与 publish 均执行；Release v1.1.34 含 macOS arm64/Intel DMG、未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.34 (167)，APK 含 classes.dex、三种 ABI 的 Rust 核心库与 1.1.34 (167) 版本字符串，APK 签名指纹由 CI apksigner 校验。
 
 ## 1.1.33 标签与主机单击延迟修复（2026-12-11）
 
