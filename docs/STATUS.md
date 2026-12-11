@@ -8,12 +8,14 @@
 - Git 使用 `git -C` 加终端 OSC 7 目录并安全转义；目录未知时不查询。分支/容器命令均为固定只读查询，用户输入只做本地前缀过滤。
 - 每个终端同时最多一个查询，成功或失败缓存 30 秒；断线、超时或工具不存在时静默回退。关闭命令补全时动态开关不可用。
 - 验证：Flutter 全量 **407 项**、`flutter analyze` 通过；新增动态查询解析、拒绝规则、目录转义与设置持久化测试。Rust 本轮未改动。真实 Git/容器环境、慢响应与断线回退仍需验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48734679447）成功；Release v1.1.32 含 macOS arm64/Intel DMG、未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.32 (165)，APK 含 classes.dex、三种 ABI 的 Rust 核心库与 1.1.32 (165) 版本字符串，APK 签名指纹由 CI apksigner 校验。
 
 ## 1.1.31 导入取消界面与 ZMODEM 文件名（2026-12-10）
 
 - 修复 Android 文件夹导入完成后的按钮重叠：扫描阶段只显示“取消扫描”，不再保留已失效的“取消导入”。
 - ZMODEM 接收文件名统一清洗：控制字符与 Windows 非法字符替换为下划线，处理末尾点/空格、空名与 `.`/`..` 回退，限制 120 字符并保留短扩展名；只影响本地缓存名。
 - 验证：Flutter 全量 **403 项**、`flutter analyze` 通过；新增本地文件名校验测试。Rust 本轮未改动。真实 ZMODEM 特殊文件名与取消按钮状态仍需真机验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48731278416）成功；Release v1.1.31 含 macOS arm64/Intel DMG、未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.31 (164)，APK 含 classes.dex、三种 ABI 的 Rust 核心库与 1.1.31 (164) 版本字符串，APK 签名指纹由 CI apksigner 校验。
 
 ## 1.1.30 Android 文件夹导入取消（2026-12-10）
 
