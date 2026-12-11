@@ -7,10 +7,14 @@ import 'package:wterm/app/folder_upload.dart';
 
 void main() {
   test('folder basenames accept Windows and POSIX separators', () {
-    expect(folderUploadBasename(r'C:\Users\a\folder\'), 'folder');
+    expect(
+      folderUploadBasename(r'C:\Users\a\folder\', windows: true),
+      'folder',
+    );
     expect(folderUploadBasename('/Users/a/folder/'), 'folder');
-    expect(folderUploadBasename(r'D:\folder'), 'folder');
+    expect(folderUploadBasename(r'D:\folder', windows: true), 'folder');
     expect(folderUploadBasename('folder'), 'folder');
+    expect(folderUploadBasename(r'/tmp/a\b', windows: false), r'a\b');
   });
   test('folder scan builds POSIX relative paths for nested files', () async {
     final root = await Directory.systemTemp.createTemp('wterm-folder-plan-');

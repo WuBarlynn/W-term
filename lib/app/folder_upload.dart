@@ -22,8 +22,10 @@ class FolderScanCancelled implements Exception {
 }
 
 /// Local folder names may use either separator; upload paths are always POSIX.
-String folderUploadBasename(String path) {
-  final normalized = path.replaceAll('\\', '/');
+/// Backslashes are separators only on Windows, where the path came from.
+String folderUploadBasename(String path, {bool? windows}) {
+  final isWindows = windows ?? Platform.isWindows;
+  final normalized = isWindows ? path.replaceAll('\\', '/') : path;
   final trimmed = normalized.replaceFirst(RegExp(r'/+$'), '');
   return trimmed.split('/').last;
 }
