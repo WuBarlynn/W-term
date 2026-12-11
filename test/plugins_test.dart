@@ -178,6 +178,7 @@ void main() {
         ip: true,
         preview: false,
         completion: false,
+        dynamicCompletionNext: true,
         notifications: false,
         windowsHardwareInputNext: true,
         dragUploadNext: false,
@@ -201,6 +202,7 @@ void main() {
       expect(restored.ipLookup, isTrue);
       expect(restored.filePreview, isFalse);
       expect(restored.commandCompletion, isFalse);
+      expect(restored.dynamicCompletion, isTrue);
       expect(restored.taskNotifications, isFalse);
       expect(restored.windowsHardwareInput, isTrue);
       expect(restored.dragUpload, isFalse);

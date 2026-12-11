@@ -18,6 +18,7 @@ class _PluginSettingsDialogState extends State<PluginSettingsDialog> {
   late bool ip = pluginSettings.ipLookup;
   late bool preview = pluginSettings.filePreview;
   late bool completion = pluginSettings.commandCompletion;
+  late bool dynamicCompletion = pluginSettings.dynamicCompletion;
   late bool notifications = pluginSettings.taskNotifications;
   late int notificationThreshold = pluginSettings.notificationThresholdSeconds;
   late bool imeAutoEnglish = pluginSettings.imeAutoEnglish;
@@ -43,6 +44,7 @@ class _PluginSettingsDialogState extends State<PluginSettingsDialog> {
         ip: ip,
         preview: preview,
         completion: completion,
+        dynamicCompletionNext: dynamicCompletion,
         notifications: notifications,
         notificationThresholdSecondsNext: notificationThreshold,
         imeAutoEnglishNext: imeAutoEnglish,
@@ -100,6 +102,17 @@ class _PluginSettingsDialogState extends State<PluginSettingsDialog> {
                 : (value) => setState(() => completion = value),
             title: const Text('命令补全'),
             subtitle: const Text('输入 git、docker、kubectl 等命令时在终端底部显示参数提示'),
+          ),
+          SwitchListTile(
+            value: dynamicCompletion,
+            onChanged: saving || !completion
+                ? null
+                : (value) => setState(() => dynamicCompletion = value),
+            title: const Text('远端动态补全'),
+            subtitle: const Text(
+              '输入 git checkout/merge 或 docker 操作时，仅通过固定命令拉取分支/容器名；'
+              '缓存 30 秒，失败不影响手动输入',
+            ),
           ),
           SwitchListTile(
             value: notifications,
@@ -216,7 +229,8 @@ class _PluginSettingsDialogState extends State<PluginSettingsDialog> {
           const Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              '补全基于内置命令表，不会替代远端 shell 自身的 Tab 补全。',
+              '补全基于内置命令表，不会替代远端 shell 自身的 Tab 补全。'
+              '远端动态补全默认关闭，启用后仅在匹配命令时执行固定的只读查询。',
               style: TextStyle(fontSize: 11),
             ),
           ),

@@ -4,6 +4,7 @@ import 'package:wterm/app/command_history.dart';
 
 void main() {
   historySuggestionTests();
+  dynamicCompletionTests();
   test('subcommand suggestions filter by the token being typed', () {
     final suggestions = commandSuggestions('git ch');
     expect(suggestions.map((entry) => entry.value), [
@@ -165,5 +166,56 @@ void historySuggestionTests() {
       ),
       isEmpty,
     );
+  });
+}
+
+void dynamicCompletionTests() {
+  test('dynamic queries cover narrow git and docker arguments', () {
+    final git = dynamicCompletionQuery('git checkout fea');
+    expect(git, isNotNull);
+    expect(git!.kind, 'git-branches');
+    expect(git.prefix, 'fea');
+    expect(git.command, contains('for-each-ref'));
+    expect(dynamicCompletionQuery('git merge ')!.prefix, isEmpty);
+    expect(dynamicCompletionQuery('git switch origin/'), isNotNull);
+    expect(dynamicCompletionQuery('docker exec web'), isNotNull);
+    expect(
+      dynamicCompletionQuery('docker exec web')!.kind,
+      'docker-containers',
+    );
+  });
+  test('dynamic queries reject chains, flags and extra arguments', () {
+    expect(dynamicCompletionQuery(''), isNull);
+    expect(dynamicCompletionQuery('git checkout main\nrm -rf x'), isNull);
+    expect(dynamicCompletionQuery('git checkout main; rm x'), isNull);
+    expect(dynamicCompletionQuery('git checkout -b new'), isNull);
+    expect(dynamicCompletionQuery('git checkout main extra'), isNull);
+    expect(dynamicCompletionQuery('git checkout main '), isNull);
+    expect(dynamicCompletionQuery('docker exec -it web'), isNull);
+    expect(dynamicCompletionQuery('kubectl exec web'), isNull);
+  });
+  test('dynamic values are trimmed, deduplicated and prefix filtered', () {
+    final values = dynamicCompletionValues(' main \nfeature/x\nmain\n\n');
+    expect(values, ['main', 'feature/x']);
+    final query = DynamicCompletionQuery('fixed', 'git-branches', 'fea');
+    final suggestions = dynamicCommandSuggestions(query, values);
+    expect(suggestions.map((entry) => entry.value), ['feature/x']);
+    expect(suggestions.single.description, '远端分支');
+    expect(suggestions.single.insertionText, isNull);
+  });
+  test('git queries use the reported directory with safe quoting', () {
+    final query = dynamicCompletionQuery('git checkout ')!;
+    expect(
+      dynamicCompletionCommand(query, cwd: '/srv/my repo'),
+      startsWith("git -C '/srv/my repo' for-each-ref"),
+    );
+    expect(
+      dynamicCompletionCommand(query, cwd: "/srv/it's"),
+      contains("'/srv/it'\\''s'"),
+    );
+    expect(dynamicCompletionCommand(query), isNull);
+    expect(dynamicCompletionCommand(query, cwd: 'relative'), isNull);
+    final docker = dynamicCompletionQuery('docker exec ')!;
+    expect(dynamicCompletionCommand(docker), docker.command);
   });
 }

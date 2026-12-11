@@ -119,6 +119,9 @@ class _TerminalPaneState extends State<TerminalPane> {
   static const _imeChannel = MethodChannel('dev.wterm/biometrics');
   List<CommandCompletion> _completions = const [];
   String _completionSignature = '';
+  final Map<String, ({DateTime at, List<String> values})> _dynamicCache = {};
+  String? _dynamicInFlight;
+  static const _dynamicCacheTtl = Duration(seconds: 30);
   String? _pendingShellAction;
   String? _lastReportedShell;
   Timer? _shellProbeTimer;
@@ -229,7 +232,23 @@ class _TerminalPaneState extends State<TerminalPane> {
       for (final entry in commandSuggestions(input)) {
         if (seen.add(entry.value)) next.add(entry);
       }
-      next = next.take(6).toList();
+      var dynamic = <CommandCompletion>[];
+      if (pluginSettings.dynamicCompletion && !widget.session.isLocal) {
+        final query = dynamicCompletionQuery(input);
+        if (query != null) {
+          final cacheKey = _dynamicCacheKey(query);
+          final cached = _dynamicCache[cacheKey];
+          if (cached != null &&
+              DateTime.now().difference(cached.at) < _dynamicCacheTtl) {
+            dynamic = dynamicCommandSuggestions(query, cached.values);
+          } else {
+            _requestDynamicCompletion(query);
+          }
+        }
+      }
+      next = [...dynamic, ...next].take(8).toList();
+      final unique = <String>{};
+      next = next.where((entry) => unique.add(entry.value)).take(6).toList();
     }
     final signature = next
         .map(
@@ -242,6 +261,45 @@ class _TerminalPaneState extends State<TerminalPane> {
       _completions = next;
       _completionSignature = signature;
     });
+  }
+
+  String _dynamicCacheKey(DynamicCompletionQuery query) {
+    if (query.kind == 'git-branches') {
+      return '${query.kind}:${widget.session.currentDirectory ?? ''}';
+    }
+    return query.kind;
+  }
+
+  void _requestDynamicCompletion(DynamicCompletionQuery query) {
+    final command = dynamicCompletionCommand(
+      query,
+      cwd: widget.session.currentDirectory,
+    );
+    if (command == null || _dynamicInFlight != null) return;
+    final cacheKey = _dynamicCacheKey(query);
+    _dynamicInFlight = cacheKey;
+    unawaited(() async {
+      try {
+        final raw = await native.runCommand(
+          connectionId: widget.session.connectionId,
+          command: command,
+        );
+        if (!mounted) return;
+        _dynamicCache[cacheKey] = (
+          at: DateTime.now(),
+          values: dynamicCompletionValues(raw),
+        );
+        final current = dynamicCompletionQuery(_inputTracker.current);
+        if (current != null && _dynamicCacheKey(current) == cacheKey) {
+          _refreshCompletions();
+        }
+      } catch (_) {
+        // Cache the failure briefly so typing does not retry every keystroke.
+        _dynamicCache[cacheKey] = (at: DateTime.now(), values: const []);
+      } finally {
+        if (_dynamicInFlight == cacheKey) _dynamicInFlight = null;
+      }
+    }());
   }
 
   void _updateCursorBlink() {

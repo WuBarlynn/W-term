@@ -56,6 +56,7 @@ class PluginSettings extends ChangeNotifier {
   final Future<File> Function() _file;
   bool jsonFormatter = true, ipLookup = true, filePreview = true;
   bool commandCompletion = true;
+  bool dynamicCompletion = false;
   bool taskNotifications = true;
   int notificationThresholdSeconds = 15;
   bool imeAutoEnglish = false;
@@ -95,6 +96,7 @@ class PluginSettings extends ChangeNotifier {
           ipLookup = value['ipLookup'] != false;
           filePreview = value['filePreview'] != false;
           commandCompletion = value['commandCompletion'] != false;
+          dynamicCompletion = value['dynamicCompletion'] == true;
           taskNotifications = value['taskNotifications'] != false;
           final threshold = value['notificationThresholdSeconds'];
           notificationThresholdSeconds = threshold is int
@@ -137,6 +139,7 @@ class PluginSettings extends ChangeNotifier {
     'ipLookup': ipLookup,
     'filePreview': filePreview,
     'commandCompletion': commandCompletion,
+    'dynamicCompletion': dynamicCompletion,
     'taskNotifications': taskNotifications,
     'notificationThresholdSeconds': notificationThresholdSeconds,
     'imeAutoEnglish': imeAutoEnglish,
@@ -169,6 +172,7 @@ class PluginSettings extends ChangeNotifier {
       ip: data['ipLookup'] != false,
       preview: data['filePreview'] != false,
       completion: data['commandCompletion'] != false,
+      dynamicCompletionNext: data['dynamicCompletion'] == true,
       notifications: data['taskNotifications'] != false,
       notificationThresholdSecondsNext:
           data['notificationThresholdSeconds'] is int
@@ -204,6 +208,7 @@ class PluginSettings extends ChangeNotifier {
     required bool ip,
     required bool preview,
     bool? completion,
+    bool? dynamicCompletionNext,
     bool? notifications,
     int? notificationThresholdSecondsNext,
     bool? imeAutoEnglishNext,
@@ -229,6 +234,7 @@ class PluginSettings extends ChangeNotifier {
     ipLookup = ip;
     filePreview = preview;
     commandCompletion = completion ?? commandCompletion;
+    dynamicCompletion = dynamicCompletionNext ?? dynamicCompletion;
     taskNotifications = notifications ?? taskNotifications;
     notificationThresholdSeconds =
         (notificationThresholdSecondsNext ?? notificationThresholdSeconds)
@@ -262,6 +268,7 @@ class PluginSettings extends ChangeNotifier {
         'ipLookup': ip,
         'filePreview': preview,
         'commandCompletion': commandCompletion,
+        'dynamicCompletion': dynamicCompletion,
         'taskNotifications': taskNotifications,
         'notificationThresholdSeconds': notificationThresholdSeconds,
         'imeAutoEnglish': imeAutoEnglish,

@@ -279,6 +279,99 @@ class CommandCompletion {
   });
 }
 
+/// A bounded remote lookup for branch or container names. Commands are fixed
+/// constants; the typed prefix is only used for local filtering.
+class DynamicCompletionQuery {
+  final String command;
+  final String kind;
+  final String prefix;
+  const DynamicCompletionQuery(this.command, this.kind, this.prefix);
+}
+
+DynamicCompletionQuery? dynamicCompletionQuery(String input) {
+  if (input.contains('\n') || input.contains('\r')) return null;
+  final text = input.trimLeft();
+  if (text.isEmpty || RegExp(r'[|&;<>`$()]').hasMatch(text)) return null;
+  final trailingSpace = RegExp(r'\s$').hasMatch(text);
+  final tokens = text.trimRight().split(RegExp(r'\s+'));
+  if (tokens.length < 2) return null;
+  final prefix = trailingSpace ? '' : tokens.last;
+  if (prefix.startsWith('-')) return null;
+  if (trailingSpace ? tokens.length > 2 : tokens.length > 3) return null;
+
+  const gitSubcommands = {'checkout', 'switch', 'merge', 'rebase'};
+  if (tokens[0] == 'git' && gitSubcommands.contains(tokens[1])) {
+    return DynamicCompletionQuery(
+      "git for-each-ref --format='%(refname:short)' refs/heads refs/remotes 2>/dev/null | head -80",
+      'git-branches',
+      prefix,
+    );
+  }
+  const dockerSubcommands = {
+    'start',
+    'stop',
+    'restart',
+    'rm',
+    'exec',
+    'logs',
+    'inspect',
+    'stats',
+    'pause',
+    'unpause',
+    'kill',
+  };
+  if (tokens[0] == 'docker' && dockerSubcommands.contains(tokens[1])) {
+    return DynamicCompletionQuery(
+      "docker ps -a --format '{{.Names}}' 2>/dev/null | head -80",
+      'docker-containers',
+      prefix,
+    );
+  }
+  return null;
+}
+
+List<String> dynamicCompletionValues(String output, {int limit = 80}) {
+  final values = <String>[];
+  for (final line in output.split('\n')) {
+    final value = line.trim();
+    if (value.isEmpty ||
+        value.length > 200 ||
+        RegExp(r'\s').hasMatch(value) ||
+        values.contains(value)) {
+      continue;
+    }
+    values.add(value);
+    if (values.length >= limit) break;
+  }
+  return values;
+}
+
+List<CommandCompletion> dynamicCommandSuggestions(
+  DynamicCompletionQuery query,
+  Iterable<String> values, {
+  int limit = 6,
+}) {
+  final label = query.kind == 'git-branches' ? '远端分支' : '容器';
+  final result = <CommandCompletion>[];
+  for (final value in values) {
+    if (value == query.prefix || !value.startsWith(query.prefix)) continue;
+    result.add(
+      CommandCompletion(value: value, description: label, group: '动态'),
+    );
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
+/// Git must run in the terminal's reported directory. Returns null when the
+/// directory is unknown so a home-directory repository is never guessed.
+String? dynamicCompletionCommand(DynamicCompletionQuery query, {String? cwd}) {
+  if (query.kind != 'git-branches') return query.command;
+  if (cwd == null || !cwd.startsWith('/')) return null;
+  final quoted = "'${cwd.replaceAll("'", "'\\''")}'";
+  return 'git -C $quoted ${query.command.substring(4)}';
+}
+
 bool isSensitiveHistoryCommand(String command) {
   final lower = command.toLowerCase();
   if (RegExp(
