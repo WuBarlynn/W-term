@@ -157,20 +157,21 @@ class _TerminalPaneState extends State<TerminalPane> {
     _wasActive = widget.active;
     _lastReportedShell = widget.session.reportedShell;
     if (!widget.session.isLocal) {
-      _statusTimer = Timer.periodic(
-        const Duration(seconds: 10),
-        (_) => unawaited(_sampleStatus()),
-      );
+      _statusTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+        if (widget.active) unawaited(_sampleStatus());
+      });
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_sampleStatus());
-        if (mounted && pluginSettings.showMachineInfo) {
-          unawaited(_loadMachineInfo());
+        if (mounted && widget.active) {
+          unawaited(_sampleStatus());
+          if (pluginSettings.showMachineInfo) {
+            unawaited(_loadMachineInfo());
+          }
         }
       });
     }
     if (pluginSettings.showSessionInfo) {
       _infoTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-        if (mounted) setState(() {});
+        if (mounted && widget.active) setState(() {});
       });
     }
     if (widget.active) {
@@ -196,7 +197,16 @@ class _TerminalPaneState extends State<TerminalPane> {
       _pendingShellAction = null;
     }
     if (widget.active && !_wasActive) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _focus());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _focus();
+        if (mounted) unawaited(_sampleStatus());
+        if (mounted && pluginSettings.showMachineInfo && _machineInfo.isEmpty) {
+          unawaited(_loadMachineInfo());
+        }
+      });
+    }
+    if (widget.active != oldWidget.active) {
+      _updateCursorBlink();
     }
     if (!widget.active) _removeSelectionMenu();
     _wasActive = widget.active;
@@ -305,6 +315,10 @@ class _TerminalPaneState extends State<TerminalPane> {
   void _updateCursorBlink() {
     _cursorTimer?.cancel();
     _cursorTimer = null;
+    if (!widget.active) {
+      _cursorVisible = true;
+      return;
+    }
     if (terminalAppearance.cursorBlink) {
       _cursorTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
         if (mounted) setState(() => _cursorVisible = !_cursorVisible);
@@ -318,6 +332,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     if (!pluginSettings.selectionMenu) _removeSelectionMenu();
     if (!pluginSettings.commandCompletion) _refreshCompletions();
     if (pluginSettings.showMachineInfo &&
+        widget.active &&
         _machineInfo.isEmpty &&
         !widget.session.isLocal) {
       unawaited(_loadMachineInfo());
@@ -838,7 +853,7 @@ class _TerminalPaneState extends State<TerminalPane> {
       );
       final snapshot = ProcSnapshot.parse(raw);
       final host = HostMetrics.parse(raw);
-      if (!mounted) return;
+      if (!mounted || !widget.active) return;
       setState(() {
         _latencyMs = watch.elapsedMilliseconds;
         if (snapshot != null) {

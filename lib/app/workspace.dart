@@ -4550,6 +4550,22 @@ class _SplitDividerState extends State<_SplitDivider> {
   bool hovering = false;
   double? _liveFraction;
 
+  @override
+  void initState() {
+    super.initState();
+    terminalAppearance.addListener(_appearanceChanged);
+  }
+
+  @override
+  void dispose() {
+    terminalAppearance.removeListener(_appearanceChanged);
+    super.dispose();
+  }
+
+  void _appearanceChanged() {
+    if (mounted) setState(() {});
+  }
+
   bool get horizontal => widget.axis == Axis.horizontal;
 
   double _clamp(double value) {
@@ -4574,8 +4590,12 @@ class _SplitDividerState extends State<_SplitDivider> {
   @override
   Widget build(BuildContext context) {
     final active = hovering || _liveFraction != null;
-    final primary = Theme.of(context).colorScheme.primary;
-    final idle = Theme.of(context).colorScheme.outlineVariant;
+    final theme = terminalAppearance.activeTheme;
+    final background = Color.alphaBlend(
+      theme.background,
+      Theme.of(context).colorScheme.surface,
+    );
+    final line = theme.foreground.withValues(alpha: active ? .36 : .14);
     return MouseRegion(
       cursor: horizontal
           ? SystemMouseCursors.resizeColumn
@@ -4602,15 +4622,16 @@ class _SplitDividerState extends State<_SplitDivider> {
         onVerticalDragCancel: horizontal ? null : _commit,
         child: Tooltip(
           message: '拖动调整窗格大小，双击恢复均分',
-          child: SizedBox(
+          child: Container(
             width: horizontal ? 8 : double.infinity,
             height: horizontal ? double.infinity : 8,
+            color: background,
             child: Center(
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 120),
-                width: horizontal ? (active ? 3 : 1) : double.infinity,
-                height: horizontal ? double.infinity : (active ? 3 : 1),
-                color: active ? primary : idle,
+                width: horizontal ? (active ? 2 : 1) : double.infinity,
+                height: horizontal ? double.infinity : (active ? 2 : 1),
+                color: line,
               ),
             ),
           ),
