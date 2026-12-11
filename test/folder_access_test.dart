@@ -119,6 +119,10 @@ void main() {
     await access.release();
     expect(calls.length, 2);
   });
+  test('native folder import can be cancelled', () async {
+    await FolderAccess.cancelPick();
+    expect(calls.last.method, 'cancel');
+  });
   test('native folder access is required on iOS and Android', () {
     expect(nativeFolderAccessRequired(TargetPlatform.iOS), isTrue);
     expect(nativeFolderAccessRequired(TargetPlatform.android), isTrue);

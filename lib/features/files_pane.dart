@@ -31,6 +31,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -77,6 +78,7 @@ class FilesPaneState extends State<FilesPane> {
   bool busy = false, dragging = false;
   String activity = '';
   bool scanningFolder = false, cancelFolderScan = false;
+  bool importingFolder = false, cancelFolderImport = false;
   bool preparingShare = false, cancelShare = false;
   String? _shareOperationId;
   UploadBatch? uploadBatch;
@@ -713,8 +715,23 @@ class FilesPaneState extends State<FilesPane> {
         selectedAccess = await FolderAccess.fromDrop(dropped);
         selected = selectedAccess.path;
       } else if (nativeFolderAccessRequired(defaultTargetPlatform)) {
+        if (Platform.isAndroid) {
+          setState(() {
+            importingFolder = true;
+            cancelFolderImport = false;
+          });
+        }
         selectedAccess = await FolderAccess.pick();
         selected = selectedAccess?.path;
+        if (cancelFolderImport) {
+          await selectedAccess?.release();
+          selectedAccess = null;
+          if (mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('已取消文件夹导入')));
+          }
+          return;
+        }
       } else {
         selected = await getDirectoryPath();
       }
@@ -758,7 +775,14 @@ class FilesPaneState extends State<FilesPane> {
       }
     } catch (e) {
       plan = null;
-      if (mounted) setState(() => error = userFacingError(e));
+      if (e is PlatformException && e.code == 'folder_cancelled') {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('已取消文件夹导入')));
+        }
+      } else if (mounted) {
+        setState(() => error = userFacingError(e));
+      }
     } finally {
       if (!mounted || plan == null) {
         await selectedAccess?.release();
@@ -768,6 +792,8 @@ class FilesPaneState extends State<FilesPane> {
         setState(() {
           busy = false;
           scanningFolder = false;
+          importingFolder = false;
+          cancelFolderImport = false;
         });
       }
     }
@@ -778,6 +804,18 @@ class FilesPaneState extends State<FilesPane> {
         newFolderAccess: selectedAccess,
       );
     }
+  }
+
+  void _cancelFolderImport() {
+    setState(() {
+      cancelFolderImport = true;
+      activity = '正在取消导入…';
+    });
+    unawaited(
+      FolderAccess.cancelPick().catchError((Object _) {
+        // iOS and desktop do not expose a native import to cancel.
+      }),
+    );
   }
 
   Future<void> showUploadTasks() async {
@@ -1935,6 +1973,11 @@ class FilesPaneState extends State<FilesPane> {
                           activity = '正在取消扫描…';
                         }),
                   child: Text(cancelFolderScan ? '正在取消…' : '取消扫描'),
+                ),
+              if (importingFolder)
+                TextButton(
+                  onPressed: cancelFolderImport ? null : _cancelFolderImport,
+                  child: Text(cancelFolderImport ? '正在取消…' : '取消导入'),
                 ),
               if (preparingShare)
                 TextButton(

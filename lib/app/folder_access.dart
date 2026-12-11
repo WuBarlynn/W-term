@@ -29,6 +29,9 @@ class FolderAccess {
     return FolderAccess._(result['path'] as String, result['token'] as String);
   }
 
+  /// Stops an Android SAF import at the next file or chunk boundary.
+  static Future<void> cancelPick() => channel.invokeMethod<void>('cancel');
+
   static Future<FolderAccess> fromDrop(DropItemDirectory item) async {
     final bytes = item.extraAppleBookmark;
     if (bytes == null || bytes.isEmpty) {

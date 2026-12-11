@@ -36,6 +36,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var pending: MethodChannel.Result? = null
     private var prompt: BiometricPrompt? = null
     private var pendingFolder: MethodChannel.Result? = null
+    @Volatile private var folderImportCancelled = false
     private val folderPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             val result = pendingFolder ?: return@registerForActivityResult
@@ -89,6 +90,10 @@ class MainActivity : FlutterFragmentActivity() {
         MethodChannel(messenger, FOLDERS_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "pick" -> pickFolder(result)
+                "cancel" -> {
+                    folderImportCancelled = true
+                    result.success(null)
+                }
                 "release" -> releaseFolder(call.arguments as? String, result)
                 else -> result.notImplemented()
             }
@@ -101,6 +106,7 @@ class MainActivity : FlutterFragmentActivity() {
             return
         }
         pendingFolder = result
+        folderImportCancelled = false
         try {
             folderPicker.launch(null)
         } catch (error: Exception) {
@@ -118,6 +124,9 @@ class MainActivity : FlutterFragmentActivity() {
         val root = File(imports, UUID.randomUUID().toString())
         Thread({
             try {
+                if (folderImportCancelled) {
+                    throw FolderFailure("文件夹导入已取消", "folder_cancelled")
+                }
                 val document =
                     DocumentFile.fromTreeUri(applicationContext, uri)
                         ?: throw FolderFailure("无法读取所选文件夹")
@@ -131,8 +140,11 @@ class MainActivity : FlutterFragmentActivity() {
                 if (!target.mkdirs()) {
                     throw FolderFailure("无法创建临时文件夹，请检查设备存储空间")
                 }
-                val budget = CopyBudget()
+                val budget = CopyBudget { folderImportCancelled }
                 copyChildren(document, target, budget, 0)
+                if (folderImportCancelled) {
+                    throw FolderFailure("文件夹导入已取消", "folder_cancelled")
+                }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) {
                         deleteTree(root)
@@ -148,7 +160,7 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             } catch (error: FolderFailure) {
                 deleteTree(root)
-                runOnUiThread { result.error("folder_failed", error.message, null) }
+                runOnUiThread { result.error(error.code, error.message, null) }
             } catch (error: Exception) {
                 deleteTree(root)
                 runOnUiThread {
@@ -190,7 +202,7 @@ class MainActivity : FlutterFragmentActivity() {
                         ?: throw FolderFailure("无法读取文件：$name")
                 input.use { source ->
                     file.outputStream().use { destination ->
-                        copyLimited(source, destination, budget, name)
+                        copyLimited(source, destination, budget)
                     }
                 }
             } else {
@@ -203,13 +215,12 @@ class MainActivity : FlutterFragmentActivity() {
         input: InputStream,
         output: OutputStream,
         budget: CopyBudget,
-        name: String,
     ) {
         val buffer = ByteArray(COPY_BUFFER_BYTES)
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
-            budget.add(count.toLong(), name)
+            budget.add(count.toLong())
             output.write(buffer, 0, count)
         }
     }
@@ -612,25 +623,36 @@ class MainActivity : FlutterFragmentActivity() {
 
     private class FolderFailure(
         override val message: String,
+        val code: String = "folder_failed",
     ) : Exception(message)
 
-    private class CopyBudget {
+    private class CopyBudget(
+        private val isCancelled: () -> Boolean,
+    ) {
         private var entries = 0
         private var bytes = 0L
 
         fun enter() {
+            checkCancelled()
             entries++
             if (entries > MAX_FOLDER_ENTRIES) {
                 throw FolderFailure("文件夹项目超过限制（最多 $MAX_FOLDER_ENTRIES 项），请分批上传")
             }
         }
 
-        fun add(count: Long, name: String) {
+        fun add(count: Long) {
+            checkCancelled()
             bytes += count
             if (bytes > MAX_FOLDER_BYTES) {
                 throw FolderFailure(
                     "文件夹超过 ${MAX_FOLDER_BYTES / (1024L * 1024L * 1024L)} GB，请分批上传",
                 )
+            }
+        }
+
+        private fun checkCancelled() {
+            if (isCancelled()) {
+                throw FolderFailure("文件夹导入已取消", "folder_cancelled")
             }
         }
     }
