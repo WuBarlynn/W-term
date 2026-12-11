@@ -57,6 +57,7 @@ class TerminalPane extends StatefulWidget {
   final void Function(String action, int? index)? onShortcut;
   final VoidCallback? onReconnect;
   final VoidCallback? onOpenFiles;
+  final ValueChanged<String>? onOpenDirectory;
   final VoidCallback? onToggleFiles;
   final VoidCallback? onOpenForwarding;
   final bool filesOpen;
@@ -79,6 +80,7 @@ class TerminalPane extends StatefulWidget {
     this.onShortcut,
     this.onReconnect,
     this.onOpenFiles,
+    this.onOpenDirectory,
     this.onToggleFiles,
     this.onOpenForwarding,
     this.filesOpen = false,
@@ -1178,7 +1180,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     await previewRemotePath(path);
   }
 
-  Future<int?> _remotePreviewSize(String path) async {
+  Future<native.RemoteEntry?> _remoteEntry(String path) async {
     try {
       final normalized = path.replaceFirst(RegExp(r'/+$'), '');
       final slash = normalized.lastIndexOf('/');
@@ -1190,10 +1192,10 @@ class _TerminalPaneState extends State<TerminalPane> {
         path: parent,
       );
       for (final entry in listing.entries) {
-        if (entry.name == name && !entry.isDirectory) return entry.size;
+        if (entry.name == name) return entry;
       }
     } catch (_) {
-      // The download itself still enforces the hard limit after transfer.
+      // Preview still enforces its own limits if listing is unavailable.
     }
     return null;
   }
@@ -1229,9 +1231,16 @@ class _TerminalPaneState extends State<TerminalPane> {
 
   Future<void> previewRemotePath(String path) async {
     try {
+      final entry = await _remoteEntry(path);
+      if (entry?.isDirectory ?? false) {
+        final open = widget.onOpenDirectory;
+        if (open == null) throw StateError('这是目录，无法直接预览');
+        open(path.replaceFirst(RegExp(r'/+$'), ''));
+        return;
+      }
+      final size = entry?.size;
       if (isSystemPreviewPath(path)) {
         final limit = previewHardLimit(path);
-        final size = await _remotePreviewSize(path);
         if (size != null && size > limit) {
           throw StateError('文件超过预览上限 ${previewLimitLabel(path)}');
         }
@@ -1273,7 +1282,6 @@ class _TerminalPaneState extends State<TerminalPane> {
       }
       if (isImagePath(path)) {
         final limit = previewHardLimit(path);
-        final size = await _remotePreviewSize(path);
         if (size != null && size > limit) {
           throw StateError('图片超过预览上限 ${previewLimitLabel(path)}');
         }

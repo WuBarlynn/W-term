@@ -578,8 +578,26 @@ class FilesPaneState extends State<FilesPane> {
         });
       }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        unawaited(_drainPendingDirectory());
+      }
     }
+  }
+
+  String? _pendingDirectory;
+
+  Future<void> showDirectory(String target) async {
+    _pendingDirectory = target;
+    await _drainPendingDirectory();
+  }
+
+  Future<void> _drainPendingDirectory() async {
+    if (busy) return;
+    final target = _pendingDirectory;
+    if (target == null) return;
+    _pendingDirectory = null;
+    await load(target);
   }
 
   Future<String?> nameDialog(String title, String initial) async {

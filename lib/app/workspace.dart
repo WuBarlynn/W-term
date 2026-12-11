@@ -4137,6 +4137,21 @@ class _TabViewState extends State<_TabView> {
   GlobalKey<FilesPaneState> _filesKey(String id) =>
       _filesKeys.putIfAbsent(id, GlobalKey<FilesPaneState>.new);
 
+  void _openFilesAt(String sessionId, String path) {
+    final target = _byId(sessionId);
+    if (target == null || target.terminal.isLocal) return;
+    if (widget.tab.activeSessionId != sessionId) {
+      widget.onActivate(sessionId);
+    }
+    setState(() {
+      files = true;
+      openedFiles = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _filesKeys[sessionId]?.currentState?.showDirectory(path);
+    });
+  }
+
   void _fileRailAction(String action, String sessionId) {
     setState(() {
       files = true;
@@ -4253,6 +4268,7 @@ class _TabViewState extends State<_TabView> {
           onClosePane: widget.onClosePane,
           onDropTab: widget.onDropTab,
           onOpenFiles: openFiles,
+          onOpenDirectoryAt: _openFilesAt,
           onToggleFiles: toggleFiles,
           onOpenForwarding: openForwarding,
           filesOpen: files,
@@ -4317,6 +4333,7 @@ class _PaneTree extends StatelessWidget {
   )
   onDropTab;
   final VoidCallback? onOpenFiles;
+  final void Function(String sessionId, String path)? onOpenDirectoryAt;
   final VoidCallback? onToggleFiles;
   final VoidCallback? onOpenForwarding;
   final bool filesOpen;
@@ -4339,6 +4356,7 @@ class _PaneTree extends StatelessWidget {
     required this.onClosePane,
     required this.onDropTab,
     this.onOpenFiles,
+    this.onOpenDirectoryAt,
     this.onToggleFiles,
     this.onOpenForwarding,
     this.filesOpen = false,
@@ -4382,6 +4400,9 @@ class _PaneTree extends StatelessWidget {
       onShortcut: onShortcut,
       onReconnect: () => onReconnect(session.id),
       onOpenFiles: onOpenFiles,
+      onOpenDirectory: onOpenDirectoryAt == null
+          ? null
+          : (path) => onOpenDirectoryAt!(session.id, path),
       onToggleFiles: onToggleFiles,
       onOpenForwarding: onOpenForwarding,
       filesOpen: filesOpen,
