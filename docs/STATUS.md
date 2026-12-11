@@ -8,6 +8,7 @@
 - 终端分享生成的临时 PNG/TXT 此前不会清理；分享成功改为延迟清理，桌面另存后立即删除临时副本。
 - 启动清扫新增批量、下载、ZMODEM、分享、备份和私钥导出前缀，仅删除超过 24 小时的残留。
 - 验证：Flutter 全量 **399 项**、`flutter analyze` 通过；新增延迟清理测试。Rust 本轮未改动。真实分享面板读取时序与启动清扫仍需真机验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48714819017）成功；Release v1.1.29 含 macOS arm64/Intel DMG、未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.29 (162)，APK 含 classes.dex、三种 ABI 的 Rust 核心库与 1.1.29 (162) 版本字符串，APK 签名指纹由 CI apksigner 校验。
 
 ## 1.1.28 终端目录路径跳转（2026-12-10）
 
