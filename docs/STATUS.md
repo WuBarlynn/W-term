@@ -8,6 +8,7 @@
 - 修复 Windows 反斜杠路径扫描：顶层文件夹名与上传相对路径统一按 POSIX 形式生成，不再把整段本地路径带入远端目录名；磁盘根目录明确拒绝。
 - 移动端批量分享补充进度：单文件下载显示百分比与已传输/总大小，ZIP 打包显示百分比；文件夹下载继续显示当前文件与完成数量。取消逻辑、1 万项上限与临时文件清理不变。
 - 验证：Flutter 全量 **398 项**、`flutter analyze` 通过；新增 Windows/POSIX 基名、嵌套上传路径与 ZIP 进度回调测试。Rust 本轮未改动。Windows/Linux 选择器与移动端进度仍需真机验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48695827361）成功；Release v1.1.27 含 macOS arm64/Intel DMG、未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.27 (160)，APK 含 classes.dex、三种 ABI 的 Rust 核心库与 1.1.27 (160) 版本字符串，APK 签名指纹由 CI apksigner 校验。
 
 ## 1.1.26 移动端文件夹批量分享（2026-12-10）
 
