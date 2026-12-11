@@ -41,6 +41,8 @@ import '../src/rust/api/client.dart' as native;
 import '../app/errors.dart';
 import '../app/preview_policy.dart';
 import '../app/workspace_layout.dart';
+import '../app/native_image.dart';
+import '../app/temporary_directory.dart';
 
 /// A view over a [TerminalSession]. Multiple panes never own the SSH session;
 /// disposing or moving this widget never disconnects the connection.
@@ -1312,6 +1314,51 @@ class _TerminalPaneState extends State<TerminalPane> {
         return;
       }
       final size = entry?.size;
+      if (isPlatformImagePath(path)) {
+        final limit = previewHardLimit(path);
+        if (size != null && size > limit) {
+          throw StateError('图片超过预览上限 ${previewLimitLabel(path)}');
+        }
+        if (!await _confirmPreviewSize(path, size)) return;
+        if (!mounted) return;
+        final directory = await createAppTemporaryDirectory('wterm-image-');
+        try {
+          final extension = path.contains('.')
+              ? path.substring(path.lastIndexOf('.'))
+              : '.img';
+          final source = File('${directory.path}/source$extension');
+          await native.downloadFile(
+            connectionId: widget.session.connectionId,
+            remotePath: path,
+            localPath: source.path,
+          );
+          if (await source.length() > limit) {
+            throw StateError('图片超过预览上限 ${previewLimitLabel(path)}');
+          }
+          final png = await NativeImageDecoder.decodeToPng(source.path);
+          if (png == null || png.isEmpty) {
+            throw StateError('当前设备无法解码该图片，请下载后使用系统应用打开');
+          }
+          if (png.length > limit) {
+            throw StateError('转换后的图片超过预览上限 ${previewLimitLabel(path)}');
+          }
+          final preview = File('${directory.path}/preview.png');
+          await preview.writeAsBytes(png, flush: true);
+          if (!mounted) return;
+          await showDialog<void>(
+            context: context,
+            builder: (_) => ImagePreviewDialog(
+              title: path.split('/').last,
+              path: preview.path,
+            ),
+          );
+        } finally {
+          await directory
+              .delete(recursive: true)
+              .catchError((Object _) => directory);
+        }
+        return;
+      }
       if (isSystemPreviewPath(path)) {
         final limit = previewHardLimit(path);
         if (size != null && size > limit) {

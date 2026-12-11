@@ -2,6 +2,8 @@ package dev.wterm.wterm
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,6 +23,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.security.KeyStore
@@ -98,6 +101,68 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(messenger, IMAGE_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "decodeToPng" -> decodePlatformImage(
+                    call.argument<String>("path"),
+                    result,
+                )
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun decodePlatformImage(
+        path: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (path.isNullOrBlank()) {
+            result.error("image_decode_failed", "图片路径为空", null)
+            return
+        }
+        Thread({
+            try {
+                val file = File(path)
+                if (!file.isFile || file.length() <= 0 || file.length() > MAX_IMAGE_BYTES) {
+                    throw FolderFailure("图片不可读或超过 50 MB")
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    throw FolderFailure("当前平台无法解码该图片")
+                }
+                var sample = 1
+                while (
+                    bounds.outWidth / sample > MAX_IMAGE_DIMENSION ||
+                    bounds.outHeight / sample > MAX_IMAGE_DIMENSION
+                ) {
+                    sample *= 2
+                }
+                val bitmap =
+                    BitmapFactory.decodeFile(
+                        path,
+                        BitmapFactory.Options().apply { inSampleSize = sample },
+                    ) ?: throw FolderFailure("当前平台无法解码该图片")
+                val output = ByteArrayOutputStream()
+                try {
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                        throw FolderFailure("无法转换为 PNG")
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+                val bytes = output.toByteArray()
+                runOnUiThread { result.success(bytes) }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    result.error(
+                        "image_decode_failed",
+                        error.message ?: "当前平台无法解码该图片",
+                        null,
+                    )
+                }
+            }
+        }, "wterm-image-decode").start()
     }
 
     private fun pickFolder(result: MethodChannel.Result) {
@@ -661,6 +726,9 @@ class MainActivity : FlutterFragmentActivity() {
         private const val CHANNEL = "dev.wterm/biometrics"
         private const val UPDATER_CHANNEL = "dev.wterm/updater"
         private const val FOLDERS_CHANNEL = "dev.wterm/folders"
+        private const val IMAGE_CHANNEL = "dev.wterm/image"
+        private const val MAX_IMAGE_BYTES = 50L * 1024L * 1024L
+        private const val MAX_IMAGE_DIMENSION = 4096
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "wterm-quick-unlock-v1"
         private const val PREFERENCES_NAME = "wterm-quick-unlock"

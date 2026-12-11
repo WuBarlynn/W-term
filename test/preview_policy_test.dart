@@ -9,6 +9,8 @@ void main() {
     expect(previewHardLimit('report.docx'), 50 * 1024 * 1024);
     expect(previewHardLimit('report.pdf'), 100 * 1024 * 1024);
     expect(previewHardLimit('movie.mp4'), maxMediaPreviewBytes);
+    expect(previewHardLimit('photo.avif'), maxImagePreviewBytes);
+    expect(previewHardLimit('photo.heic'), maxImagePreviewBytes);
     expect(previewHardLimit('notes.txt'), 256 * 1024);
   });
 

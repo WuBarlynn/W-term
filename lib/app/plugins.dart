@@ -571,6 +571,12 @@ bool isImagePath(String path) {
   ].any(lower.endsWith);
 }
 
+/// Formats Flutter/Skia cannot decode but the platform image codecs can.
+bool isPlatformImagePath(String path) {
+  final lower = path.toLowerCase().split('?').first;
+  return const ['.avif', '.heic', '.heif'].any(lower.endsWith);
+}
+
 String? resolveRemotePath(String selected, String? cwd) {
   var value = selected.trim();
   if (value.isEmpty || value.contains('\n')) return null;

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/plugins.dart';
 
 void main() {
+  platformImageTests();
   test('IPv4 validation accepts only four valid octets', () {
     expect(isIpv4('192.168.1.1'), isTrue);
     expect(isIpv4('0.0.0.0'), isTrue);
@@ -222,5 +223,15 @@ void main() {
     } finally {
       await dir.delete(recursive: true);
     }
+  });
+}
+
+void platformImageTests() {
+  test('platform image formats stay separate from Skia-decoded images', () {
+    expect(isPlatformImagePath('/tmp/photo.AVIF'), isTrue);
+    expect(isPlatformImagePath('/tmp/photo.heic'), isTrue);
+    expect(isPlatformImagePath('/tmp/photo.heif'), isTrue);
+    expect(isPlatformImagePath('/tmp/photo.png'), isFalse);
+    expect(isImagePath('/tmp/photo.avif'), isFalse);
   });
 }

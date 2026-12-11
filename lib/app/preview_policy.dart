@@ -14,7 +14,9 @@ int imagePreviewLimit(String path) => path.toLowerCase().endsWith('.svg')
 int previewHardLimit(String path) {
   if (isOfficePreviewName(path)) return maxOfficePreviewBytes;
   if (path.toLowerCase().endsWith('.pdf')) return maxInlinePdfPreviewBytes;
-  if (isImagePath(path)) return imagePreviewLimit(path);
+  if (isImagePath(path) || isPlatformImagePath(path)) {
+    return imagePreviewLimit(path);
+  }
   if (isSystemPreviewPath(path)) return maxMediaPreviewBytes;
   return 256 * 1024;
 }

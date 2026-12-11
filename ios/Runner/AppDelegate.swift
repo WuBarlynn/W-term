@@ -1,5 +1,6 @@
 import LocalAuthentication
 import Flutter
+import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
@@ -7,8 +8,30 @@ import UniformTypeIdentifiers
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var folderPicker: WTermFolderPicker?
   private var clipboardChannel: FlutterMethodChannel?
+  private var imageChannel: FlutterMethodChannel?
   private static var sharedVaultToken: String?
   private static var vaultWindowCount = 0
+
+  private func decodePlatformImage(path: String) -> Data? {
+    let url = URL(fileURLWithPath: path)
+    guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+          let bytes = values.fileSize,
+          bytes > 0,
+          bytes <= 50 * 1024 * 1024,
+          let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+      return nil
+    }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: 4096,
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(
+      source, 0, options as CFDictionary) else {
+      return nil
+    }
+    return UIImage(cgImage: image).pngData()
+  }
 
   override func application(
     _ application: UIApplication,
@@ -40,6 +63,33 @@ import UniformTypeIdentifiers
         result(true)
       }
       clipboardChannel = channel
+    }
+
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WTermImages") {
+      let channel = FlutterMethodChannel(name: "dev.wterm/image", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard call.method == "decodeToPng",
+              let args = call.arguments as? [String: Any],
+              let path = args["path"] as? String else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+          guard let self = self else { return }
+          let data = self.decodePlatformImage(path: path)
+          DispatchQueue.main.async {
+            if let data = data {
+              result(FlutterStandardTypedData(bytes: data))
+            } else {
+              result(FlutterError(
+                code: "image_decode_failed",
+                message: "当前平台无法解码该图片",
+                details: nil))
+            }
+          }
+        }
+      }
+      imageChannel = channel
     }
 
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WTermFonts") {

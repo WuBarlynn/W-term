@@ -38,6 +38,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../app/office_preview.dart';
 import '../app/preview_policy.dart';
+import '../app/native_image.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
@@ -1297,6 +1298,10 @@ class FilesPaneState extends State<FilesPane> {
       await previewImage(entry);
       return;
     }
+    if (isPlatformImagePath(entry.name)) {
+      await previewPlatformImage(entry);
+      return;
+    }
     setState(() {
       busy = true;
       error = null;
@@ -1387,6 +1392,68 @@ class FilesPaneState extends State<FilesPane> {
       await showDialog<void>(
         context: context,
         builder: (_) => ImagePreviewDialog(title: entry.name, path: local),
+      );
+    } catch (e) {
+      if (mounted) {
+        final message = userFacingError(e);
+        setState(() {
+          error = message;
+          _retryError = message;
+          _retry = () => preview(entry);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+      if (temporary != null) {
+        await temporary
+            .delete(recursive: true)
+            .catchError((Object _) => temporary!);
+      }
+    }
+  }
+
+  Future<void> previewPlatformImage(native.RemoteEntry entry) async {
+    final limit = imagePreviewLimit(entry.name);
+    if (entry.size > limit) {
+      setState(() => error = '图片超过 ${limit ~/ (1024 * 1024)} MB，请先下载到本地再打开');
+      return;
+    }
+    if (!await _confirmLargePreview(entry.name, entry.size)) return;
+    if (!mounted) return;
+    Directory? temporary;
+    setState(() {
+      busy = true;
+      error = null;
+      activity = '准备图片预览…';
+    });
+    try {
+      temporary = await createAppTemporaryDirectory('wterm-image-');
+      final extension = entry.name.contains('.')
+          ? entry.name.substring(entry.name.lastIndexOf('.'))
+          : '.img';
+      final local = '${temporary.path}/source$extension';
+      await native.downloadFile(
+        connectionId: widget.connectionId,
+        remotePath: entry.path,
+        localPath: local,
+      );
+      if (await File(local).length() > limit) {
+        throw StateError('图片超过 ${limit ~/ (1024 * 1024)} MB，请先下载到本地再打开');
+      }
+      final png = await NativeImageDecoder.decodeToPng(local);
+      if (png == null || png.isEmpty) {
+        throw StateError('当前设备无法解码该图片，请先下载到本地再打开');
+      }
+      if (png.length > limit) {
+        throw StateError('转换后的图片超过 ${limit ~/ (1024 * 1024)} MB，请先下载到本地再打开');
+      }
+      final preview = File('${temporary.path}/preview.png');
+      await preview.writeAsBytes(png, flush: true);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) =>
+            ImagePreviewDialog(title: entry.name, path: preview.path),
       );
     } catch (e) {
       if (mounted) {

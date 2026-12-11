@@ -2,6 +2,7 @@ import LocalAuthentication
 import Carbon
 import Cocoa
 import FlutterMacOS
+import ImageIO
 
 class MainFlutterWindow: NSWindow {
   override var canBecomeKey: Bool { true }
@@ -14,6 +15,7 @@ class MainFlutterWindow: NSWindow {
   private var previousInputSource: TISInputSource?
   private var fontChannel: FlutterMethodChannel?
   private var clipboardChannel: FlutterMethodChannel?
+  private var imageChannel: FlutterMethodChannel?
   private weak var mainFlutterController: FlutterViewController?
   private var windowChannel: FlutterMethodChannel?
   private var trafficOverlay: NSView?
@@ -61,6 +63,33 @@ class MainFlutterWindow: NSWindow {
       result(pasteboard.setData(data.data, forType: .png))
     }
     self.clipboardChannel = clipboardChannel
+
+    let imageChannel = FlutterMethodChannel(
+      name: "dev.wterm/image",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    imageChannel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "decodeToPng",
+            let args = call.arguments as? [String: Any],
+            let path = args["path"] as? String else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        guard let self = self else { return }
+        let data = self.decodePlatformImage(path: path)
+        DispatchQueue.main.async {
+          if let data = data {
+            result(FlutterStandardTypedData(bytes: data))
+          } else {
+            result(FlutterError(
+              code: "image_decode_failed",
+              message: "当前平台无法解码该图片",
+              details: nil))
+          }
+        }
+      }
+    }
+    self.imageChannel = imageChannel
 
     let windowChannel = FlutterMethodChannel(
       name: "dev.wterm/window",
@@ -288,6 +317,28 @@ class MainFlutterWindow: NSWindow {
     guard let overlay = trafficOverlay, let content = contentView else { return }
     content.addSubview(overlay, positioned: .above, relativeTo: nil)
     overlay.layer?.zPosition = 1000
+  }
+
+  private func decodePlatformImage(path: String) -> Data? {
+    let url = URL(fileURLWithPath: path)
+    guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+          let bytes = values.fileSize,
+          bytes > 0,
+          bytes <= 50 * 1024 * 1024,
+          let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+      return nil
+    }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: 4096,
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(
+      source, 0, options as CFDictionary) else {
+      return nil
+    }
+    return NSBitmapImageRep(cgImage: image).representation(
+      using: .png, properties: [:])
   }
 
   private func beginWindowDrag() {
