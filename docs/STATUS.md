@@ -7,7 +7,8 @@
 - 终端 Cmd/Ctrl+点击目录路径不再按文件下载：识别为目录后打开文件面板并跳转到该路径；右键“预览文件”对目录选择同样适用。
 - 非活动分屏会先切换到对应会话再打开其文件面板；本地终端分屏仍不执行远程目录跳转。文件面板忙碌时（加载或传输），跳转目标会排队，待空闲后执行。
 - 路径末尾斜杠先移除，避免远程列目录因重复分隔符失败。
-- 验证：Flutter 全量 **398 项**、`flutter analyze` 通过。Rust 本轮未改动。真实 SSH 会话中的目录识别与跨分屏跳转仍需验收。
+- 验证：Flutter 全量 **398 项**、`flutter analyze` 通过。Rust 本轮未改动。真实 SSH 会话中的目录识别、跨分屏跳转与忙碌排队仍需验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/48703545617）成功；Release v1.1.28 含 macOS arm64/Intel DMG、未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.28 (161)，APK 含 classes.dex、三种 ABI 的 Rust 核心库与 1.1.28 (161) 版本字符串，APK 签名指纹由 CI apksigner 校验。
 
 ## 1.1.27 桌面文件夹选择与分享进度（2026-12-10）
 
