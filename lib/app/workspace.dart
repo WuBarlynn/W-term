@@ -3323,6 +3323,8 @@ class _WorkspaceState extends State<Workspace>
       children: [
         if (Platform.isMacOS)
           const MacWindowDragArea(child: SizedBox(height: 28, width: 48)),
+        if (Platform.isWindows)
+          const DragToMoveArea(child: SizedBox(height: 24, width: 48)),
         const SizedBox(height: 8),
         IconButton(
           tooltip: '展开主机列表',
@@ -3379,6 +3381,8 @@ class _WorkspaceState extends State<Workspace>
           children: [
             if (Platform.isMacOS && !drawer)
               const MacWindowDragArea(child: SizedBox(height: 28)),
+            if (Platform.isWindows && !drawer)
+              const DragToMoveArea(child: SizedBox(height: 24)),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 8, 2, 4),
               child: Row(
@@ -3693,12 +3697,19 @@ class _WorkspaceState extends State<Workspace>
   }
 
   void _tabStripDown(PointerDownEvent event) {
-    if (!Platform.isMacOS || event.buttons & kPrimaryButton == 0) return;
+    if (event.buttons & kPrimaryButton == 0) return;
     if (_pointerOverTab(event.position)) {
       _lastEmptyTabTap = null;
       _lastEmptyTabPointer = null;
       return;
     }
+    if (Platform.isWindows) {
+      _lastEmptyTabTap = null;
+      _lastEmptyTabPointer = null;
+      unawaited(windowManager.startDragging().catchError((Object _) {}));
+      return;
+    }
+    if (!Platform.isMacOS) return;
     final now = DateTime.now();
     final previous = _lastEmptyTabTap;
     final pointer = _lastEmptyTabPointer;
