@@ -10,6 +10,7 @@
 - 文件面板在终端未上报目录时显示提示条与“启用目录上报”按钮，可手动重试；自动探测仍跳过全屏交互程序。
 - 标签与主机双击判定统一为系统 300 ms；单击和拖动行为不变。
 - 验证：Flutter 全量 **410 项**、`flutter analyze` 通过。Rust 本轮未改动。系统应用回退、Windows 独立窗口与提示条交互仍需真机验收。
+- 发布：标签工作流（https://github.com/WuBarlynn/W-term/actions/runs/49325655449）的 validate、Android、Windows、Apple release 均成功；GitHub 托管 macOS runner 多次取消排队中的 publish，改用本次 CI 产物按同一 `verify-release-artifacts.sh` 本地校验后发布。Release v1.1.41 含六项附件与 SHA256SUMS，已下载复核；IPA 版本核对为 1.1.41 (174)，APK 含 1.1.41 (174) 版本字符串，APK 签名由 Android CI 校验。
 
 ## 1.1.39 文件面板自动目录上报（2026-12-11）
 
