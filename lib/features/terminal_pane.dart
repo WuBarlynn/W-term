@@ -1304,6 +1304,24 @@ class _TerminalPaneState extends State<TerminalPane> {
     return result == true;
   }
 
+  Future<void> _openSystemPreviewFile(File file, String displayName) async {
+    if (!mounted) return;
+    if (Platform.isIOS || Platform.isAndroid) {
+      final box = context.findRenderObject() as RenderBox?;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          fileNameOverrides: [displayName],
+          sharePositionOrigin: Platform.isIOS && box != null
+              ? box.localToGlobal(Offset.zero) & box.size
+              : null,
+        ),
+      );
+    } else if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
+      await Process.run(Platform.isWindows ? 'explorer' : 'open', [file.path]);
+    }
+  }
+
   Future<void> previewRemotePath(String path) async {
     try {
       final entry = await _remoteEntry(path);
@@ -1322,6 +1340,7 @@ class _TerminalPaneState extends State<TerminalPane> {
         if (!await _confirmPreviewSize(path, size)) return;
         if (!mounted) return;
         final directory = await createAppTemporaryDirectory('wterm-image-');
+        var keepForSystem = false;
         try {
           final extension = path.contains('.')
               ? path.substring(path.lastIndexOf('.'))
@@ -1337,7 +1356,9 @@ class _TerminalPaneState extends State<TerminalPane> {
           }
           final png = await NativeImageDecoder.decodeToPng(source.path);
           if (png == null || png.isEmpty) {
-            throw StateError('当前设备无法解码该图片，请下载后使用系统应用打开');
+            await _openSystemPreviewFile(source, path.split('/').last);
+            keepForSystem = true;
+            return;
           }
           if (png.length > limit) {
             throw StateError('转换后的图片超过预览上限 ${previewLimitLabel(path)}');
@@ -1353,9 +1374,13 @@ class _TerminalPaneState extends State<TerminalPane> {
             ),
           );
         } finally {
-          await directory
-              .delete(recursive: true)
-              .catchError((Object _) => directory);
+          if (keepForSystem) {
+            scheduleSharedFileCleanup(directory);
+          } else {
+            await directory
+                .delete(recursive: true)
+                .catchError((Object _) => directory);
+          }
         }
         return;
       }
@@ -1382,22 +1407,8 @@ class _TerminalPaneState extends State<TerminalPane> {
           throw StateError('文件超过预览上限 ${previewLimitLabel(path)}');
         }
         if (!mounted) return;
-        if (Platform.isIOS || Platform.isAndroid) {
-          final box = context.findRenderObject() as RenderBox;
-          await SharePlus.instance.share(
-            ShareParams(
-              files: [XFile(file.path)],
-              fileNameOverrides: [path.split('/').last],
-              sharePositionOrigin: Platform.isIOS
-                  ? box.localToGlobal(Offset.zero) & box.size
-                  : null,
-            ),
-          );
-        } else if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-          await Process.run(Platform.isWindows ? 'explorer' : 'open', [
-            file.path,
-          ]);
-        }
+        await _openSystemPreviewFile(file, path.split('/').last);
+        scheduleSharedFileCleanup(file);
         return;
       }
       if (isImagePath(path)) {

@@ -1456,6 +1456,7 @@ class FilesPaneState extends State<FilesPane> {
     if (!await _confirmLargePreview(entry.name, entry.size)) return;
     if (!mounted) return;
     Directory? temporary;
+    var keepForSystem = false;
     setState(() {
       busy = true;
       error = null;
@@ -1477,7 +1478,26 @@ class FilesPaneState extends State<FilesPane> {
       }
       final png = await NativeImageDecoder.decodeToPng(local);
       if (png == null || png.isEmpty) {
-        throw StateError('当前设备无法解码该图片，请先下载到本地再打开');
+        if (!mounted) return;
+        if (Platform.isIOS || Platform.isAndroid) {
+          final box = context.findRenderObject() as RenderBox?;
+          final result = await SharePlus.instance.share(
+            ShareParams(
+              files: [XFile(local)],
+              fileNameOverrides: [entry.name],
+              sharePositionOrigin: Platform.isIOS && box != null
+                  ? box.localToGlobal(Offset.zero) & box.size
+                  : null,
+            ),
+          );
+          keepForSystem = result.status != ShareResultStatus.dismissed;
+        } else if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
+          await Process.run(Platform.isWindows ? 'explorer' : 'open', [local]);
+          keepForSystem = true;
+        } else {
+          throw StateError('当前设备无法解码该图片，请先下载到本地再打开');
+        }
+        return;
       }
       if (png.length > limit) {
         throw StateError('转换后的图片超过 ${limit ~/ (1024 * 1024)} MB，请先下载到本地再打开');
@@ -1502,9 +1522,13 @@ class FilesPaneState extends State<FilesPane> {
     } finally {
       if (mounted) setState(() => busy = false);
       if (temporary != null) {
-        await temporary
-            .delete(recursive: true)
-            .catchError((Object _) => temporary!);
+        if (keepForSystem) {
+          scheduleSharedFileCleanup(temporary);
+        } else {
+          await temporary
+              .delete(recursive: true)
+              .catchError((Object _) => temporary!);
+        }
       }
     }
   }
