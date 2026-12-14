@@ -1038,6 +1038,9 @@ class _WorkspaceState extends State<Workspace>
   Offset? _lastEmptyTabPointer;
   String? _lastTabTapId;
   DateTime? _lastTabTapAt;
+  int? _emptyTabPointer;
+  Offset? _emptyTabStart;
+  bool _emptyTabDragging = false;
 
   @override
   void onWindowClose() {
@@ -3712,24 +3715,15 @@ class _WorkspaceState extends State<Workspace>
     if (_pointerOverTab(event.position)) {
       _lastEmptyTabTap = null;
       _lastEmptyTabPointer = null;
+      _emptyTabPointer = null;
+      _emptyTabStart = null;
+      _emptyTabDragging = false;
       return;
     }
     if (Platform.isWindows) {
-      final now = DateTime.now();
-      final previous = _lastEmptyTabTap;
-      final pointer = _lastEmptyTabPointer;
-      final doubleTap =
-          previous != null &&
-          pointer != null &&
-          now.difference(previous) < const Duration(milliseconds: 400) &&
-          (event.position - pointer).distance < 8;
-      _lastEmptyTabTap = doubleTap ? null : now;
-      _lastEmptyTabPointer = doubleTap ? null : event.position;
-      if (doubleTap) {
-        unawaited(macToggleWindowZoom());
-        return;
-      }
-      unawaited(windowManager.startDragging().catchError((Object _) {}));
+      _emptyTabPointer = event.pointer;
+      _emptyTabStart = event.position;
+      _emptyTabDragging = false;
       return;
     }
     if (!Platform.isMacOS) return;
@@ -3748,6 +3742,48 @@ class _WorkspaceState extends State<Workspace>
     _lastEmptyTabTap = now;
     _lastEmptyTabPointer = event.position;
     unawaited(beginNativeWindowDrag());
+  }
+
+  void _tabStripMove(PointerMoveEvent event) {
+    if (!Platform.isWindows || event.pointer != _emptyTabPointer) return;
+    final start = _emptyTabStart;
+    if (start == null || _emptyTabDragging) return;
+    if ((event.position - start).distance < 4) return;
+    _emptyTabDragging = true;
+    _lastEmptyTabTap = null;
+    _lastEmptyTabPointer = null;
+    unawaited(windowManager.startDragging().catchError((Object _) {}));
+  }
+
+  void _tabStripUp(PointerUpEvent event) {
+    if (!Platform.isWindows || event.pointer != _emptyTabPointer) return;
+    final start = _emptyTabStart;
+    final dragging = _emptyTabDragging;
+    _emptyTabPointer = null;
+    _emptyTabStart = null;
+    _emptyTabDragging = false;
+    if (start == null || dragging) return;
+    final now = DateTime.now();
+    final previous = _lastEmptyTabTap;
+    final pointer = _lastEmptyTabPointer;
+    if (previous != null &&
+        pointer != null &&
+        now.difference(previous) < kDoubleTapTimeout &&
+        (event.position - pointer).distance < 8) {
+      _lastEmptyTabTap = null;
+      _lastEmptyTabPointer = null;
+      unawaited(macToggleWindowZoom());
+      return;
+    }
+    _lastEmptyTabTap = now;
+    _lastEmptyTabPointer = event.position;
+  }
+
+  void _tabStripCancel(PointerCancelEvent event) {
+    if (event.pointer != _emptyTabPointer) return;
+    _emptyTabPointer = null;
+    _emptyTabStart = null;
+    _emptyTabDragging = false;
   }
 
   Widget sessionBar(bool wide) => SizedBox(
@@ -3769,6 +3805,9 @@ class _WorkspaceState extends State<Workspace>
           child: Listener(
             behavior: HitTestBehavior.translucent,
             onPointerDown: _tabStripDown,
+            onPointerMove: _tabStripMove,
+            onPointerUp: _tabStripUp,
+            onPointerCancel: _tabStripCancel,
             child: tabs.isEmpty
                 ? const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 14),

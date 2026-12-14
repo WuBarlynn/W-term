@@ -6,7 +6,7 @@
 
 - Windows 自定义关闭按钮不再走 `windowManager.close` 的 `WM_CLOSE → preventClose → Dart` 往返，直接调用退出确认；避免原生关闭事件约 3 秒卡顿。
 - 确认退出后 Windows 先隐藏窗口再销毁，避免引擎/会话清理延迟可见；布局保存在隐藏前完成，失败时窗口保留。
-- Windows 标签栏空白双击现在与侧栏顶部一致，可最大化/还原；第一击仍立即开始拖动。
+- Windows 标签栏空白双击现在与侧栏顶部一致，使用系统 300 ms 判定最大化/还原；拖动需移动超过 4 px 才启动，单击不进入拖动循环。
 - 退出选项、直接 `destroy` 与 Alt+F4/系统关闭路径保持不变。
 - 验证：Flutter 全量 **410 项**、`flutter analyze` 通过。Rust 本轮未改动。Windows 真机响应与各关闭路径仍需验收。
 
