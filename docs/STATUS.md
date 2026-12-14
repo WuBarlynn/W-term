@@ -1,6 +1,14 @@
 # 开发与验证记录
 
-更新日期：2026-12-11。当前版本：1.1.36 (169) 四端开发预览。Windows 窗口拖动区域修复，AVIF/HEIC 预览与标签单击修复延续。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-11。当前版本：1.1.37 (170) 四端开发预览。Windows 关闭按钮卡顿修复，窗口拖动、AVIF/HEIC 预览与标签单击修复延续。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.37 Windows 关闭按钮卡顿修复（2026-12-11）
+
+- Windows 自定义关闭按钮不再走 `windowManager.close` 的 `WM_CLOSE → preventClose → Dart` 往返，直接调用退出确认；避免原生关闭事件约 3 秒卡顿。
+- 确认退出后 Windows 先隐藏窗口再销毁，避免引擎/会话清理延迟可见；布局保存在隐藏前完成，失败时窗口保留。
+- Windows 标签栏空白双击现在与侧栏顶部一致，可最大化/还原；第一击仍立即开始拖动。
+- 退出选项、直接 `destroy` 与 Alt+F4/系统关闭路径保持不变。
+- 验证：Flutter 全量 **410 项**、`flutter analyze` 通过。Rust 本轮未改动。Windows 真机响应与各关闭路径仍需验收。
 
 ## 1.1.36 Windows 窗口拖动修复（2026-12-11）
 
@@ -8,6 +16,7 @@
 - 保留原有 24 px 拖动区、最小化/最大化/关闭按钮和窗口状态监听。
 - Linux 无当前交付窗口工程；自行生成 Linux 工程时保留系统标题栏，拖动由系统处理。
 - 验证：Flutter 全量 **410 项**、`flutter analyze` 通过。Rust 本轮未改动。Windows 真机拖动、最大化/还原、触控板与多显示器仍需验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/49074882652）成功；Release v1.1.36 含 macOS arm64/Intel DMG、未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.36 (169)，APK 签名指纹由 CI apksigner 校验。
 
 ## 1.1.35 AVIF/HEIC 内嵌预览（2026-12-11）
 

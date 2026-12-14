@@ -1044,15 +1044,26 @@ class _WorkspaceState extends State<Workspace>
     unawaited(_confirmWindowClose());
   }
 
+  Future<void> _destroyWindow() async {
+    if (Platform.isWindows) {
+      try {
+        await windowManager.hide();
+      } catch (_) {
+        // Destroy still closes the window if hiding is unavailable.
+      }
+    }
+    await windowManager.destroy();
+  }
+
   Future<void> _confirmWindowClose() async {
     if (_allowWindowClose || _closeDialogOpen) return;
     if (!mounted) {
-      await windowManager.destroy();
+      await _destroyWindow();
       return;
     }
     if (sessions.isEmpty) {
       _allowWindowClose = true;
-      await windowManager.destroy();
+      await _destroyWindow();
       return;
     }
     _closeDialogOpen = true;
@@ -1087,7 +1098,7 @@ class _WorkspaceState extends State<Workspace>
         restoreLayoutNext: keepLayout,
       );
       _allowWindowClose = true;
-      await windowManager.destroy();
+      await _destroyWindow();
     } finally {
       _closeDialogOpen = false;
     }
@@ -3704,8 +3715,20 @@ class _WorkspaceState extends State<Workspace>
       return;
     }
     if (Platform.isWindows) {
-      _lastEmptyTabTap = null;
-      _lastEmptyTabPointer = null;
+      final now = DateTime.now();
+      final previous = _lastEmptyTabTap;
+      final pointer = _lastEmptyTabPointer;
+      final doubleTap =
+          previous != null &&
+          pointer != null &&
+          now.difference(previous) < const Duration(milliseconds: 400) &&
+          (event.position - pointer).distance < 8;
+      _lastEmptyTabTap = doubleTap ? null : now;
+      _lastEmptyTabPointer = doubleTap ? null : event.position;
+      if (doubleTap) {
+        unawaited(macToggleWindowZoom());
+        return;
+      }
       unawaited(windowManager.startDragging().catchError((Object _) {}));
       return;
     }
@@ -3804,7 +3827,9 @@ class _WorkspaceState extends State<Workspace>
         ),
         if (Platform.isWindows) ...[
           const DragToMoveArea(child: SizedBox(width: 24)),
-          const _WindowCaptionControls(),
+          _WindowCaptionControls(
+            onClose: () => unawaited(_confirmWindowClose()),
+          ),
         ],
       ],
     ),
@@ -4028,7 +4053,8 @@ class _WorkspaceState extends State<Workspace>
 }
 
 class _WindowCaptionControls extends StatefulWidget {
-  const _WindowCaptionControls();
+  final VoidCallback onClose;
+  const _WindowCaptionControls({required this.onClose});
 
   @override
   State<_WindowCaptionControls> createState() => _WindowCaptionControlsState();
@@ -4097,7 +4123,7 @@ class _WindowCaptionControlsState extends State<_WindowCaptionControls>
           }
         },
       ),
-      _button('关闭', Icons.close, windowManager.close),
+      _button('关闭', Icons.close, widget.onClose),
     ],
   );
 }
