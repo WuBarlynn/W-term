@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -627,8 +628,7 @@ class HostsPageState extends State<HostsPage> {
                       final doubleTap =
                           _lastHostTapId == h.id &&
                           previous != null &&
-                          now.difference(previous) <
-                              const Duration(milliseconds: 350);
+                          now.difference(previous) < kDoubleTapTimeout;
                       _lastHostTapId = h.id;
                       _lastHostTapAt = now;
                       if (doubleTap) {

@@ -3552,8 +3552,7 @@ class _WorkspaceState extends State<Workspace>
               final doubleTap =
                   _lastTabTapId == tab.id &&
                   previousAt != null &&
-                  now.difference(previousAt) <
-                      const Duration(milliseconds: 350);
+                  now.difference(previousAt) < kDoubleTapTimeout;
               _lastTabTapId = tab.id;
               _lastTabTapAt = now;
               if (doubleTap) {
@@ -4241,7 +4240,10 @@ class _TabViewState extends State<_TabView> {
   GlobalKey<FilesPaneState> _filesKey(String id) =>
       _filesKeys.putIfAbsent(id, GlobalKey<FilesPaneState>.new);
 
-  Future<void> _enableDirectoryReporting(_Session session) async {
+  Future<void> _enableDirectoryReporting(
+    _Session session, {
+    bool force = false,
+  }) async {
     final terminal = session.terminal;
     if (terminal.isLocal) return;
     if (terminal.terminal.isUsingAltBuffer) {
@@ -4252,7 +4254,8 @@ class _TabViewState extends State<_TabView> {
       }
       return;
     }
-    if (!_directoryReportingAttempts.add(session.id)) return;
+    if (!force && !_directoryReportingAttempts.add(session.id)) return;
+    _directoryReportingAttempts.add(session.id);
     final reported = Completer<String?>();
     void listener() {
       final shell = terminal.reportedShell;
@@ -4449,6 +4452,16 @@ class _TabViewState extends State<_TabView> {
             hostId: active.hostId,
             dropActive: widget.active && files && active.connected,
             followedPath: cwd,
+            onEnableDirectoryReporting: active.terminal.isLocal
+                ? null
+                : () {
+                    final session = _byId(active.id);
+                    if (session != null) {
+                      unawaited(
+                        _enableDirectoryReporting(session, force: true),
+                      );
+                    }
+                  },
             onCollapse: () => setState(() => files = false),
           ),
         );

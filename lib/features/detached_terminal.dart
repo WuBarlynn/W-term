@@ -49,11 +49,15 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
   static const _window = MethodChannel('dev.wterm/detached-window');
   late TerminalSession session;
   bool closing = false;
+  bool maximized = false;
 
   @override
   void initState() {
     super.initState();
-    if (Platform.isWindows) windowManager.addListener(this);
+    if (Platform.isWindows) {
+      windowManager.addListener(this);
+      unawaited(_syncMaximized());
+    }
     session = TerminalSession.attach(
       connectionId: widget.payload['connectionId']!,
       host: widget.payload['host'] ?? '',
@@ -78,14 +82,69 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
     unawaited(session.close());
   }
 
+  Future<void> _syncMaximized() async {
+    try {
+      final value = await windowManager.isMaximized();
+      if (mounted && value != maximized) setState(() => maximized = value);
+    } catch (_) {
+      // Native window controls remain usable if state is unavailable.
+    }
+  }
+
+  @override
+  void onWindowMaximize() {
+    if (mounted) setState(() => maximized = true);
+  }
+
+  @override
+  void onWindowUnmaximize() {
+    if (mounted) setState(() => maximized = false);
+  }
+
+  Widget _captionButton(String tooltip, IconData icon, VoidCallback action) =>
+      IconButton(
+        tooltip: tooltip,
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 30, height: 32),
+        icon: Icon(icon, size: 16),
+        onPressed: action,
+      );
+
+  Widget _windowTitle(String title) => Platform.isWindows
+      ? DragToMoveArea(
+          child: SizedBox(
+            height: 40,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                title,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: Color(0xffa5adba)),
+              ),
+            ),
+          ),
+        )
+      : Text(
+          title,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 12, color: Color(0xffa5adba)),
+        );
+
   Future<void> close() async {
     if (closing) return;
     setState(() => closing = true);
-    await session.close();
     if (Platform.isWindows) {
+      try {
+        await windowManager.hide();
+      } catch (_) {
+        // Closing still proceeds if hiding is unavailable.
+      }
+      await session.close();
       await windowManager.close();
       return;
     }
+    await session.close();
     try {
       await _window.invokeMethod<void>('close');
     } on PlatformException {
@@ -178,16 +237,7 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
                 const SizedBox(width: 8),
                 const Text('独立窗口', style: TextStyle(fontSize: 12)),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xffa5adba),
-                    ),
-                  ),
-                ),
+                Expanded(child: _windowTitle(title)),
                 TextButton.icon(
                   onPressed: closing ? null : returnToMain,
                   icon: const Icon(Icons.call_received, size: 16),
@@ -198,6 +248,22 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
                   icon: const Icon(Icons.link_off, size: 16),
                   label: const Text('断开并关闭'),
                 ),
+                if (Platform.isWindows) ...[
+                  _captionButton('最小化', Icons.remove, windowManager.minimize),
+                  _captionButton(
+                    maximized ? '还原' : '最大化',
+                    maximized ? Icons.filter_none : Icons.crop_square,
+                    () async {
+                      final value = await windowManager.isMaximized();
+                      if (value) {
+                        await windowManager.unmaximize();
+                      } else {
+                        await windowManager.maximize();
+                      }
+                    },
+                  ),
+                  _captionButton('关闭', Icons.close, () => unawaited(close())),
+                ],
               ],
             ),
           ),
