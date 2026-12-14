@@ -8,6 +8,7 @@
 - 目录变化通过 `currentDirectoryNotifier` 更新文件面板，不再依赖工作区重建；晚到目录会让尚未手动导航的面板跳转。
 - 自动探测跳过全屏交互程序、每会话仅一次；识别失败提示手动启用，不影响原有文件操作。
 - 验证：Flutter 全量 **410 项**、`flutter analyze` 通过。Rust 本轮未改动。真实 bash/zsh/fish 探测与提示符行为仍需验收。
+- 发布：统一 Build 工作流（https://github.com/WuBarlynn/W-term/actions/runs/49298327338）成功；标签构建的 publish 首次被取消，重跑后通过；Release v1.1.39 含 macOS arm64/Intel DMG、未签名 iOS IPA、Windows 安装包与便携 ZIP、固定签名 Android APK，六项附件与 SHA256SUMS 已下载校验；IPA 版本核对为 1.1.39 (172)，APK 签名指纹由 CI apksigner 校验。
 
 ## 1.1.38 文件面板默认当前目录（2026-12-11）
 
