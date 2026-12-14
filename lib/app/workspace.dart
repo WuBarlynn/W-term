@@ -4254,6 +4254,23 @@ class _TabViewState extends State<_TabView> {
     });
   }
 
+  void _openFiles({bool open = true}) {
+    final sessionId = widget.tab.activeSessionId;
+    final cwd = _byId(sessionId)?.terminal.currentDirectory;
+    final wasOpened = openedFiles;
+    setState(() {
+      files = open;
+      openedFiles = true;
+    });
+    if (!open || !wasOpened || cwd == null || cwd.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final state = _filesKeys[sessionId]?.currentState;
+      if (state != null && state.listing?.path != cwd) {
+        state.showDirectory(cwd);
+      }
+    });
+  }
+
   void _fileRailAction(String action, String sessionId) {
     setState(() {
       files = true;
@@ -4340,16 +4357,10 @@ class _TabViewState extends State<_TabView> {
         : null;
     final toggleFiles = active.terminal.isLocal
         ? null
-        : () => setState(() {
-            files = !files;
-            openedFiles = true;
-          });
+        : () => _openFiles(open: !files);
     final openFiles = active.terminal.isLocal
         ? null
-        : () => setState(() {
-            files = true;
-            openedFiles = true;
-          });
+        : () => _openFiles(open: true);
     return LayoutBuilder(
       builder: (context, size) {
         final split = size.maxWidth >= 850;

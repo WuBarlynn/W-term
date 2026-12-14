@@ -97,7 +97,24 @@ class FilesPaneState extends State<FilesPane> {
   @override
   void initState() {
     super.initState();
-    load('.');
+    unawaited(_loadInitial());
+  }
+
+  Future<void> _loadInitial() async {
+    final initial = widget.followedPath;
+    if (initial == null || initial.isEmpty) {
+      await load('.');
+      return;
+    }
+    await load(initial);
+    if (mounted && error != null && listing == null) {
+      setState(() {
+        error = null;
+        _retry = null;
+        _retryError = null;
+      });
+      await load('.');
+    }
   }
 
   @override
