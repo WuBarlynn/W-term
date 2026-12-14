@@ -94,6 +94,8 @@ class FilesPaneState extends State<FilesPane> {
   final selected = <String>{};
   FileSort sort = FileSort.name;
   final path = TextEditingController(text: '.');
+  bool _awaitingInitialDirectory = false;
+  String? _initialFallbackPath;
   @override
   void initState() {
     super.initState();
@@ -103,7 +105,11 @@ class FilesPaneState extends State<FilesPane> {
   Future<void> _loadInitial() async {
     final initial = widget.followedPath;
     if (initial == null || initial.isEmpty) {
+      _awaitingInitialDirectory = true;
       await load('.');
+      if (mounted && listing != null) {
+        _initialFallbackPath = listing!.path;
+      }
       return;
     }
     await load(initial);
@@ -129,6 +135,16 @@ class FilesPaneState extends State<FilesPane> {
   void didUpdateWidget(covariant FilesPane oldWidget) {
     super.didUpdateWidget(oldWidget);
     final next = widget.followedPath;
+    if (_awaitingInitialDirectory && next != null && next.isNotEmpty) {
+      final atFallback =
+          listing?.path == null || listing?.path == _initialFallbackPath;
+      _awaitingInitialDirectory = false;
+      if (atFallback && listing?.path != next) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) showDirectory(next);
+        });
+      }
+    }
     if (follow &&
         next != null &&
         next != oldWidget.followedPath &&

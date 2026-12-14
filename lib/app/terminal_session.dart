@@ -83,6 +83,7 @@ class TerminalSession extends ChangeNotifier {
   String? _error;
   int? _lastColumns, _lastRows;
   String? currentDirectory;
+  final ValueNotifier<String?> currentDirectoryNotifier = ValueNotifier(null);
   String? reportedShell;
   static int _offlineSequence = 0;
 
@@ -198,6 +199,7 @@ class TerminalSession extends ChangeNotifier {
     final value = uri?.path;
     if (value == null || value.isEmpty) return;
     currentDirectory = Uri.decodeComponent(value);
+    currentDirectoryNotifier.value = currentDirectory;
     notifyListeners();
   }
 

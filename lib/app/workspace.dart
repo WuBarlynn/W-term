@@ -7,6 +7,7 @@ import 'connection_route.dart';
 import 'forward_store.dart';
 import 'plugins.dart';
 import 'terminal_session.dart';
+import 'shell_integration.dart';
 import 'temporary_directory.dart';
 import 'local_names.dart';
 import 'terminal_appearance.dart';
@@ -4233,11 +4234,56 @@ class _TabViewState extends State<_TabView> {
   bool files = false, openedFiles = false;
   double filePaneWidth = 340;
   final _filesKeys = <String, GlobalKey<FilesPaneState>>{};
+  final _directoryReportingAttempts = <String>{};
   _Session? _byId(String id) =>
       widget.sessions.where((session) => session.id == id).firstOrNull;
 
   GlobalKey<FilesPaneState> _filesKey(String id) =>
       _filesKeys.putIfAbsent(id, GlobalKey<FilesPaneState>.new);
+
+  Future<void> _enableDirectoryReporting(_Session session) async {
+    final terminal = session.terminal;
+    if (terminal.isLocal) return;
+    if (terminal.terminal.isUsingAltBuffer) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('当前终端在交互程序中，暂不能自动获取目录')));
+      }
+      return;
+    }
+    if (!_directoryReportingAttempts.add(session.id)) return;
+    final reported = Completer<String?>();
+    void listener() {
+      final shell = terminal.reportedShell;
+      if (shell != null && !reported.isCompleted) reported.complete(shell);
+    }
+
+    terminal.addListener(listener);
+    try {
+      terminal.send('$shellProbeCommand\n');
+      final shell = await reported.future.timeout(
+        const Duration(seconds: 4),
+        onTimeout: () => null,
+      );
+      if (shell == null || !{'bash', 'zsh', 'fish'}.contains(shell)) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('未能自动识别 shell，请在终端菜单手动启用目录上报')),
+          );
+        }
+        return;
+      }
+      terminal.send('${shellDirectoryIntegrationCommandFor(shell)}\n');
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('已启用终端目录上报，文件面板将跟随当前目录')));
+      }
+    } finally {
+      terminal.removeListener(listener);
+    }
+  }
 
   void _openFilesAt(String sessionId, String path) {
     final target = _byId(sessionId);
@@ -4256,8 +4302,12 @@ class _TabViewState extends State<_TabView> {
 
   void _openFiles({bool open = true}) {
     final sessionId = widget.tab.activeSessionId;
-    final cwd = _byId(sessionId)?.terminal.currentDirectory;
+    final session = _byId(sessionId);
+    final cwd = session?.terminal.currentDirectory;
     final wasOpened = openedFiles;
+    if (open && cwd == null && session != null) {
+      unawaited(_enableDirectoryReporting(session));
+    }
     setState(() {
       files = open;
       openedFiles = true;
@@ -4391,13 +4441,16 @@ class _TabViewState extends State<_TabView> {
           onLayoutCommitted: widget.onLayoutCommitted,
         );
         if (widget.focusMode) return panes;
-        final filesPane = FilesPane(
-          key: _filesKey(active.id),
-          connectionId: active.id,
-          hostId: active.hostId,
-          dropActive: widget.active && files && active.connected,
-          followedPath: active.terminal.currentDirectory,
-          onCollapse: () => setState(() => files = false),
+        final filesPane = ValueListenableBuilder<String?>(
+          valueListenable: active.terminal.currentDirectoryNotifier,
+          builder: (context, cwd, _) => FilesPane(
+            key: _filesKey(active.id),
+            connectionId: active.id,
+            hostId: active.hostId,
+            dropActive: widget.active && files && active.connected,
+            followedPath: cwd,
+            onCollapse: () => setState(() => files = false),
+          ),
         );
         return Row(
           children: [
