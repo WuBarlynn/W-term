@@ -53,6 +53,16 @@ class HostsPageState extends State<HostsPage> {
     load();
   }
 
+  bool _sameHosts(List<HostProfile> a, List<HostProfile> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (jsonEncode(a[i].toJson()) != jsonEncode(b[i].toJson())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> load({bool silent = false}) async {
     if (!silent) {
       setState(() {
@@ -67,13 +77,20 @@ class HostsPageState extends State<HostsPage> {
           ? await (store as FolderStore).readFolders()
           : <String>[];
       if (mounted) {
-        setState(() {
-          hosts = result;
-          folders = savedFolders;
-          error = null;
-          _pruneSelection();
-        });
-        widget.onChanged?.call();
+        final changed =
+            loading ||
+            error != null ||
+            !_sameHosts(hosts, result) ||
+            !listEquals(folders, savedFolders);
+        if (changed) {
+          setState(() {
+            hosts = result;
+            folders = savedFolders;
+            error = null;
+            _pruneSelection();
+          });
+          widget.onChanged?.call();
+        }
       }
     } catch (e) {
       if (mounted) setState(() => error = '无法读取主机配置：${userFacingError(e)}');

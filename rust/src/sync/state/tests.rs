@@ -320,6 +320,52 @@ fn conflicts_leave_durable_state_and_local_content_unchanged() {
     assert!(!load(&a).unwrap().unwrap().has_pending());
 }
 #[test]
+fn repeated_conflict_snapshot_reuses_review_until_real_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = db(&dir, "a");
+    let b = db(&dir, "b");
+    seed(&a);
+    seed(&b);
+    b.execute(
+        "UPDATE identities SET password='different' WHERE id='public-id'",
+        [],
+    )
+    .unwrap();
+    let s = initialize(&mut a, SPACE.into()).unwrap();
+    let remote = capture(&b, &empty(), "20000000-0000-4000-8000-000000000002").unwrap();
+    match prepare(&mut a, s.generation(), &remote, Some(revision('a'))).unwrap() {
+        Preparation::Conflicts(_) => {}
+        _ => panic!("conflict expected"),
+    }
+    let first = conflict_review(&a).unwrap().unwrap();
+    match prepare(&mut a, s.generation(), &remote, Some(revision('a'))).unwrap() {
+        Preparation::Conflicts(_) => {}
+        _ => panic!("conflict expected"),
+    }
+    let repeated = conflict_review(&a).unwrap().unwrap();
+    assert_eq!(first.id, repeated.id);
+    assert_eq!(first.items.len(), repeated.items.len());
+    put_record(
+        &a,
+        "hosts",
+        &json!([
+            host("renamed-local", "private-id"),
+            host("shared-login-host", "private-id"),
+            host("public-host", "public-id")
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    match prepare(&mut a, s.generation(), &remote, Some(revision('a'))).unwrap() {
+        Preparation::Conflicts(_) => {}
+        _ => panic!("conflict expected"),
+    }
+    let changed = conflict_review(&a).unwrap().unwrap();
+    assert_ne!(changed.id, repeated.id);
+    assert!(prepare_resolved(&mut a, &repeated.id, &[]).is_err());
+}
+
+#[test]
 fn initialize_is_idempotent_and_corrupt_state_is_never_reset() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = db(&dir, "a");

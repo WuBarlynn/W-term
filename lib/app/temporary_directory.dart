@@ -31,9 +31,10 @@ void scheduleSharedFileCleanup(
 /// system viewer, or deferred cleanup.
 Future<void> pruneStalePreviewFiles({
   Duration maxAge = const Duration(days: 1),
+  Directory? root,
 }) async {
   try {
-    final parent = await getTemporaryDirectory();
+    final parent = root ?? await getTemporaryDirectory();
     if (!await parent.exists()) return;
     final cutoff = DateTime.now().subtract(maxAge);
     await for (final entity in parent.list(followLinks: false)) {

@@ -12,6 +12,7 @@ import 'snippet_store.dart';
 import 'sync_store.dart';
 import 'onboarding.dart';
 import 'proxy_store.dart';
+import 'synced_settings.dart';
 import 'window_bridge.dart';
 import '../src/rust/api/client.dart' show ServerIdentity;
 import '../src/rust/api/forward.dart' as forward_native;
@@ -116,12 +117,12 @@ class NativeVaultSession
     await import(json);
   }
 
-  Future<T> _withSyncedSettings<T>(Future<T> Function() action) async {
-    await _captureSettings();
-    final result = await action();
-    await _applySettings();
-    return result;
-  }
+  Future<T> _withSyncedSettings<T>(Future<T> Function() action) =>
+      runWithSyncedSettings(
+        capture: _captureSettings,
+        action: action,
+        apply: _applySettings,
+      );
 
   @override
   Future<List<forward_native.ForwardRule>> forwardRules(String hostId) =>

@@ -44,6 +44,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app/temporary_directory.dart';
 import '../app/share_archive.dart';
+import '../app/file_navigation.dart';
 
 import 'package:share_plus/share_plus.dart';
 
@@ -73,63 +74,6 @@ class FilesPane extends StatefulWidget {
   State<FilesPane> createState() => FilesPaneState();
 }
 
-class _NavigationIntent {
-  final String target;
-  final int seq;
-  final bool automatic;
-  final int? historyIndex;
-  final bool fallbackOnError;
-  final bool initialFallback;
-  const _NavigationIntent({
-    required this.target,
-    required this.seq,
-    required this.automatic,
-    this.historyIndex,
-    this.fallbackOnError = false,
-    this.initialFallback = false,
-  });
-}
-
-class _FilePaneSessionState {
-  final String connectionId;
-  _FilePaneSessionState(this.connectionId);
-  bool initialized = false, disposed = false;
-  bool follow = true, awaitingInitial = false;
-  String? initialFallbackPath;
-  String? latestTerminalDirectory;
-  native.DirectoryListing? listing;
-  final history = DirectoryHistory();
-  String pathText = '.';
-  String searchText = '';
-  bool showHidden = true, descending = false, selecting = false;
-  final selected = <String>{};
-  FileSort sort = FileSort.name;
-  int latestSeq = 0;
-  bool reading = false, processing = false;
-  _NavigationIntent? active;
-  _NavigationIntent? pending;
-  VoidCallback? onChanged;
-}
-
-final Map<String, _FilePaneSessionState> _filePaneSessionStates = {};
-
-_FilePaneSessionState _filePaneStateFor(String connectionId) =>
-    _filePaneSessionStates.putIfAbsent(
-      connectionId,
-      () => _FilePaneSessionState(connectionId),
-    );
-
-/// Ends the session-scoped file navigation state when its connection closes.
-void discardFilePaneState(String connectionId) {
-  final state = _filePaneSessionStates.remove(connectionId);
-  if (state == null) return;
-  state.disposed = true;
-  state.onChanged = null;
-}
-
-bool isSelectableRemoteEntry(native.RemoteEntry entry) =>
-    !entry.isSymlink && entry.name != '.' && entry.name != '..';
-
 class FilesPaneState extends State<FilesPane> {
   String? error;
   VoidCallback? _retry;
@@ -145,7 +89,7 @@ class FilesPaneState extends State<FilesPane> {
   DownloadTask? downloadTask;
   native.RemoteEntry? downloadEntry;
   List<XFile> uploadSources = const [];
-  late _FilePaneSessionState _session;
+  late FileNavigationState _session;
   late final TextEditingController search;
   late final TextEditingController path;
   late final FocusNode _pathFocus;
@@ -157,7 +101,11 @@ class FilesPaneState extends State<FilesPane> {
   List<native.RemoteEntry> _cacheEntries = const [];
   late final VoidCallback _stateChangeHandler = _handleStateChange;
   void _handleStateChange() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (!_pathFocus.hasFocus && _session.pathText != path.text) {
+      path.text = _session.pathText;
+    }
+    setState(() {});
   }
 
   native.DirectoryListing? get listing => _session.listing;
@@ -178,7 +126,7 @@ class FilesPaneState extends State<FilesPane> {
   @override
   void initState() {
     super.initState();
-    _session = _filePaneStateFor(widget.connectionId);
+    _session = fileNavigationStateFor(widget.connectionId);
     _session.onChanged = _stateChangeHandler;
     search = TextEditingController(text: _session.searchText);
     path = TextEditingController(text: _session.pathText);
@@ -235,7 +183,7 @@ class FilesPaneState extends State<FilesPane> {
       if (identical(_session.onChanged, _stateChangeHandler)) {
         _session.onChanged = null;
       }
-      _session = _filePaneStateFor(widget.connectionId);
+      _session = fileNavigationStateFor(widget.connectionId);
       _session.onChanged = _stateChangeHandler;
       search.text = _session.searchText;
       path.text = _session.pathText;
@@ -807,7 +755,7 @@ class FilesPaneState extends State<FilesPane> {
       }
     }
     final seq = ++state.latestSeq;
-    final intent = _NavigationIntent(
+    final intent = FileNavigationIntent(
       target: target,
       seq: seq,
       automatic: automatic,
@@ -848,7 +796,7 @@ class FilesPaneState extends State<FilesPane> {
             state.pending == null &&
             state.latestSeq == intent.seq) {
           state.latestSeq++;
-          state.active = _NavigationIntent(
+          state.active = FileNavigationIntent(
             target: fallback.target,
             seq: state.latestSeq,
             automatic: false,
@@ -867,8 +815,8 @@ class FilesPaneState extends State<FilesPane> {
     }
   }
 
-  Future<_NavigationIntent?> _executeIntent(
-    _NavigationIntent intent,
+  Future<FileNavigationIntent?> _executeIntent(
+    FileNavigationIntent intent,
   ) async {
     final state = _session;
     if (mounted) {
@@ -910,7 +858,7 @@ class FilesPaneState extends State<FilesPane> {
             latest.isNotEmpty &&
             latest != result.path) {
           state.latestSeq++;
-          state.pending = _NavigationIntent(
+          state.pending = FileNavigationIntent(
             target: latest,
             seq: state.latestSeq,
             automatic: true,
@@ -931,7 +879,7 @@ class FilesPaneState extends State<FilesPane> {
         if (state.latestTerminalDirectory == intent.target) {
           state.latestTerminalDirectory = null;
         }
-        return const _NavigationIntent(
+        return const FileNavigationIntent(
           target: '.',
           seq: 0,
           automatic: false,
@@ -1458,6 +1406,12 @@ class FilesPaneState extends State<FilesPane> {
                 final choice = await conflictDecisions.resolve(
                   () => chooseUploadConflict(dialogContext, relative),
                 );
+                if (batch.cancelRequested) {
+                  cancelled = true;
+                  batch.cancelCurrent(index);
+                  batch.cancelRemaining();
+                  break;
+                }
                 if (choice == null) {
                   cancelled = true;
                   batch.cancelCurrent(index);

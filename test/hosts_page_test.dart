@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/host_store.dart';
+import 'package:wterm/app/identity_store.dart';
 import 'package:wterm/features/hosts_page.dart';
 import 'package:wterm/features/connect_dialog.dart';
 
@@ -18,6 +19,41 @@ class MemoryHosts implements HostStore {
   Future<void> write(List<HostProfile> next) async {
     if (failWrite) throw StateError('locked');
     hosts = [...next];
+  }
+}
+
+class FolderHosts extends MemoryHosts
+    implements FolderStore, FolderTreeStore, FolderMoveStore {
+  List<String> folders = [];
+
+  @override
+  Future<List<String>> readFolders() async => [...folders];
+  @override
+  Future<void> writeFolders(List<String> next) async => folders = [...next];
+  @override
+  Future<String> renameFolder(String path, String name) async => path;
+  @override
+  Future<void> deleteFolder(String path, {bool deleteHosts = false}) async {}
+  @override
+  Future<String> moveFolder(String source, String target) async {
+    final leaf = source.split('/').last;
+    final destination = '$target/$leaf';
+    folders = [
+      for (final folder in folders)
+        folder == source || folder.startsWith('$source/')
+            ? '$destination${folder.substring(source.length)}'
+            : folder,
+    ];
+    hosts = [
+      for (final host in hosts)
+        host.group == source || host.group.startsWith('$source/')
+            ? HostProfile.fromJson({
+                ...host.toJson(),
+                'group': '$destination${host.group.substring(source.length)}',
+              })
+            : host,
+    ];
+    return destination;
   }
 }
 
@@ -196,6 +232,41 @@ void main() {
       );
     },
   );
+  testWidgets('folder moves reject self-descendants and update the subtree', (
+    tester,
+  ) async {
+    final store = FolderHosts()
+      ..folders = ['A', 'A/B', 'AB', 'C', 'A/B/C']
+      ..hosts = [
+        HostProfile(
+          id: 'nested',
+          name: 'Nested',
+          host: 'example.com',
+          username: 'alice',
+          group: 'A/B/C',
+        ),
+      ];
+    await tester.pumpWidget(MaterialApp(home: HostsPage(store: store)));
+    await tester.pumpAndSettle();
+    final page = tester.state<HostsPageState>(find.byType(HostsPage));
+    await page.moveFolder('A', 'A/B');
+    await tester.pumpAndSettle();
+    expect(store.folders, contains('A/B'));
+    expect(page.error, isNull);
+    await page.moveFolder('A/B/C', 'A/B');
+    await tester.pumpAndSettle();
+    expect(store.folders, contains('A/B/C'));
+    await page.moveFolder('A/B', 'C');
+    await tester.pumpAndSettle();
+    expect(store.folders, isNot(contains('A/B')));
+    expect(store.folders, contains('C/B'));
+    expect(store.folders, contains('C/B/C'));
+    expect(store.hosts.single.group, 'C/B/C');
+    await page.moveFolder('AB', 'C');
+    await tester.pumpAndSettle();
+    expect(store.folders, contains('C/AB'));
+  });
+
   testWidgets('saved profile prefills endpoint while credentials stay empty', (
     tester,
   ) async {

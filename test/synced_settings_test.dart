@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -121,6 +122,46 @@ void main() {
     expect(highlights.keywords, ['error', 'failed']);
     expect(highlights.colorArgb, 0xffff0000);
     expect(highlights.toJson()['keywords'], ['error', 'failed']);
+  });
+
+  test('failed sync applies committed settings before the next capture', () async {
+    var nativeSettings = '{"theme":"old"}';
+    var uiSettings = <String, dynamic>{'theme': 'old'};
+    Future<void> capture() async {
+      nativeSettings = jsonEncode(uiSettings);
+    }
+
+    Future<void> apply() async {
+      uiSettings = Map<String, dynamic>.from(
+        jsonDecode(nativeSettings) as Map,
+      );
+    }
+
+    var attempts = 0;
+    await expectLater(
+      runWithSyncedSettings(
+        capture: capture,
+        apply: apply,
+        action: () async {
+          attempts++;
+          nativeSettings = '{"theme":"merged","other":"kept"}';
+          throw StateError('offline after local merge');
+        },
+      ),
+      throwsStateError,
+    );
+    expect(attempts, 1);
+    expect(uiSettings['theme'], 'merged');
+    final result = await runWithSyncedSettings(
+      capture: capture,
+      apply: apply,
+      action: () async {
+        expect(nativeSettings, contains('"theme":"merged"'));
+        expect(nativeSettings, contains('"other":"kept"'));
+        return 'retried';
+      },
+    );
+    expect(result, 'retried');
   });
 
   test('appearance rejects an invalid palette without throwing', () async {

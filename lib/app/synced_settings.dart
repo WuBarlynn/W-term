@@ -8,6 +8,29 @@ import 'plugins.dart';
 import 'shortcuts.dart';
 import 'terminal_appearance.dart';
 
+/// Runs one native sync action while keeping device settings coherent.
+/// Even when publishing fails after a local merge, the committed native
+/// settings are applied before a retry can capture the old UI snapshot.
+Future<T> runWithSyncedSettings<T>({
+  required Future<void> Function() capture,
+  required Future<T> Function() action,
+  required Future<void> Function() apply,
+}) async {
+  await capture();
+  try {
+    final result = await action();
+    await apply();
+    return result;
+  } catch (_) {
+    try {
+      await apply();
+    } catch (_) {
+      // Keep the original sync failure visible.
+    }
+    rethrow;
+  }
+}
+
 /// Aggregates device preferences that travel through the encrypted GitHub
 /// sync snapshot. Device-local security and session state stay out.
 class SyncedAiCodec {

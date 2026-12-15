@@ -50,6 +50,7 @@ import 'window_bridge.dart';
 import 'window_controls.dart';
 import 'app_keys.dart';
 import 'file_export.dart';
+import 'file_navigation.dart';
 import 'desktop_tray.dart';
 import '../features/hosts_page.dart';
 
@@ -1409,7 +1410,12 @@ class _WorkspaceState extends State<Workspace>
     try {
       final store = hostStore as SyncStore;
       final profile = await store.syncSettings();
-      final review = await store.syncConflicts();
+      SyncReview? review;
+      try {
+        review = await store.syncConflicts();
+      } catch (_) {
+        // A pending batch may legitimately hide the conflict review.
+      }
       if (!mounted) return;
       final old = _syncProfile;
       final conflicts = review?.items.length ?? 0;
@@ -1448,7 +1454,12 @@ class _WorkspaceState extends State<Workspace>
     try {
       final store = hostStore as SyncStore;
       final profile = await store.syncSettings();
-      final before = await store.syncConflicts();
+      SyncReview? before;
+      try {
+        before = await store.syncConflicts();
+      } catch (_) {
+        // Pending batches take precedence over a conflict review.
+      }
       final status = summarizeSyncStatus(
         profile,
         before?.items.length ?? 0,
@@ -2156,6 +2167,17 @@ class _WorkspaceState extends State<Workspace>
     try {
       final hosts = await hostStore.read();
       if (!mounted) return;
+      final same =
+          !_homeHostsLoading &&
+          _homeHostsError == null &&
+          _homeHosts.length == hosts.length &&
+          List.generate(
+            hosts.length,
+            (index) =>
+                jsonEncode(_homeHosts[index].toJson()) ==
+                jsonEncode(hosts[index].toJson()),
+          ).every((unchanged) => unchanged);
+      if (same) return;
       setState(() {
         _homeHosts = hosts;
         _homeHostsLoading = false;
@@ -2163,9 +2185,11 @@ class _WorkspaceState extends State<Workspace>
       });
     } catch (e) {
       if (!mounted) return;
+      final message = userFacingError(e);
+      if (!_homeHostsLoading && _homeHostsError == message) return;
       setState(() {
         _homeHostsLoading = false;
-        _homeHostsError = userFacingError(e);
+        _homeHostsError = message;
       });
     }
   }
@@ -4870,6 +4894,13 @@ class _TabViewState extends State<_TabView> {
         _byId(widget.tab.activeSessionId) ??
         _byId(firstSession(widget.tab.root) ?? '');
     if (active == null) return const SizedBox.shrink();
+    final sessionById = {
+      for (final session in widget.sessions) session.id: session,
+    };
+    final connectedSessionIds = {
+      for (final session in widget.sessions)
+        if (session.connected) session.id,
+    };
     return LayoutBuilder(
       builder: (context, size) {
         final split = size.maxWidth >= 850;
@@ -4878,6 +4909,8 @@ class _TabViewState extends State<_TabView> {
           node: widget.tab.root,
           tab: widget.tab,
           sessions: widget.sessions,
+          sessionById: sessionById,
+          connectedSessionIds: connectedSessionIds,
           snippets: widget.snippets,
           history: widget.history,
           active: widget.active,
@@ -4944,6 +4977,8 @@ class _PaneTree extends StatelessWidget {
   final PaneNode node;
   final WorkspaceTab tab;
   final List<_Session> sessions;
+  final Map<String, _Session> sessionById;
+  final Set<String> connectedSessionIds;
   final SnippetStore? snippets;
   final CommandHistory? history;
   final bool active;
@@ -4974,6 +5009,8 @@ class _PaneTree extends StatelessWidget {
     required this.node,
     required this.tab,
     required this.sessions,
+    required this.sessionById,
+    required this.connectedSessionIds,
     this.snippets,
     this.history,
     required this.active,
@@ -4997,8 +5034,7 @@ class _PaneTree extends StatelessWidget {
     required this.onLayoutCommitted,
   });
 
-  _Session? _byId(String id) =>
-      sessions.where((session) => session.id == id).firstOrNull;
+  _Session? _byId(String id) => sessionById[id];
 
   BroadcastScope _broadcastScopeFor(_Session session) {
     if (broadcastScope == BroadcastScope.off ||
@@ -5017,10 +5053,6 @@ class _PaneTree extends StatelessWidget {
     if (session == null) return const SizedBox.shrink();
     final count = sessionIds(tab.root).length;
     final scope = _broadcastScopeFor(session);
-    final connected = {
-      for (final item in sessions)
-        if (item.connected) item.id,
-    };
     final candidates = scope == BroadcastScope.tab
         ? sessionIdsOrdered(tab.root)
               .where(broadcastSessions.contains)
@@ -5031,12 +5063,11 @@ class _PaneTree extends StatelessWidget {
       scope: scope,
       tabSessionIds: candidates,
       allSessionIds: candidates,
-      connectedSessionIds: connected,
+      connectedSessionIds: connectedSessionIds,
     );
-    final byId = {for (final item in sessions) item.id: item};
     final targets = [
       for (final id in targetIds)
-        if (byId[id] != null) byId[id]!.terminal,
+        if (sessionById[id] != null) sessionById[id]!.terminal,
     ];
     final canSftp = !session.terminal.isLocal && session.connected;
     final pane = TerminalPane(
@@ -5110,6 +5141,8 @@ class _PaneTree extends StatelessWidget {
             node: split.first,
             tab: tab,
             sessions: sessions,
+            sessionById: sessionById,
+            connectedSessionIds: connectedSessionIds,
             snippets: snippets,
             history: history,
             active: active,
@@ -5139,6 +5172,8 @@ class _PaneTree extends StatelessWidget {
             node: split.second,
             tab: tab,
             sessions: sessions,
+            sessionById: sessionById,
+            connectedSessionIds: connectedSessionIds,
             snippets: snippets,
             history: history,
             active: active,

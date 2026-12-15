@@ -49,6 +49,15 @@ pub(super) fn save(
     remote: &Snapshot,
     revision: &str,
 ) -> Result<()> {
+    if let Some(existing) = load(db)? {
+        if existing.generation == generation
+            && existing.local == *local
+            && existing.remote == *remote
+            && existing.revision == revision
+        {
+            return Ok(());
+        }
+    }
     let r = Review {
         version: 1,
         id: uuid::Uuid::new_v4().to_string(),

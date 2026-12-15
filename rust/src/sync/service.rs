@@ -391,7 +391,11 @@ async fn finish(
 ) -> Result<String> {
     let g = state::load(db)?.context("同步状态不存在")?.generation();
     if p.needs_upload() {
-        client.publish(db, g).await?;
+        client.publish(db, g).await.map_err(|error| {
+            error.context(
+                "本机合并结果已保存，但远端发布未完成；待处理批次已保留，重试会继续使用本机最新数据",
+            )
+        })?;
     } else {
         let rev = p.expected_revision().context("远端版本不存在")?.to_owned();
         state::acknowledge(db, g, p.id(), Some(rev.clone()), rev)?;

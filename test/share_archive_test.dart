@@ -3,8 +3,15 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/share_archive.dart';
+import 'package:wterm/app/transfer_cancel.dart';
 
 void main() {
+  test('share archive cancellation is recognized as transfer cancellation', () {
+    expect(isTransferCancelled(const ShareArchiveCancelled()), isTrue);
+    expect(isTransferCancelled(StateError('传输已取消')), isTrue);
+    expect(isTransferCancelled(StateError('other')), isFalse);
+  });
+
   late Directory root;
   setUp(() async {
     root = await Directory.systemTemp.createTemp('wterm-share-archive-');
