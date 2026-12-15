@@ -10,7 +10,7 @@
 - D2：新增 `docs/PERFORMANCE_NOTES.md` 记录文件筛选缓存、会话索引复用、同步摘要去重与三组本地终端搜索/高亮微基准（中位数）；明确端到端真机帧耗时实验未执行。
 - D3：新增 `docs/DEVICE_ACCEPTANCE.md`，按交接文档列出 macOS/Windows/iPhone/iPad/Android/隔离弱网矩阵；当前环境无真机，所有真机行诚实标记为“未执行（环境受限）”，并列出自动化替代证据。
 - 验证：Flutter 全量 **435 项**、`flutter analyze` 通过；Rust 库测试 **127 通过 / 20 忽略**；隔离核心夹具 **20 项通过**（含新增 `fixture_normal_eof_drains_tail_frames_without_fast_stop`）；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
-- 发布：待记录。
+- 发布：标签工作流（https://github.com/WuBarlynn/W-term/actions/runs/49515640254）的 validate、windows、android、apple-release 成功；apple-release 首次因托管 macOS runner 容量取消后按文档 5.2 重跑成功；publish 因 macOS runner 长时间排队，按文档 5.2 回退流程使用本次 CI 产物本地运行 `scripts/verify-release-artifacts.sh` 后手动发布。Release v1.1.46 含六项附件与 SHA256SUMS（共 7 个附件），已重新下载并 `shasum -a 256 -c` 校验通过；IPA 版本核对为 1.1.46 (179)，APK 含 classes.dex、三种 ABI 的 `libwterm_core.so` 与 1.1.46 版本字符串，APK 签名由 Android CI 校验。
 
 ## 1.1.45 优化交接批次 A1–C6 与 D1–D2 收尾（2026-12-15）
 

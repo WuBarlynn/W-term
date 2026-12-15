@@ -1,10 +1,10 @@
 # W Term 交付与继续开发交接文档
 
 更新日期：2026-12-15  
-当前正式版本：**1.1.44 (177)**  
-最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.44
+当前正式版本：**1.1.46 (179)**
+最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.46
 
-本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.44.md`。
+本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.46.md`。
 
 ---
 
