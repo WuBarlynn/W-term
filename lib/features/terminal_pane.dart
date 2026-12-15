@@ -53,7 +53,7 @@ class TerminalPane extends StatefulWidget {
   final CommandHistory? history;
   final bool active;
   final BroadcastScope broadcastScope;
-  final int broadcastTargetCount;
+  final int broadcastSessionCount;
   final String? paneDragData;
   final List<String> hostTags;
   final ValueChanged<BroadcastScope>? onBroadcastChanged;
@@ -76,7 +76,7 @@ class TerminalPane extends StatefulWidget {
     this.history,
     required this.active,
     this.broadcastScope = BroadcastScope.off,
-    this.broadcastTargetCount = 0,
+    this.broadcastSessionCount = 0,
     this.paneDragData,
     this.hostTags = const [],
     this.onBroadcastChanged,
@@ -553,6 +553,9 @@ class _TerminalPaneState extends State<TerminalPane> {
   void _sendInput(String text, {bool record = false}) =>
       widget.session.sendInput(text, record: record);
 
+  void _sendCurrentSession(String text, {bool record = false}) =>
+      widget.session.sendToCurrentSession(text, record: record);
+
   void _focus() {
     if (mounted && widget.active) focus.requestFocus();
   }
@@ -773,7 +776,7 @@ class _TerminalPaneState extends State<TerminalPane> {
         const SnackBar(content: Text('未能自动识别 shell，请重新打开菜单手动选择 bash/zsh/fish')),
       );
     });
-    widget.session.send('$shellProbeCommand\n');
+    widget.session.sendToCurrentSession('$shellProbeCommand\n');
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('正在检测当前 shell…')));
@@ -797,7 +800,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     final command = action == 'directory'
         ? shellDirectoryIntegrationCommandFor(shell)
         : shellCommandFinishedIntegrationCommandFor(shell);
-    widget.session.send('$command\n');
+    widget.session.sendToCurrentSession('$command\n');
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -853,7 +856,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     );
     if (!mounted || ended || command == null) return;
     if (validateSnippetCommand(command) != null) return;
-    widget.session.terminal.paste(command);
+    widget.session.pasteToCurrentSession(command);
     _focus();
   }
 
@@ -1357,7 +1360,8 @@ class _TerminalPaneState extends State<TerminalPane> {
       if (entry?.isDirectory ?? false) {
         final open = widget.onOpenDirectory;
         if (open == null) throw StateError('这是目录，无法直接预览');
-        open(path.replaceFirst(RegExp(r'/+$'), ''));
+        final trimmed = path.replaceFirst(RegExp(r'/+$'), '');
+        open(trimmed.isEmpty ? '/' : trimmed);
         return;
       }
       final size = entry?.size;
@@ -1922,7 +1926,7 @@ class _TerminalPaneState extends State<TerminalPane> {
       ),
     );
     if (ok != true) return;
-    _sendInput('rz\n');
+    _sendCurrentSession('rz\n');
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('已发送 rz；等待远端握手后选择本地文件')));
@@ -1967,7 +1971,7 @@ class _TerminalPaneState extends State<TerminalPane> {
       return;
     }
     final quoted = path.replaceAll("'", "'\\''");
-    _sendInput("sz '$quoted'\n");
+    _sendCurrentSession("sz '$quoted'\n");
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('已发送 sz；远端握手后选择本地保存位置')));
@@ -2080,7 +2084,7 @@ class _TerminalPaneState extends State<TerminalPane> {
       await _autoShellIntegration('directory');
       return;
     }
-    _sendInput('${shellDirectoryIntegrationCommandFor(shell)}\n');
+    _sendCurrentSession('${shellDirectoryIntegrationCommandFor(shell)}\n');
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('已发送目录上报设置；文件面板可开启跟随')));
@@ -2125,7 +2129,7 @@ class _TerminalPaneState extends State<TerminalPane> {
       await _autoShellIntegration('notify');
       return;
     }
-    _sendInput('${shellCommandFinishedIntegrationCommandFor(shell)}\n');
+    _sendCurrentSession('${shellCommandFinishedIntegrationCommandFor(shell)}\n');
     if (mounted) {
       ScaffoldMessenger.of(
         context,
@@ -2219,13 +2223,14 @@ class _TerminalPaneState extends State<TerminalPane> {
   Widget _toolbar() => LayoutBuilder(
     builder: (context, constraints) {
       final compact = constraints.maxWidth < 520;
+      final broadcasting = widget.broadcastScope != BroadcastScope.off;
       final showMetrics =
+          !broadcasting &&
           !compact &&
           constraints.maxWidth >= 760 &&
           pluginSettings.showStatusBar &&
           _hasMetrics;
-      final broadcasting = widget.broadcastScope != BroadcastScope.off;
-      final targets = widget.broadcastTargetCount;
+      final sessions = widget.broadcastSessionCount;
       return Row(
         children: [
           Icon(
@@ -2236,7 +2241,7 @@ class _TerminalPaneState extends State<TerminalPane> {
           const SizedBox(width: 8),
           _paneTitle(
             '${ended ? '已断开 · ' : ''}${widget.session.title}'
-            '${broadcasting ? ' · 广播 $targets' : ''}',
+            '${broadcasting ? ' · 广播共 $sessions 台' : ''}',
             broadcasting,
             flex: showMetrics ? 2 : 3,
           ),
@@ -2342,6 +2347,23 @@ class _TerminalPaneState extends State<TerminalPane> {
                 size: 16,
               ),
             ),
+          if (widget.onBroadcastChanged != null && broadcasting)
+            IconButton(
+              tooltip: '停止广播',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: BoxConstraints.tightFor(
+                width: compact ? 34 : 30,
+                height: 30,
+              ),
+              onPressed: () =>
+                  widget.onBroadcastChanged!(BroadcastScope.off),
+              icon: const Icon(
+                Icons.stop_circle_outlined,
+                color: Color(0xffffc66d),
+                size: 17,
+              ),
+            ),
           if (widget.onBroadcastChanged != null)
             PopupMenuButton<BroadcastScope>(
               tooltip: '广播输入',
@@ -2350,7 +2372,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                 if (broadcasting)
                   PopupMenuItem(
                     enabled: false,
-                    child: Text('当前输入目标：$targets 个会话'),
+                    child: Text('当前输入目标：共 $sessions 台，含当前'),
                   ),
                 CheckedPopupMenuItem(
                   value: BroadcastScope.off,
@@ -2460,13 +2482,14 @@ class _TerminalPaneState extends State<TerminalPane> {
                   ),
                 if (widget.onOpenForwarding != null)
                   const PopupMenuItem(value: 'forwarding', child: Text('端口转发')),
+                if (!ended && !widget.session.isLocal)
+                  const PopupMenuItem(value: 'monitor', child: Text('系统监控')),
                 if (!ended)
                   const PopupMenuItem(value: 'paste', child: Text('粘贴')),
                 if (widget.snippets != null && !ended)
                   const PopupMenuItem(value: 'snippets', child: Text('命令片段')),
                 const PopupMenuItem(value: 'theme', child: Text('终端外观')),
                 const PopupMenuItem(value: 'search', child: Text('搜索终端历史')),
-                const PopupMenuItem(value: 'highlight', child: Text('关键字高亮')),
                 const PopupMenuDivider(),
               ],
               if (!ended) ...[
@@ -2567,7 +2590,7 @@ class _TerminalPaneState extends State<TerminalPane> {
               onTap: ended
                   ? null
                   : () {
-                      _sendInput('${pin.command}\n', record: true);
+                      _sendCurrentSession('${pin.command}\n', record: true);
                       _focus();
                     },
               onLongPress: () async {
@@ -2770,7 +2793,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                                               unawaited(openSnippets());
                                             } else if (customAction ==
                                                 'files') {
-                                              widget.onOpenFiles?.call();
+                                              widget.onToggleFiles?.call();
                                             } else if (customAction ==
                                                 'clear') {
                                               widget.session.terminal
@@ -3090,7 +3113,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                             onPressed: ended
                                 ? null
                                 : () {
-                                    _sendInput(
+                                    _sendCurrentSession(
                                       '${pin.command}\n',
                                       record: true,
                                     );

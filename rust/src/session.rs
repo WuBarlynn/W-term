@@ -144,6 +144,9 @@ pub struct Live {
     pub output: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
     pub ack: Semaphore,
     pub stop: watch::Sender<bool>,
+    /// Set when the remote terminal actor ends normally; buffered output is
+    /// drained before the stream closes.
+    pub ended: watch::Sender<bool>,
     /// Bumped when the active Dart subscriber hands output to another engine.
     pub handoff: watch::Sender<u64>,
     pub sftp: Mutex<Option<Arc<SftpSession>>>,
@@ -547,6 +550,7 @@ async fn authenticate_inner(
     let (input, input_rx) = mpsc::channel(64);
     let (output, output_rx) = mpsc::channel(32);
     let (stop, stop_rx) = watch::channel(false);
+    let (ended, _) = watch::channel(false);
     let (handoff, _) = watch::channel(0u64);
     let remote_targets = pending.remote_targets.clone();
     let live = Arc::new(Live {
@@ -560,6 +564,7 @@ async fn authenticate_inner(
         }),
         ack: Semaphore::new(0),
         stop,
+        ended,
         handoff,
         sftp: Mutex::new(None),
         forwards: Mutex::new(HashMap::new()),
@@ -578,7 +583,9 @@ async fn authenticate_inner(
     if let Some(channel) = channel {
         tokio::spawn(async move {
             let _ = terminal_actor(channel, input_rx, output, stop_rx).await;
-            live.stop.send_replace(true);
+            // Normal EOF: do not signal the fast-stop channel, so Dart drains
+            // queued frames until the output channel closes.
+            live.ended.send_replace(true);
             // Keep the registry entry while Dart drains and ACKs the final output.
             let _ = live
                 .handle

@@ -605,7 +605,7 @@ class _AiAssistantDialogState extends State<AiAssistantDialog> {
   Future<void> _sendToTerminal(_AiMessage message) async {
     final command = message.command;
     if (command == null || !await _allowed(command)) return;
-    widget.session.sendCommand(command);
+    widget.session.sendCommandToCurrentSession(command);
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('命令已发送到终端')));

@@ -33,6 +33,7 @@ import 'host_store.dart';
 import 'identity_store.dart';
 import 'snippet_store.dart';
 import 'sync_store.dart';
+import 'sync_status.dart';
 import 'synced_settings.dart';
 import '../features/sync_dialog.dart';
 import '../features/snippets_dialog.dart';
@@ -98,6 +99,8 @@ class _Session {
   bool get connected => !terminal.ended;
 }
 
+enum _ConnectIntent { temporary, createSaved }
+
 class _RouteHop {
   final String name, host, username, identityId, trustKey, hostId;
   final int port;
@@ -128,8 +131,13 @@ class _WorkspaceState extends State<Workspace>
   final commandHistory = CommandHistory();
   final tabs = <WorkspaceTab>[];
   List<HostProfile> _favoriteHosts = [];
+  List<HostProfile> _homeHosts = [];
+  bool _homeHostsLoading = true;
+  String? _homeHostsError;
   int selected = -1, attempt = 0;
   BroadcastScope broadcastScope = BroadcastScope.off;
+  String? _broadcastTabId;
+  final Set<String> _broadcastSessions = {};
   bool connecting = false, preparing = false;
   Timer? _layoutSaveTimer, _updateTimer, _autoSyncTimer, _syncStatusTimer;
   SyncProfile? _syncProfile;
@@ -148,6 +156,7 @@ class _WorkspaceState extends State<Workspace>
     unawaited(_loadCommandHistory());
     unawaited(pruneStalePreviewFiles());
     unawaited(_loadFavorites());
+    unawaited(_loadHomeHosts());
     if (hostStore is VaultMaintenance) {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => unawaited(_runAutoBackup()),
@@ -166,7 +175,10 @@ class _WorkspaceState extends State<Workspace>
     if (hostStore is FirstRunHost && hostStore is SyncStore) {
       _syncStatusTimer = Timer.periodic(
         const Duration(seconds: 30),
-        (_) => unawaited(_refreshSyncStatus()),
+        (_) {
+          unawaited(_refreshSyncStatus());
+          unawaited(_refreshExternalHosts());
+        },
       );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(_refreshSyncStatus());
@@ -208,7 +220,9 @@ class _WorkspaceState extends State<Workspace>
       );
     }
     if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-      unawaited(windowManager.setPreventClose(true));
+      unawaited(
+        windowManager.setPreventClose(true).catchError((Object _) {}),
+      );
       windowManager.addListener(this);
     }
     unawaited(_restoreLayout());
@@ -285,6 +299,9 @@ class _WorkspaceState extends State<Workspace>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshExternalHosts());
+    }
     if (state == AppLifecycleState.paused && Platform.isIOS) {
       cancelConnect();
       // Preview policy: close on background; do not promise an alive socket.
@@ -293,6 +310,11 @@ class _WorkspaceState extends State<Workspace>
       }
       if (mounted) setState(() {});
     }
+  }
+
+  @override
+  void onWindowFocus() {
+    unawaited(_refreshExternalHosts());
   }
 
   void message(String text) {
@@ -359,9 +381,10 @@ class _WorkspaceState extends State<Workspace>
     }
   }
 
-  Future<(ConnectionRequest, String)?> prepareConnection(
-    HostProfile? profile,
-  ) async {
+  Future<(ConnectionRequest, String, HostProfile?)?> prepareConnection(
+    HostProfile? profile, {
+    bool allowSave = true,
+  }) async {
     final credentials = hostStore is IdentityStore
         ? hostStore as IdentityStore
         : null;
@@ -414,6 +437,7 @@ class _WorkspaceState extends State<Workspace>
           passphrase: '',
         ),
         profile.identityId,
+        profile,
       );
     }
     if (!mounted) return null;
@@ -421,7 +445,8 @@ class _WorkspaceState extends State<Workspace>
       context: context,
       builder: (_) => ConnectDialog(
         profile: profile,
-        persistCredentials: credentials != null,
+        persistCredentials: allowSave && credentials != null,
+        temporary: !allowSave,
       ),
     );
     if (request == null) return null;
@@ -430,7 +455,8 @@ class _WorkspaceState extends State<Workspace>
       return null;
     }
     try {
-      if (credentials != null &&
+      if (allowSave &&
+          credentials != null &&
           (request.password.isNotEmpty || request.privateKey.isNotEmpty)) {
         final host = HostProfile(
           id: profile?.id ?? HostProfile.newId(),
@@ -460,9 +486,9 @@ class _WorkspaceState extends State<Workspace>
         );
         request.clearSecrets();
         await hostPanelKey.currentState?.load();
-        return (request, saved.identityId);
+        return (request, saved.identityId, saved);
       }
-      return (request, '');
+      return (request, '', profile);
     } catch (_) {
       request.clearSecrets();
       rethrow;
@@ -523,7 +549,11 @@ class _WorkspaceState extends State<Workspace>
     });
   }
 
-  Future<void> connect([HostProfile? profile, _Session? replace]) async {
+  Future<void> connect([
+    HostProfile? profile,
+    _Session? replace,
+    _ConnectIntent intent = _ConnectIntent.createSaved,
+  ]) async {
     if (connecting) return;
     final currentAttempt = ++attempt;
     bool active() => mounted && currentAttempt == attempt;
@@ -539,9 +569,36 @@ class _WorkspaceState extends State<Workspace>
     ConnectionRequest? cleanup;
     bool handedOff = false;
     try {
-      final prepared = await prepareConnection(profile);
+      if (profile != null &&
+          intent != _ConnectIntent.temporary &&
+          profile.id.isNotEmpty) {
+        final HostProfile latest;
+        try {
+          final found = (await hostStore.read())
+              .where((host) => host.id == profile!.id)
+              .firstOrNull;
+          if (!active()) return;
+          if (found == null) {
+            message('主机「${profile.name}」已被删除或已移除。');
+            _refreshHostSummaries();
+            return;
+          }
+          latest = found;
+        } catch (e) {
+          message('无法读取主机配置：${userFacingError(e)}');
+          return;
+        }
+        profile = latest;
+      }
+      final prepared = await prepareConnection(
+        profile,
+        allowSave: intent != _ConnectIntent.temporary,
+      );
       if (prepared == null) return;
-      final (request, savedIdentityId) = prepared;
+      final (request, savedIdentityId, savedProfile) = prepared;
+      final sessionProfile = intent == _ConnectIntent.temporary
+          ? null
+          : (savedProfile ?? profile);
       cleanup = request;
       if (!active()) return;
       final store = hostStore is ConnectionProxyStore
@@ -558,14 +615,16 @@ class _WorkspaceState extends State<Workspace>
             identityId: '',
             trustKey: endpointKey(request.host, request.port),
             via: const [],
-            hostId: '',
+            hostId: sessionProfile?.id ?? '',
           ),
         );
       } else {
+        final currentProfile = profile;
         final allHosts = await hostStore.read();
         if (!active()) return;
         final target =
-            allHosts.where((h) => h.id == profile.id).firstOrNull ?? profile;
+            allHosts.where((h) => h.id == currentProfile.id).firstOrNull ??
+            currentProfile;
         final route = buildRoute(target, {for (final h in allHosts) h.id: h});
         for (final hop in route) {
           hops.add(
@@ -742,7 +801,7 @@ class _WorkspaceState extends State<Workspace>
                 savedIdentityId,
                 currentId!,
                 identity.fingerprint,
-                environment: profile?.environment ?? const [],
+                environment: sessionProfile?.environment ?? const [],
               );
             }
             final authentication = native.authenticate(
@@ -826,7 +885,7 @@ class _WorkspaceState extends State<Workspace>
         connectedUsername,
         hops.last.hostId,
         terminal,
-        profile: profile,
+        profile: sessionProfile,
       );
       _bindInputRouting(session);
       final replacedTab = replace == null ? null : _tabForSession(replace.id);
@@ -857,11 +916,12 @@ class _WorkspaceState extends State<Workspace>
       });
       if (replace != null && replacedTab != null) {
         await replace.terminal.close();
+        discardFilePaneState(replace.id);
         WidgetsBinding.instance.addPostFrameCallback(
           (_) => replace.terminal.dispose(),
         );
       }
-      if (profile != null) _applyStartup(session, profile);
+      if (sessionProfile != null) _applyStartup(session, sessionProfile);
       _scheduleLayoutSave();
       handedOff = true;
       activeOperationId = null;
@@ -1351,9 +1411,24 @@ class _WorkspaceState extends State<Workspace>
       final profile = await store.syncSettings();
       final review = await store.syncConflicts();
       if (!mounted) return;
+      final old = _syncProfile;
+      final conflicts = review?.items.length ?? 0;
+      final changed =
+          old == null ||
+          old.configured != profile.configured ||
+          old.owner != profile.owner ||
+          old.repository != profile.repository ||
+          old.branch != profile.branch ||
+          old.tokenSaved != profile.tokenSaved ||
+          old.initialized != profile.initialized ||
+          old.recoveryConfirmed != profile.recoveryConfirmed ||
+          old.pending != profile.pending ||
+          old.revision != profile.revision ||
+          conflicts != _syncConflicts;
+      if (!changed) return;
       setState(() {
         _syncProfile = profile;
-        _syncConflicts = review?.items.length ?? 0;
+        _syncConflicts = conflicts;
       });
     } catch (_) {
       // The sync dialog reports configuration errors when opened.
@@ -1373,13 +1448,18 @@ class _WorkspaceState extends State<Workspace>
     try {
       final store = hostStore as SyncStore;
       final profile = await store.syncSettings();
-      if (!profile.configured ||
-          !profile.initialized ||
-          !profile.tokenSaved ||
-          profile.pending) {
+      final before = await store.syncConflicts();
+      final status = summarizeSyncStatus(
+        profile,
+        before?.items.length ?? 0,
+      );
+      if (!status.canAutoSync) {
+        unawaited(_refreshSyncStatus());
         return;
       }
       await store.runSync();
+      if (!mounted) return;
+      await _refreshHostState();
       if (!mounted) return;
       final review = await store.syncConflicts();
       if (review != null && review.items.isNotEmpty && mounted) {
@@ -1452,6 +1532,7 @@ class _WorkspaceState extends State<Workspace>
   }
 
   void _terminalEnded(String id) {
+    if (_broadcastSessions.remove(id)) _pruneBroadcastState();
     if (mounted) setState(() {});
   }
 
@@ -1578,6 +1659,7 @@ class _WorkspaceState extends State<Workspace>
     _scheduleLayoutSave();
     if (session != null) {
       await session.terminal.close();
+      discardFilePaneState(session.id);
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => session.terminal.dispose(),
       );
@@ -1921,6 +2003,7 @@ class _WorkspaceState extends State<Workspace>
   );
 
   void _scheduleLayoutSave() {
+    _pruneBroadcastState();
     _layoutSaveTimer?.cancel();
     _layoutSaveTimer = Timer(
       const Duration(milliseconds: 500),
@@ -2052,16 +2135,67 @@ class _WorkspaceState extends State<Workspace>
       if (!mounted) return;
       final favorites = hosts.where((host) => host.favorite).toList()
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-      if (favorites.length == _favoriteHosts.length &&
-          favorites.every(
-            (host) => _favoriteHosts.any((h) => h.id == host.id),
-          )) {
-        return;
+      var same = favorites.length == _favoriteHosts.length;
+      if (same) {
+        for (var i = 0; i < favorites.length; i++) {
+          if (jsonEncode(favorites[i].toJson()) !=
+              jsonEncode(_favoriteHosts[i].toJson())) {
+            same = false;
+            break;
+          }
+        }
       }
+      if (same) return;
       setState(() => _favoriteHosts = favorites);
     } catch (_) {
       // Favorites are a shortcut; the host list still reports its own errors.
     }
+  }
+
+  Future<void> _loadHomeHosts() async {
+    try {
+      final hosts = await hostStore.read();
+      if (!mounted) return;
+      setState(() {
+        _homeHosts = hosts;
+        _homeHostsLoading = false;
+        _homeHostsError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _homeHostsLoading = false;
+        _homeHostsError = userFacingError(e);
+      });
+    }
+  }
+
+  void _refreshHostSummaries() {
+    unawaited(_loadFavorites());
+    unawaited(_loadHomeHosts());
+    unawaited(_refreshTrayHosts());
+  }
+
+  Future<void> _refreshHostState({bool reloadPanel = true}) async {
+    if (!mounted) return;
+    setState(() => identitiesEpoch++);
+    if (reloadPanel) {
+      final panel = hostPanelKey.currentState;
+      if (panel != null && !panel.saving) await panel.load(silent: true);
+    }
+    if (!mounted) return;
+    await Future.wait([_loadFavorites(), _loadHomeHosts(), _refreshTrayHosts()]);
+    unawaited(_refreshSyncStatus());
+  }
+
+  Future<void> _refreshExternalHosts() async {
+    if (!mounted) return;
+    final panel = hostPanelKey.currentState;
+    if (panel != null && !panel.saving && !panel.loading) {
+      await panel.load(silent: true);
+      return;
+    }
+    _refreshHostSummaries();
   }
 
   void _shortcutsChanged() {
@@ -2417,19 +2551,41 @@ class _WorkspaceState extends State<Workspace>
     _scheduleLayoutSave();
   }
 
+  BroadcastScope _effectiveBroadcastScope(_Session source) {
+    if (broadcastScope == BroadcastScope.off ||
+        !source.connected ||
+        !_broadcastSessions.contains(source.id)) {
+      return BroadcastScope.off;
+    }
+    if (broadcastScope == BroadcastScope.tab) {
+      final tab = _tabForSession(source.id);
+      if (tab == null || tab.id != _broadcastTabId) {
+        return BroadcastScope.off;
+      }
+    }
+    return broadcastScope;
+  }
+
   List<TerminalSession> _broadcastTargetsFor(_Session source) {
-    if (broadcastScope == BroadcastScope.off) return const [];
-    final tab = _tabForSession(source.id);
-    if (tab == null) return const [];
+    final scope = _effectiveBroadcastScope(source);
+    if (scope == BroadcastScope.off) return const [];
+    final tab = scope == BroadcastScope.tab ? _tabForSession(source.id) : null;
+    if (scope == BroadcastScope.tab && tab == null) return const [];
+    final connected = {
+      for (final session in sessions)
+        if (session.connected) session.id,
+    };
+    final candidates = scope == BroadcastScope.tab
+        ? sessionIdsOrdered(tab!.root)
+              .where(_broadcastSessions.contains)
+              .toList()
+        : _broadcastSessions.toList();
     final ids = broadcastTargetIds(
       sourceId: source.id,
-      scope: broadcastScope,
-      tabSessionIds: sessionIdsOrdered(tab.root),
-      allSessionIds: sessions.map((session) => session.id),
-      connectedSessionIds: {
-        for (final session in sessions)
-          if (session.connected) session.id,
-      },
+      scope: scope,
+      tabSessionIds: candidates,
+      allSessionIds: candidates,
+      connectedSessionIds: connected,
     );
     final byId = {for (final session in sessions) session.id: session};
     return [
@@ -2442,33 +2598,129 @@ class _WorkspaceState extends State<Workspace>
     session.terminal.broadcastTargets = () => _broadcastTargetsFor(session);
   }
 
-  Future<void> _setBroadcastScope(BroadcastScope scope) async {
-    if (scope == broadcastScope) return;
-    if (scope == BroadcastScope.all) {
-      final count = sessions.where((session) => session.connected).length;
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('向所有已连接会话广播输入？'),
-          content: Text(
-            '键盘输入将同时写入 $count 个已连接终端（包含当前终端）。'
-            '请确认没有正在执行的敏感命令。可随时从终端工具栏关闭广播。',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('开始广播'),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
+  void _clearBroadcastState() {
+    broadcastScope = BroadcastScope.off;
+    _broadcastTabId = null;
+    _broadcastSessions.clear();
+  }
+
+  void _pruneBroadcastState() {
+    if (broadcastScope == BroadcastScope.off) return;
+    if (tabs.isEmpty || sessions.isEmpty) {
+      _clearBroadcastState();
+      return;
     }
-    setState(() => broadcastScope = scope);
+    final connected = {
+      for (final session in sessions)
+        if (session.connected) session.id,
+    };
+    if (broadcastScope == BroadcastScope.tab) {
+      final tab = tabs
+          .where((tab) => tab.id == _broadcastTabId)
+          .firstOrNull;
+      if (tab == null) {
+        _clearBroadcastState();
+        return;
+      }
+      final inTab = sessionIds(tab.root);
+      final alive = _broadcastSessions
+          .where((id) => inTab.contains(id) && connected.contains(id))
+          .toSet();
+      _broadcastSessions
+        ..clear()
+        ..addAll(alive);
+    } else {
+      final alive = _broadcastSessions.where(connected.contains).toSet();
+      _broadcastSessions
+        ..clear()
+        ..addAll(alive);
+    }
+    if (_broadcastSessions.length < 2) _clearBroadcastState();
+  }
+
+  Future<void> _setBroadcastScope(
+    BroadcastScope scope, {
+    String? tabId,
+  }) async {
+    if (scope == BroadcastScope.off) {
+      if (broadcastScope == BroadcastScope.off) return;
+      setState(_clearBroadcastState);
+      return;
+    }
+    if (scope == BroadcastScope.tab) {
+      final targetTabId = tabId ??
+          (_activeTabIndex >= 0 ? tabs[selected].id : null);
+      final tab = tabs
+          .where((item) => item.id == targetTabId)
+          .firstOrNull;
+      if (tab == null) return;
+      final connected = sessionIdsOrdered(tab.root)
+          .where((id) => _sessionById(id)?.connected == true)
+          .toSet();
+      if (connected.length < 2) {
+        message('当前标签没有其他已连接会话可广播。');
+        return;
+      }
+      if (broadcastScope == BroadcastScope.tab &&
+          _broadcastTabId == tab.id &&
+          connected.length == _broadcastSessions.length &&
+          connected.every(_broadcastSessions.contains)) {
+        return;
+      }
+      setState(() {
+        broadcastScope = BroadcastScope.tab;
+        _broadcastTabId = tab.id;
+        _broadcastSessions
+          ..clear()
+          ..addAll(connected);
+      });
+      return;
+    }
+    if (scope != BroadcastScope.all) return;
+    if (broadcastScope == BroadcastScope.all) return;
+    final connected = sessions.where((session) => session.connected).toList();
+    if (connected.length < 2) {
+      message('没有其他已连接的会话可广播。');
+      return;
+    }
+    final total = connected.length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('向全部 $total 台已连接会话广播输入？'),
+        content: Text(
+          '键盘输入将同时写入共 $total 台已连接会话（含当前）。'
+          '新连接、重连或新拆分窗格需重新开启广播。'
+          '请确认没有正在执行的敏感命令，可随时从工具栏或紧凑栏直接停止广播。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('开始广播'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final activeIds = sessions
+        .where((session) => session.connected)
+        .map((session) => session.id)
+        .toSet();
+    if (activeIds.length < 2) {
+      message('已连接的会话不足，未开启广播。');
+      return;
+    }
+    setState(() {
+      broadcastScope = BroadcastScope.all;
+      _broadcastTabId = null;
+      _broadcastSessions
+        ..clear()
+        ..addAll(activeIds);
+    });
   }
 
   Future<void> _splitSession(String targetSessionId, Axis axis) =>
@@ -2879,6 +3131,7 @@ class _WorkspaceState extends State<Workspace>
   Future<void> _disposeSessions(Iterable<_Session> doomed) async {
     for (final session in doomed) {
       await session.terminal.close();
+      discardFilePaneState(session.id);
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => session.terminal.dispose(),
       );
@@ -3048,8 +3301,7 @@ class _WorkspaceState extends State<Workspace>
             builder: (_) => SyncDialog(store: hostStore as SyncStore),
           );
           if (!mounted) return;
-          setState(() => identitiesEpoch++);
-          await hostPanelKey.currentState?.load();
+          await _refreshHostState();
         }
       case 'proxy':
         if (hostStore is ConnectionProxyStore) {
@@ -3067,7 +3319,7 @@ class _WorkspaceState extends State<Workspace>
             barrierDismissible: false,
             builder: (_) => VaultSettings(store: hostStore as VaultMaintenance),
           );
-          if (mounted) await hostPanelKey.currentState?.load();
+          if (mounted) await _refreshHostState();
         }
       case 'known':
         await showKnownHosts();
@@ -3081,7 +3333,7 @@ class _WorkspaceState extends State<Workspace>
       case 'update':
         await _checkUpdates();
       case 'temporary':
-        await connect();
+        await connect(null, null, _ConnectIntent.temporary);
       case 'local-terminal':
         await openLocalTerminal();
       case 'lock':
@@ -3326,6 +3578,99 @@ class _WorkspaceState extends State<Workspace>
     ],
   );
 
+  Future<void> _openSyncDialog() async {
+    if (hostStore is! SyncStore) return;
+    final store = hostStore as SyncStore;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => SyncDialog(store: store),
+    );
+    if (mounted) await _refreshHostState();
+  }
+
+  IconData _syncStatusIcon(SyncStatusSummary status) => switch (status.state) {
+    SyncAvailability.conflicts => Icons.priority_high,
+    SyncAvailability.pending => Icons.cloud_sync_outlined,
+    SyncAvailability.ready => Icons.cloud_done_outlined,
+    _ => Icons.cloud_off_outlined,
+  };
+
+  Widget _syncStatusButton() {
+    final status = summarizeSyncStatus(_syncProfile, _syncConflicts);
+    final error = status.state == SyncAvailability.conflicts;
+    return IconButton(
+      tooltip: status.tooltip,
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      icon: Icon(
+        _syncStatusIcon(status),
+        size: 18,
+        color: error ? Theme.of(context).colorScheme.error : null,
+      ),
+      onPressed: _openSyncDialog,
+    );
+  }
+
+  Widget _sessionOverflowMenu() {
+    final status = summarizeSyncStatus(_syncProfile, _syncConflicts);
+    final syncError = status.state == SyncAvailability.conflicts;
+    return PopupMenuButton<String>(
+      key: const ValueKey('session-overflow-menu'),
+      tooltip: '更多入口',
+      padding: EdgeInsets.zero,
+      onSelected: (value) {
+        if (value == 'sync') {
+          unawaited(_openSyncDialog());
+          return;
+        }
+        final host = _favoriteHosts.where((h) => h.id == value).firstOrNull;
+        if (host != null) unawaited(connect(host));
+      },
+      itemBuilder: (_) => [
+        for (final host in _favoriteHosts)
+          PopupMenuItem(
+            value: host.id,
+            child: Row(
+              children: [
+                const Icon(Icons.star, size: 14),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(host.name, overflow: TextOverflow.ellipsis),
+                ),
+              ],
+            ),
+          ),
+        if (_favoriteHosts.isNotEmpty && _syncProfile?.configured == true)
+          const PopupMenuDivider(),
+        if (_syncProfile?.configured == true)
+          PopupMenuItem(
+            value: 'sync',
+            child: Row(
+              children: [
+                Icon(
+                  _syncStatusIcon(status),
+                  size: 16,
+                  color: syncError
+                      ? Theme.of(context).colorScheme.error
+                      : null,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(status.label, overflow: TextOverflow.ellipsis),
+                ),
+              ],
+            ),
+          ),
+      ],
+      child: const SizedBox(
+        width: 34,
+        height: 34,
+        child: Icon(Icons.more_horiz, size: 19),
+      ),
+    );
+  }
+
   Widget _collapsedSidebar() => Container(
     width: 48,
     decoration: BoxDecoration(
@@ -3453,7 +3798,7 @@ class _WorkspaceState extends State<Workspace>
                     )
                   : HostsPage(
                       key: hostPanelKey,
-                      onChanged: () => unawaited(_loadFavorites()),
+                      onChanged: _refreshHostSummaries,
                       store: hostStore,
                       embedded: true,
                       onConnect: (profile) {
@@ -3518,6 +3863,13 @@ class _WorkspaceState extends State<Workspace>
     final active = _sessionById(tab.activeSessionId);
     final isSelected = selected == index;
     final scheme = Theme.of(context).colorScheme;
+    final stateLabel = active == null
+        ? '无会话'
+        : active.connected
+        ? '已连接'
+        : connecting
+        ? '连接中'
+        : '已断开，可重新连接';
     final draggable = MouseRegion(
       cursor: SystemMouseCursors.grab,
       child: Draggable<String>(
@@ -3572,7 +3924,7 @@ class _WorkspaceState extends State<Workspace>
             child: Tooltip(
               message:
                   '${active?.username ?? ''}@${active?.host ?? ''}\n'
-                  '拖动标签到窗格边缘分屏；双击重命名；右键或长按更多',
+                  '$stateLabel\n拖动标签到窗格边缘分屏；双击重命名；右键或长按更多',
               child: Container(
                 constraints: BoxConstraints(maxWidth: wide ? 150 : 120),
                 padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -3580,19 +3932,28 @@ class _WorkspaceState extends State<Workspace>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.circle,
-                      size: 6,
-                      color: active?.connected == true
-                          ? scheme.primary
-                          : Colors.grey,
-                    ),
+                    if (active?.connected == true)
+                      Icon(Icons.circle, size: 6, color: scheme.primary)
+                    else
+                      Icon(
+                        Icons.link_off,
+                        size: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
                         _tabTitle(tab),
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: isSelected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: isSelected
+                              ? scheme.onSurface
+                              : scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                     if (count > 1) ...[
@@ -3635,35 +3996,53 @@ class _WorkspaceState extends State<Workspace>
               ? scheme.primaryContainer
               : Colors.transparent,
           borderRadius: BorderRadius.circular(6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              ReorderableDragStartListener(
-                index: index,
-                child: Tooltip(
-                  message: '拖动排序',
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: Icon(
-                      Icons.drag_indicator,
-                      size: 14,
-                      color: scheme.onSurfaceVariant,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ReorderableDragStartListener(
+                    index: index,
+                    child: Tooltip(
+                      message: '拖动排序',
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: Icon(
+                          Icons.drag_indicator,
+                          size: 14,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                  draggable,
+                  IconButton(
+                    tooltip: '关闭标签',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: BoxConstraints.tightFor(
+                      width: wide ? 28 : 40,
+                      height: wide ? 28 : 38,
+                    ),
+                    icon: const Icon(Icons.close, size: 14),
+                    onPressed: () => closeTab(tab),
+                  ),
+                ],
+              ),
+              if (isSelected)
+                Positioned(
+                  left: 8,
+                  right: 8,
+                  top: 0,
+                  height: 2,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      borderRadius: BorderRadius.circular(1),
                     ),
                   ),
                 ),
-              ),
-              draggable,
-              IconButton(
-                tooltip: '关闭标签',
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: BoxConstraints.tightFor(
-                  width: wide ? 28 : 40,
-                  height: wide ? 28 : 38,
-                ),
-                icon: const Icon(Icons.close, size: 14),
-                onPressed: () => closeTab(tab),
-              ),
             ],
           ),
         ),
@@ -3682,7 +4061,10 @@ class _WorkspaceState extends State<Workspace>
         ? hostStore as ForwardRuleStore
         : null,
     broadcastScope: broadcastScope,
-    onBroadcastChanged: _setBroadcastScope,
+    broadcastSessions: {..._broadcastSessions},
+    broadcastTabId: _broadcastTabId,
+    onBroadcastChanged: (scope) =>
+        unawaited(_setBroadcastScope(scope, tabId: tab.id)),
     onShortcut: _handleShortcut,
     onReconnect: _reconnectById,
     onActivate: (sessionId) {
@@ -3785,162 +4167,290 @@ class _WorkspaceState extends State<Workspace>
     _emptyTabDragging = false;
   }
 
-  Widget sessionBar(bool wide) => SizedBox(
-    key: const ValueKey('session-bar'),
-    height: pluginSettings.compactTabs
-        ? (wide ? (Platform.isWindows ? 32 : 30) : 38)
-        : (wide ? 36 : 44),
-    child: Row(
-      children: [
-        if (Platform.isMacOS && !focusMode && (sidebarCollapsed || !wide))
-          SizedBox(width: sidebarCollapsed && wide ? 32 : 76),
-        if (!wide)
-          IconButton(
-            tooltip: '主机管理',
-            icon: const Icon(Icons.menu, size: 20),
-            onPressed: () => scaffoldKey.currentState?.openDrawer(),
-          ),
-        Expanded(
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: _tabStripDown,
-            onPointerMove: _tabStripMove,
-            onPointerUp: _tabStripUp,
-            onPointerCancel: _tabStripCancel,
-            child: tabs.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 14),
-                    child: Text('工作区', style: TextStyle(fontSize: 12)),
-                  )
-                : ReorderableListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    buildDefaultDragHandles: false,
-                    itemCount: tabs.length,
-                    onReorderItem: _reorderTab,
-                    itemBuilder: (context, index) =>
-                        _tabItem(tabs[index], index, wide),
-                  ),
-          ),
-        ),
-        const TransferStatusButton(),
-        if (_favoriteHosts.isNotEmpty && pluginSettings.showFavoritesBar)
-          _favoriteMenu(),
-        if (_syncProfile?.configured == true)
-          IconButton(
-            tooltip: _syncConflicts > 0
-                ? '同步冲突：$_syncConflicts 项'
-                : _syncProfile!.pending
-                ? '待处理同步'
-                : 'GitHub 同步已就绪',
-            padding: EdgeInsets.zero,
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              _syncConflicts > 0
-                  ? Icons.priority_high
-                  : _syncProfile!.pending
-                  ? Icons.cloud_sync_outlined
-                  : Icons.cloud_done_outlined,
-              size: 18,
-              color: _syncConflicts > 0
-                  ? Theme.of(context).colorScheme.error
-                  : null,
-            ),
-            onPressed: () async {
-              if (hostStore is! SyncStore) return;
-              final store = hostStore as SyncStore;
-              await showDialog<void>(
-                context: context,
-                barrierDismissible: false,
-                builder: (_) => SyncDialog(store: store),
-              );
-              await _refreshSyncStatus();
-            },
-          ),
-        IconButton(
-          tooltip: '新建连接',
-          padding: EdgeInsets.zero,
-          visualDensity: VisualDensity.compact,
-          icon: const Icon(Icons.add, size: 19),
-          onPressed: connecting ? null : connect,
-        ),
-        if (Platform.isWindows) ...[
-          const DragToMoveArea(child: SizedBox(width: 24)),
-          _WindowCaptionControls(
-            onClose: () => unawaited(_confirmWindowClose()),
-          ),
-        ],
-      ],
-    ),
-  );
-  Widget emptyState() => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.all(28),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 580),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+  Widget sessionBar(bool wide) => LayoutBuilder(
+    builder: (context, constraints) {
+      final tight = constraints.maxWidth < 430;
+      final showFavorites =
+          _favoriteHosts.isNotEmpty && pluginSettings.showFavoritesBar;
+      final showSync = _syncProfile?.configured == true;
+      return SizedBox(
+        key: const ValueKey('session-bar'),
+        height: pluginSettings.compactTabs
+            ? (wide ? (Platform.isWindows ? 32 : 30) : 38)
+            : (wide ? 36 : 44),
+        child: Row(
           children: [
-            Container(
-              padding: const EdgeInsets.all(22),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primaryContainer
-                    .withValues(alpha: .4),
-                borderRadius: BorderRadius.circular(24),
+            if (Platform.isMacOS && !focusMode && (sidebarCollapsed || !wide))
+              SizedBox(width: sidebarCollapsed && wide ? 32 : 76),
+            if (!wide)
+              IconButton(
+                tooltip: '主机管理',
+                icon: const Icon(Icons.menu, size: 20),
+                onPressed: () => scaffoldKey.currentState?.openDrawer(),
               ),
-              child: Icon(
-                Icons.terminal_rounded,
-                size: 40,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-            ),
-            const SizedBox(height: 28),
-            const Text(
-              '你的服务器，触手可及。',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -.8,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              '打开终端、浏览文件。\n从一条安全的 SSH 连接开始。',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 15,
-                height: 1.8,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+            Expanded(
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: _tabStripDown,
+                onPointerMove: _tabStripMove,
+                onPointerUp: _tabStripUp,
+                onPointerCancel: _tabStripCancel,
+                child: tabs.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 14),
+                        child: Text('工作区', style: TextStyle(fontSize: 12)),
+                      )
+                    : ReorderableListView.builder(
+                        scrollDirection: Axis.horizontal,
+                        buildDefaultDragHandles: false,
+                        itemCount: tabs.length,
+                        onReorderItem: _reorderTab,
+                        itemBuilder: (context, index) =>
+                            _tabItem(tabs[index], index, wide),
+                      ),
               ),
             ),
-            const SizedBox(height: 28),
-            FilledButton.icon(
+            const TransferStatusButton(),
+            if (tight) ...[
+              if (showFavorites || showSync) _sessionOverflowMenu(),
+            ] else ...[
+              if (showFavorites) _favoriteMenu(),
+              if (showSync) _syncStatusButton(),
+            ],
+            IconButton(
+              tooltip: '新建连接',
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.add, size: 19),
               onPressed: connecting ? null : connect,
-              icon: const Icon(Icons.add),
-              label: const Text('连接服务器'),
             ),
-            const SizedBox(height: 40),
-            const Wrap(
-              spacing: 22,
-              runSpacing: 12,
-              alignment: WrapAlignment.center,
-              children: [
-                _Feature(Icons.fingerprint, '指纹验证'),
-                _Feature(Icons.key_outlined, '密码 / 私钥'),
-                _Feature(Icons.folder_outlined, 'SFTP 文件传输'),
-              ],
-            ),
-            const SizedBox(height: 32),
-            const Text(
-              '密码与私钥加密保存在本地保险库。\n双击左侧主机即可连接。',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, height: 1.7, color: Colors.grey),
-            ),
+            if (Platform.isWindows) ...[
+              const DragToMoveArea(child: SizedBox(width: 24)),
+              _WindowCaptionControls(
+                onClose: () => unawaited(_confirmWindowClose()),
+              ),
+            ],
           ],
         ),
-      ),
-    ),
+      );
+    },
   );
+  Future<void> _homeImport(bool config) async {
+    final panel = hostPanelKey.currentState;
+    if (panel == null) {
+      scaffoldKey.currentState?.openDrawer();
+      message('已打开主机列表，请使用顶部导入按钮');
+      return;
+    }
+    if (config) {
+      await panel.importConfig();
+    } else {
+      await panel.importCsv();
+    }
+    _refreshHostSummaries();
+  }
+
+  Widget emptyState() {
+    if (_homeHostsLoading && _homeHosts.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_homeHostsError != null && _homeHosts.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.error_outline, size: 40),
+              const SizedBox(height: 12),
+              const Text(
+                '无法读取主机配置',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _homeHostsError!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: () {
+                  setState(() {
+                    _homeHostsLoading = true;
+                    _homeHostsError = null;
+                  });
+                  unawaited(_loadHomeHosts());
+                },
+                child: const Text('重试'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final sortedHosts = [..._homeHosts]
+      ..sort((a, b) {
+        final favorite = (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0);
+        return favorite != 0
+            ? favorite
+            : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+    final homeHosts = sortedHosts.take(6).toList();
+    final desktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+    final narrow = MediaQuery.sizeOf(context).width < 760;
+    void temporary() => unawaited(connect(null, null, _ConnectIntent.temporary));
+    final actions = <Widget>[
+      FilledButton.icon(
+        onPressed: connecting ? null : connect,
+        icon: const Icon(Icons.add),
+        label: const Text('新建 SSH 连接'),
+      ),
+      if (homeHosts.isNotEmpty && narrow)
+        OutlinedButton.icon(
+          onPressed: connecting
+              ? null
+              : () => scaffoldKey.currentState?.openDrawer(),
+          icon: const Icon(Icons.dns_outlined),
+          label: const Text('选择已有主机'),
+        ),
+      OutlinedButton.icon(
+        onPressed: connecting ? null : temporary,
+        icon: const Icon(Icons.bolt),
+        label: const Text('临时连接'),
+      ),
+      if (desktop)
+        OutlinedButton.icon(
+          onPressed: connecting ? null : openLocalTerminal,
+          icon: const Icon(Icons.computer),
+          label: const Text('本地终端'),
+        ),
+    ];
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.terminal_rounded,
+                size: 38,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                _homeHosts.isEmpty ? '连接你的第一台服务器' : '连接到主机',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _homeHosts.isEmpty
+                    ? '保存主机后会显示在这里；也可以直接新建临时连接。'
+                    : '选择已保存的主机，或新建一个连接。',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: actions,
+              ),
+              if (homeHosts.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: Column(
+                    children: [
+                      for (final host in homeHosts)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Material(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(10),
+                            child: ListTile(
+                              dense: true,
+                              minTileHeight: 42,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              leading: Icon(
+                                host.favorite
+                                    ? Icons.star_rounded
+                                    : Icons.dns_outlined,
+                                size: 18,
+                                color: host.favorite
+                                    ? Theme.of(context).colorScheme.primary
+                                    : null,
+                              ),
+                              title: Text(
+                                host.name,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                              subtitle: Text(
+                                '${host.username}@${host.host}'
+                                '${host.port == 22 ? '' : ':${host.port}'}',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              trailing: IconButton(
+                                tooltip: '连接 ${host.name}',
+                                icon: const Icon(Icons.play_arrow_rounded),
+                                onPressed: connecting ? null : () => connect(host),
+                              ),
+                              onTap: connecting ? null : () => connect(host),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              if (_homeHosts.isEmpty) ...[
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => _homeImport(false),
+                      icon: const Icon(Icons.upload_file_outlined, size: 16),
+                      label: const Text('导入主机'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _homeImport(true),
+                      icon: const Icon(Icons.file_open_outlined, size: 16),
+                      label: const Text('导入 OpenSSH'),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 16),
+              const Text(
+                '密码与私钥加密保存在本地保险库。',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 760;
@@ -4166,21 +4676,6 @@ class _WindowCaptionControlsState extends State<_WindowCaptionControls>
   );
 }
 
-class _Feature extends StatelessWidget {
-  final IconData icon;
-  final String text;
-  const _Feature(this.icon, this.text);
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Icon(icon, size: 17, color: Theme.of(context).colorScheme.primary),
-      const SizedBox(width: 7),
-      Text(text, style: const TextStyle(fontSize: 12)),
-    ],
-  );
-}
-
 class _TabView extends StatefulWidget {
   final WorkspaceTab tab;
   final List<_Session> sessions;
@@ -4189,6 +4684,8 @@ class _TabView extends StatefulWidget {
   final CommandHistory? history;
   final bool active;
   final BroadcastScope broadcastScope;
+  final Set<String> broadcastSessions;
+  final String? broadcastTabId;
   final ValueChanged<BroadcastScope> onBroadcastChanged;
   final void Function(String action, int? index)? onShortcut;
   final ValueChanged<String> onReconnect;
@@ -4213,6 +4710,8 @@ class _TabView extends StatefulWidget {
     this.history,
     required this.active,
     required this.broadcastScope,
+    required this.broadcastSessions,
+    required this.broadcastTabId,
     required this.onBroadcastChanged,
     this.onShortcut,
     required this.onReconnect,
@@ -4230,6 +4729,7 @@ class _TabView extends StatefulWidget {
 
 class _TabViewState extends State<_TabView> {
   bool files = false, openedFiles = false;
+  bool _compactFilesLayout = false;
   double filePaneWidth = 340;
   final _filesKeys = <String, GlobalKey<FilesPaneState>>{};
   _Session? _byId(String id) =>
@@ -4238,9 +4738,12 @@ class _TabViewState extends State<_TabView> {
   GlobalKey<FilesPaneState> _filesKey(String id) =>
       _filesKeys.putIfAbsent(id, GlobalKey<FilesPaneState>.new);
 
+  bool _hasSftpCapability(_Session session) =>
+      !session.terminal.isLocal && session.connected;
+
   void _openFilesAt(String sessionId, String path) {
     final target = _byId(sessionId);
-    if (target == null || target.terminal.isLocal) return;
+    if (target == null || !_hasSftpCapability(target)) return;
     if (widget.tab.activeSessionId != sessionId) {
       widget.onActivate(sessionId);
     }
@@ -4249,25 +4752,56 @@ class _TabViewState extends State<_TabView> {
       openedFiles = true;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _filesKeys[sessionId]?.currentState?.showDirectory(path);
+      if (mounted) _filesKeys[sessionId]?.currentState?.showDirectory(path);
     });
   }
 
-  void _openFiles({bool open = true}) {
-    final sessionId = widget.tab.activeSessionId;
-    final cwd = _byId(sessionId)?.terminal.currentDirectory;
+  void _openFilesFor(String sessionId, {bool open = true}) {
+    final target = _byId(sessionId);
+    if (target == null || !_hasSftpCapability(target)) return;
+    if (widget.tab.activeSessionId != sessionId) {
+      widget.onActivate(sessionId);
+    }
+    final cwd = target.terminal.currentDirectory;
     final wasOpened = openedFiles;
     setState(() {
       files = open;
       openedFiles = true;
     });
+    if (open && _compactFilesLayout) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     if (!open || !wasOpened || cwd == null || cwd.isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final state = _filesKeys[sessionId]?.currentState;
       if (state != null && state.listing?.path != cwd) {
         state.showDirectory(cwd);
       }
     });
+  }
+
+  void _toggleFilesFor(String sessionId) {
+    _openFilesFor(sessionId, open: !files);
+  }
+
+  void _openForwardingFor(String sessionId) {
+    final target = _byId(sessionId);
+    if (target == null || !_hasSftpCapability(target)) return;
+    final forwarding = SessionForwardingStore(
+      connectionId: target.id,
+      hostId: target.hostId,
+      rules: widget.ruleStore,
+    );
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ForwardingDialog(
+        store: forwarding,
+        hostId: target.hostId.isEmpty ? null : target.hostId,
+        hostName: target.host,
+      ),
+    );
   }
 
   void _fileRailAction(String action, String sessionId) {
@@ -4336,33 +4870,10 @@ class _TabViewState extends State<_TabView> {
         _byId(widget.tab.activeSessionId) ??
         _byId(firstSession(widget.tab.root) ?? '');
     if (active == null) return const SizedBox.shrink();
-    final forwarding = SessionForwardingStore(
-      connectionId: active.id,
-      hostId: active.hostId,
-      rules: widget.ruleStore,
-    );
-    final openForwarding = !active.terminal.isLocal && active.connected
-        ? () {
-            showDialog<void>(
-              context: context,
-              barrierDismissible: false,
-              builder: (_) => ForwardingDialog(
-                store: forwarding,
-                hostId: active.hostId.isEmpty ? null : active.hostId,
-                hostName: active.host,
-              ),
-            );
-          }
-        : null;
-    final toggleFiles = active.terminal.isLocal
-        ? null
-        : () => _openFiles(open: !files);
-    final openFiles = active.terminal.isLocal
-        ? null
-        : () => _openFiles(open: true);
     return LayoutBuilder(
       builder: (context, size) {
         final split = size.maxWidth >= 850;
+        _compactFilesLayout = !split;
         final panes = _PaneTree(
           node: widget.tab.root,
           tab: widget.tab,
@@ -4371,6 +4882,8 @@ class _TabViewState extends State<_TabView> {
           history: widget.history,
           active: widget.active,
           broadcastScope: widget.broadcastScope,
+          broadcastSessions: widget.broadcastSessions,
+          broadcastTabId: widget.broadcastTabId,
           onBroadcastChanged: widget.onBroadcastChanged,
           onShortcut: widget.onShortcut,
           onReconnect: widget.onReconnect,
@@ -4379,23 +4892,24 @@ class _TabViewState extends State<_TabView> {
           onSplitBack: widget.onSplitBack,
           onClosePane: widget.onClosePane,
           onDropTab: widget.onDropTab,
-          onOpenFiles: openFiles,
+          onOpenFiles: _openFilesFor,
           onOpenDirectoryAt: _openFilesAt,
-          onToggleFiles: toggleFiles,
-          onOpenForwarding: openForwarding,
+          onToggleFiles: _toggleFilesFor,
+          onOpenForwarding: _openForwardingFor,
           filesOpen: files,
           onLayoutChanged: () {
             if (mounted) setState(() {});
           },
           onLayoutCommitted: widget.onLayoutCommitted,
         );
-        if (widget.focusMode) return panes;
+        if (widget.focusMode && !files) return panes;
         final filesPane = ValueListenableBuilder<String?>(
           valueListenable: active.terminal.currentDirectoryNotifier,
           builder: (context, cwd, _) => FilesPane(
             key: _filesKey(active.id),
             connectionId: active.id,
             hostId: active.hostId,
+            endpointKey: '${active.host}:${active.username}',
             dropActive: widget.active && files && active.connected,
             followedPath: cwd,
             onCollapse: () => setState(() => files = false),
@@ -4434,6 +4948,8 @@ class _PaneTree extends StatelessWidget {
   final CommandHistory? history;
   final bool active;
   final BroadcastScope broadcastScope;
+  final Set<String> broadcastSessions;
+  final String? broadcastTabId;
   final ValueChanged<BroadcastScope> onBroadcastChanged;
   final void Function(String action, int? index)? onShortcut;
   final ValueChanged<String> onReconnect;
@@ -4447,10 +4963,10 @@ class _PaneTree extends StatelessWidget {
     SplitEdge edge,
   )
   onDropTab;
-  final VoidCallback? onOpenFiles;
+  final ValueChanged<String>? onOpenFiles;
   final void Function(String sessionId, String path)? onOpenDirectoryAt;
-  final VoidCallback? onToggleFiles;
-  final VoidCallback? onOpenForwarding;
+  final ValueChanged<String>? onToggleFiles;
+  final ValueChanged<String>? onOpenForwarding;
   final bool filesOpen;
   final VoidCallback onLayoutChanged;
   final VoidCallback onLayoutCommitted;
@@ -4462,6 +4978,8 @@ class _PaneTree extends StatelessWidget {
     this.history,
     required this.active,
     required this.broadcastScope,
+    required this.broadcastSessions,
+    required this.broadcastTabId,
     required this.onBroadcastChanged,
     this.onShortcut,
     required this.onReconnect,
@@ -4482,45 +5000,73 @@ class _PaneTree extends StatelessWidget {
   _Session? _byId(String id) =>
       sessions.where((session) => session.id == id).firstOrNull;
 
+  BroadcastScope _broadcastScopeFor(_Session session) {
+    if (broadcastScope == BroadcastScope.off ||
+        !session.connected ||
+        !broadcastSessions.contains(session.id)) {
+      return BroadcastScope.off;
+    }
+    if (broadcastScope == BroadcastScope.tab && broadcastTabId != tab.id) {
+      return BroadcastScope.off;
+    }
+    return broadcastScope;
+  }
+
   Widget _leaf(String sessionId) {
     final session = _byId(sessionId);
     if (session == null) return const SizedBox.shrink();
     final count = sessionIds(tab.root).length;
+    final scope = _broadcastScopeFor(session);
+    final connected = {
+      for (final item in sessions)
+        if (item.connected) item.id,
+    };
+    final candidates = scope == BroadcastScope.tab
+        ? sessionIdsOrdered(tab.root)
+              .where(broadcastSessions.contains)
+              .toList()
+        : broadcastSessions.toList();
     final targetIds = broadcastTargetIds(
       sourceId: session.id,
-      scope: broadcastScope,
-      tabSessionIds: sessionIdsOrdered(tab.root),
-      allSessionIds: sessions.map((item) => item.id),
-      connectedSessionIds: {
-        for (final item in sessions)
-          if (item.connected) item.id,
-      },
+      scope: scope,
+      tabSessionIds: candidates,
+      allSessionIds: candidates,
+      connectedSessionIds: connected,
     );
     final byId = {for (final item in sessions) item.id: item};
     final targets = [
       for (final id in targetIds)
         if (byId[id] != null) byId[id]!.terminal,
     ];
+    final canSftp = !session.terminal.isLocal && session.connected;
     final pane = TerminalPane(
       key: ValueKey(session.id),
       session: session.terminal,
       snippets: snippets,
       history: history,
       active: active && tab.activeSessionId == session.id,
-      broadcastScope: broadcastScope,
-      broadcastTargetCount: targets.length,
+      broadcastScope: scope,
+      broadcastSessionCount: scope == BroadcastScope.off
+          ? 0
+          : targets.length + 1,
       paneDragData: paneDragData(session.id),
       hostTags: session.profile?.tags ?? const [],
       onBroadcastChanged: onBroadcastChanged,
       onShortcut: onShortcut,
       onReconnect: () => onReconnect(session.id),
-      onOpenFiles: onOpenFiles,
-      onOpenDirectory: onOpenDirectoryAt == null
-          ? null
-          : (path) => onOpenDirectoryAt!(session.id, path),
-      onToggleFiles: onToggleFiles,
-      onOpenForwarding: onOpenForwarding,
-      filesOpen: filesOpen,
+      onOpenFiles: canSftp && onOpenFiles != null
+          ? () => onOpenFiles!(session.id)
+          : null,
+      onOpenDirectory: canSftp && onOpenDirectoryAt != null
+          ? (path) => onOpenDirectoryAt!(session.id, path)
+          : null,
+      onToggleFiles: canSftp && onToggleFiles != null
+          ? () => onToggleFiles!(session.id)
+          : null,
+      onOpenForwarding: canSftp && onOpenForwarding != null
+          ? () => onOpenForwarding!(session.id)
+          : null,
+      filesOpen: filesOpen && tab.activeSessionId == session.id,
       onActivate: () => onActivate(session.id),
       onSplitHorizontal: () => onSplit(session.id, Axis.horizontal),
       onSplitVertical: () => onSplit(session.id, Axis.vertical),
@@ -4568,6 +5114,8 @@ class _PaneTree extends StatelessWidget {
             history: history,
             active: active,
             broadcastScope: broadcastScope,
+            broadcastSessions: broadcastSessions,
+            broadcastTabId: broadcastTabId,
             onBroadcastChanged: onBroadcastChanged,
             onShortcut: onShortcut,
             onReconnect: onReconnect,
@@ -4577,6 +5125,7 @@ class _PaneTree extends StatelessWidget {
             onClosePane: onClosePane,
             onDropTab: onDropTab,
             onOpenFiles: onOpenFiles,
+            onOpenDirectoryAt: onOpenDirectoryAt,
             onToggleFiles: onToggleFiles,
             onOpenForwarding: onOpenForwarding,
             filesOpen: filesOpen,
@@ -4594,6 +5143,8 @@ class _PaneTree extends StatelessWidget {
             history: history,
             active: active,
             broadcastScope: broadcastScope,
+            broadcastSessions: broadcastSessions,
+            broadcastTabId: broadcastTabId,
             onBroadcastChanged: onBroadcastChanged,
             onShortcut: onShortcut,
             onReconnect: onReconnect,
@@ -4603,6 +5154,7 @@ class _PaneTree extends StatelessWidget {
             onClosePane: onClosePane,
             onDropTab: onDropTab,
             onOpenFiles: onOpenFiles,
+            onOpenDirectoryAt: onOpenDirectoryAt,
             onToggleFiles: onToggleFiles,
             onOpenForwarding: onOpenForwarding,
             filesOpen: filesOpen,

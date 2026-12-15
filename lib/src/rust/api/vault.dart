@@ -55,6 +55,46 @@ Future<void> vaultWrite({
   json: json,
 );
 
+/// Updates only favorite flags on the latest host rows in one transaction.
+Future<void> vaultSetHostFavorite({
+  required String token,
+  required List<String> ids,
+  required bool favorite,
+}) => RustLib.instance.api.crateApiVaultVaultSetHostFavorite(
+  token: token,
+  ids: ids,
+  favorite: favorite,
+);
+
+/// Updates only the wiki field of an existing host; deleted targets never reappear.
+Future<void> vaultSetHostWiki({
+  required String token,
+  required String id,
+  required String wiki,
+}) => RustLib.instance.api.crateApiVaultVaultSetHostWiki(
+  token: token,
+  id: id,
+  wiki: wiki,
+);
+
+/// Deletes only the requested IDs, rejecting routes that still depend on them.
+Future<void> vaultDeleteHosts({
+  required String token,
+  required List<String> ids,
+}) =>
+    RustLib.instance.api.crateApiVaultVaultDeleteHosts(token: token, ids: ids);
+
+/// Whole-list replacement for imports and bulk edits, guarded by the snapshot read.
+Future<void> vaultWriteHostsChecked({
+  required String token,
+  required String expectedHostsJson,
+  required String hostsJson,
+}) => RustLib.instance.api.crateApiVaultVaultWriteHostsChecked(
+  token: token,
+  expectedHostsJson: expectedHostsJson,
+  hostsJson: hostsJson,
+);
+
 /// One transaction, idempotent, never replaces previously imported/edited data.
 Future<void> vaultImportLegacy({
   required String token,
@@ -165,6 +205,17 @@ Future<String> vaultRenameFolder({
   token: token,
   path: path,
   name: name,
+);
+
+/// Moves a folder subtree under another visible folder atomically.
+Future<String> vaultMoveFolder({
+  required String token,
+  required String source,
+  required String target,
+}) => RustLib.instance.api.crateApiVaultVaultMoveFolder(
+  token: token,
+  source: source,
+  target: target,
 );
 
 Future<void> vaultChangePassword({

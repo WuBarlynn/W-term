@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/pinned_commands.dart';
 import 'package:wterm/app/plugins.dart';
 import 'package:wterm/app/terminal_session.dart';
+import 'package:wterm/app/workspace_layout.dart';
 import 'package:wterm/features/terminal_pane.dart';
 import 'package:xterm/xterm.dart';
 
@@ -125,6 +126,43 @@ void main() {
     expect(find.byTooltip('格式化选中 JSON'), findsOneWidget);
     expect(find.byTooltip('查询选中 IP 归属'), findsNothing);
     expect(find.byTooltip('固定选中命令'), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('compact toolbar shows broadcast count and direct stop', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final session = _LiveSession();
+    BroadcastScope? changed;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TerminalPane(
+            session: session,
+            active: true,
+            onActivate: () {},
+            broadcastScope: BroadcastScope.tab,
+            broadcastSessionCount: 2,
+            onBroadcastChanged: (value) => changed = value,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining('广播共 2 台'), findsOneWidget);
+    expect(find.byTooltip('停止广播'), findsOneWidget);
+    await tester.tap(find.byTooltip('停止广播'));
+    await tester.pump();
+    expect(changed, BroadcastScope.off);
+    await tester.tap(find.byTooltip('广播输入'));
+    await tester.pumpAndSettle();
+    expect(find.text('当前输入目标：共 2 台，含当前'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(seconds: 2));
   });

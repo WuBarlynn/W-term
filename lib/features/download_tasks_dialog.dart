@@ -6,16 +6,22 @@ import '../app/transfer_cancel.dart';
 class DownloadTasksDialog extends StatelessWidget {
   final DownloadBatch batch;
   final bool allowRetry;
+  final bool Function()? canRetry;
   const DownloadTasksDialog({
     super.key,
     required this.batch,
     this.allowRetry = false,
+    this.canRetry,
   });
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: batch,
+    listenable: Listenable.merge([batch, downloadQueue]),
     builder: (context, _) {
+      final canRetryNow =
+          (canRetry?.call() ?? allowRetry) &&
+          !batch.active &&
+          batch.failedIndices.isNotEmpty;
       final completed = batch.count(DownloadState.completed);
       final failed = batch.count(DownloadState.failed);
       final waiting = batch.count(DownloadState.waiting);
@@ -108,10 +114,10 @@ class DownloadTasksDialog extends StatelessWidget {
           ),
         ),
         actions: [
-          if (allowRetry)
+          if (canRetryNow)
             TextButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('重试失败项'),
+              child: Text('重试失败项（${batch.failedIndices.length}）'),
             ),
           if (batch.active)
             TextButton(

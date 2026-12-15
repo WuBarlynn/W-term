@@ -9,6 +9,18 @@ void main() {
     expect(parsePromptDirectory(r'user@host ~/my repo$'), isNull);
     expect(parsePromptDirectory(r'alice@web:/var/my repo$'), '/var/my repo');
   });
+  test('parses standalone home prompts conservatively', () {
+    expect(parsePromptDirectory(r'~/project$'), '~/project');
+    expect(parsePromptDirectory(r'~$'), '~');
+    expect(parsePromptDirectory(r'[~/project]$'), '~/project');
+    expect(parsePromptDirectory(r'error ~/project$'), isNull);
+    expect(parsePromptDirectory(r'build ok$'), isNull);
+    expect(parsePromptDirectory('first line\n~/project\$'), isNull);
+    expect(
+      resolvePromptDirectory('~/project', home: '/home/alice'),
+      '/home/alice/project',
+    );
+  });
   test('parses bracketed prompts and rejects command lines', () {
     expect(parsePromptDirectory(r'[alice@web ~/src]$'), '~/src');
     expect(parsePromptDirectory('[root@web /etc]#'), '/etc');

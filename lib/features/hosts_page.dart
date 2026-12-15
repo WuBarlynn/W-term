@@ -53,11 +53,13 @@ class HostsPageState extends State<HostsPage> {
     load();
   }
 
-  Future<void> load() async {
-    setState(() {
-      loading = true;
-      error = null;
-    });
+  Future<void> load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        loading = true;
+        error = null;
+      });
+    }
     try {
       final result = await widget.store.read();
       final store = widget.store;
@@ -68,15 +70,125 @@ class HostsPageState extends State<HostsPage> {
         setState(() {
           hosts = result;
           folders = savedFolders;
+          error = null;
+          _pruneSelection();
         });
         widget.onChanged?.call();
       }
     } catch (e) {
       if (mounted) setState(() => error = '无法读取主机配置：${userFacingError(e)}');
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && loading) setState(() => loading = false);
     }
   }
+
+  void _showSaveError(Object e) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('保存失败：${userFacingError(e)}')));
+  }
+
+  Future<bool> _mutateHosts(
+    Future<void> Function(HostMutationStore store) atomic,
+    List<HostProfile> Function(List<HostProfile> latest) change,
+  ) async {
+    setState(() => saving = true);
+    try {
+      final store = widget.store;
+      if (store is HostMutationStore) {
+        await atomic(store as HostMutationStore);
+        await load(silent: true);
+      } else {
+        final latest = await store.read();
+        final next = change(latest);
+        if (!identical(next, latest)) await store.write(next);
+        if (mounted) {
+          setState(() {
+            hosts = next;
+            _pruneSelection();
+          });
+          widget.onChanged?.call();
+        }
+      }
+      return true;
+    } catch (e) {
+      _showSaveError(e);
+      return false;
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<bool> _writeHostsChecked(
+    List<HostProfile> Function(List<HostProfile> latest) change,
+  ) async {
+    setState(() => saving = true);
+    try {
+      final store = widget.store;
+      final latest = await store.read();
+      final next = change(latest);
+      if (store is HostMutationStore) {
+        await (store as HostMutationStore).writeHostsChecked(
+          expected: latest,
+          next: next,
+        );
+        await load(silent: true);
+      } else {
+        await store.write(next);
+        if (mounted) {
+          setState(() {
+            hosts = next;
+            _pruneSelection();
+          });
+          widget.onChanged?.call();
+        }
+      }
+      return true;
+    } catch (e) {
+      _showSaveError(e);
+      return false;
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<bool> _setHostFavorite(Set<String> ids, bool favorite) =>
+      _mutateHosts(
+        (store) => store.setHostFavorite(ids, favorite),
+        (latest) => [
+          for (final host in latest)
+            ids.contains(host.id) ? host.withFavorite(favorite) : host,
+        ],
+      );
+
+  Future<bool> _setHostWiki(String id, String value) => _mutateHosts(
+    (store) => store.setHostWiki(id, value),
+    (latest) {
+      final index = latest.indexWhere((host) => host.id == id);
+      if (index < 0) throw StateError('主机不存在或已被删除，请刷新后重试');
+      return [
+        ...latest.sublist(0, index),
+        latest[index].withWiki(value),
+        ...latest.sublist(index + 1),
+      ];
+    },
+  );
+
+  Future<bool> _deleteHosts(Set<String> ids) => _mutateHosts(
+    (store) => store.deleteHosts(ids),
+    (latest) {
+      final remaining = latest
+          .where((host) => !ids.contains(host.id))
+          .toList();
+      if (remaining.any(
+        (host) => host.jumpHostIds.any(ids.contains),
+      )) {
+        throw StateError('有主机以被删除的主机为跳板，请先修改这些主机的路线');
+      }
+      return remaining;
+    },
+  );
 
   Future<void> importCsv() async {
     final bundle = await showDialog<HostImportBundle>(
@@ -121,8 +233,11 @@ class HostsPageState extends State<HostsPage> {
       }
       return;
     }
-    await persist([...hosts, ...bundle.hosts]);
-    if (mounted) {
+    final store = widget.store;
+    final ok = store is HostMutationStore
+        ? await _writeHostsChecked((latest) => [...latest, ...bundle.hosts])
+        : await persist([...hosts, ...bundle.hosts]);
+    if (ok && mounted) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('已导入 ${bundle.hosts.length} 台主机')));
@@ -168,28 +283,24 @@ class HostsPageState extends State<HostsPage> {
       setState(() => error = '服务器 Wiki 不能超过 64 KiB');
       return;
     }
-    await persist(
-      hosts
-          .map((item) => item.id == host.id ? item.withWiki(value) : item)
-          .toList(),
-    );
+    await _setHostWiki(host.id, value);
   }
 
-  Future<void> persist(List<HostProfile> next) async {
+  Future<bool> persist(List<HostProfile> next) async {
     setState(() => saving = true);
     try {
       await widget.store.write(next);
       if (mounted) {
         setState(() {
           hosts = next;
+          _pruneSelection();
         });
+        widget.onChanged?.call();
       }
+      return true;
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('保存失败：${userFacingError(e)}')));
-      }
+      _showSaveError(e);
+      return false;
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -238,9 +349,12 @@ class HostsPageState extends State<HostsPage> {
     );
     if (result == null || !mounted) return;
     if (widget.store is IdentityStore) {
-      await load();
+      await load(silent: true);
     } else {
-      await persist([...hosts.where((h) => h.id != result.id), result]);
+      await _writeHostsChecked((latest) {
+        final next = [...latest.where((h) => h.id != result.id), result];
+        return next;
+      });
     }
   }
 
@@ -302,7 +416,7 @@ class HostsPageState extends State<HostsPage> {
       ),
     );
     if (approved == true && mounted) {
-      await persist(hosts.where((h) => h.id != profile.id).toList());
+      await _deleteHosts({profile.id});
     }
   }
 
@@ -512,17 +626,85 @@ class HostsPageState extends State<HostsPage> {
     if (matches.isNotEmpty && mounted) selectHost(matches.first);
   }
 
+  List<HostProfile> _visibleHosts() =>
+      hosts
+          .where((h) => h.matches(query) && (!favorites || h.favorite))
+          .toList()
+        ..sort((a, b) {
+          final f = (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0);
+          return f != 0 ? f : a.name.compareTo(b.name);
+        });
+
+  List<String> _visibleHostOrder() {
+    final visible = _visibleHosts();
+    final paths = <String>{};
+    for (final path in {...folders, ...hosts.map((h) => h.group)}) {
+      if (path.isEmpty) {
+        paths.add('');
+        continue;
+      }
+      final parts = path.split('/');
+      for (var i = 1; i <= parts.length; i++) {
+        paths.add(parts.take(i).join('/'));
+      }
+    }
+    final all = paths.toList()..sort();
+    final filtered = query.isNotEmpty || favorites;
+    bool within(String group, String path) =>
+        group == path || (path.isNotEmpty && group.startsWith('$path/'));
+    final order = <String>[];
+    void node(String path) {
+      final matches = visible.where((h) => within(h.group, path)).toList();
+      if (filtered && matches.isEmpty) return;
+      final open = !collapsed.contains(path) || filtered;
+      if (!open) return;
+      order.addAll(
+        matches.where((h) => h.group == path).map((h) => h.id),
+      );
+      if (path.isEmpty) return;
+      for (final child in all.where(
+        (p) =>
+            p.startsWith('$path/') &&
+            !p.substring(path.length + 1).contains('/'),
+      )) {
+        node(child);
+      }
+    }
+
+    for (final root in all.where((p) => !p.contains('/'))) {
+      node(root);
+    }
+    return order;
+  }
+
+  void _pruneSelection() {
+    final visible = _visibleHostOrder().toSet();
+    selectedIds.removeWhere((id) => !visible.contains(id));
+    if (anchorHostId != null && !visible.contains(anchorHostId)) {
+      anchorHostId = null;
+    }
+    if (selectedHostId != null && !visible.contains(selectedHostId)) {
+      selectedHostId = null;
+    }
+  }
+
   void selectHost(HostProfile h) {
     final keyboard = HardwareKeyboard.instance;
+    final order = _visibleHostOrder();
     setState(() {
       selectedHostId = h.id;
       if (keyboard.isShiftPressed && anchorHostId != null) {
-        final anchor = hosts.indexWhere((item) => item.id == anchorHostId);
-        final target = hosts.indexWhere((item) => item.id == h.id);
+        final anchor = order.indexOf(anchorHostId!);
+        final target = order.indexOf(h.id);
         if (anchor >= 0 && target >= 0) {
           final start = anchor < target ? anchor : target;
           final end = anchor < target ? target : anchor;
-          selectedIds.addAll(hosts.sublist(start, end + 1).map((i) => i.id));
+          selectedIds.addAll(order.sublist(start, end + 1));
+        } else {
+          selectedIds
+            ..clear()
+            ..add(h.id);
+          anchorHostId = h.id;
         }
       } else if (keyboard.isMetaPressed || keyboard.isControlPressed) {
         if (!selectedIds.remove(h.id)) selectedIds.add(h.id);
@@ -539,10 +721,8 @@ class HostsPageState extends State<HostsPage> {
   Future<void> batchFavorite(bool value) async {
     final ids = Set<String>.of(selectedIds);
     if (ids.isEmpty) return;
-    await persist(
-      hosts.map((h) => ids.contains(h.id) ? h.withFavorite(value) : h).toList(),
-    );
-    if (mounted) setState(selectedIds.clear);
+    final ok = await _setHostFavorite(ids, value);
+    if (ok && mounted) setState(selectedIds.clear);
   }
 
   Future<void> batchDelete() async {
@@ -566,8 +746,8 @@ class HostsPageState extends State<HostsPage> {
       ),
     );
     if (ok != true || !mounted) return;
-    await persist(hosts.where((h) => !ids.contains(h.id)).toList());
-    if (mounted) setState(selectedIds.clear);
+    final deleted = await _deleteHosts(ids);
+    if (deleted && mounted) setState(selectedIds.clear);
   }
 
   void connectHost(HostProfile h) {
@@ -709,11 +889,7 @@ class HostsPageState extends State<HostsPage> {
               if (v == 'connect') {
                 connectHost(h);
               } else if (v == 'favorite') {
-                persist(
-                  hosts
-                      .map((p) => p.id == h.id ? h.toggleFavorite() : p)
-                      .toList(),
-                );
+                unawaited(_setHostFavorite({h.id}, !h.favorite));
               } else if (v == 'edit') {
                 edit(h);
               } else if (v == 'wiki') {
@@ -749,21 +925,58 @@ class HostsPageState extends State<HostsPage> {
 
   bool _canMoveFolder(String source, String target) {
     if (source.isEmpty || target.isEmpty || source == target) return false;
-    return !source.startsWith('$target/');
+    return !target.startsWith('$source/');
   }
+
+  bool _folderExists(String path) => {
+    ...folders,
+    ...hosts.map((host) => host.group),
+  }.any((folder) => folder == path || folder.startsWith('$path/'));
 
   Future<void> moveFolder(String source, String target) async {
     final store = widget.store;
     if (store is! FolderTreeStore || store is! FolderStore) return;
     if (!_canMoveFolder(source, target) || saving) return;
+    if (!_folderExists(source)) {
+      setState(() => error = '源文件夹不存在，请刷新列表');
+      return;
+    }
+    if (!_folderExists(target)) {
+      setState(() => error = '目标文件夹不存在，请刷新列表');
+      return;
+    }
     final leaf = source.split('/').last;
     final destination = '$target/$leaf';
-    if (folders.contains(destination)) {
+    if ({
+      ...folders,
+      ...hosts.map((host) => host.group),
+    }.any((path) => path == destination || path.startsWith('$destination/'))) {
       setState(() => error = '目标文件夹已存在「$leaf」');
       return;
     }
     setState(() => saving = true);
     try {
+      if (store is FolderMoveStore) {
+        final destination = await (store as FolderMoveStore).moveFolder(
+          source,
+          target,
+        );
+        unawaited(
+          folderIcons.renamePrefix(source, destination).catchError((Object _) {}),
+        );
+        final nextCollapsed = collapsed
+            .map(
+              (value) => value == source || value.startsWith('$source/')
+                  ? '$destination${value.substring(source.length)}'
+                  : value,
+            )
+            .toSet();
+        collapsed
+          ..clear()
+          ..addAll(nextCollapsed);
+        await load(silent: true);
+        return;
+      }
       final nextFolders = [
         for (final value in folders)
           value == source || value.startsWith('$source/')
@@ -947,6 +1160,7 @@ class HostsPageState extends State<HostsPage> {
             ),
             onTap: () => setState(() {
               if (!collapsed.remove(path)) collapsed.add(path);
+              _pruneSelection();
             }),
           ),
         ),
@@ -974,14 +1188,7 @@ class HostsPageState extends State<HostsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final visible =
-        hosts
-            .where((h) => h.matches(query) && (!favorites || h.favorite))
-            .toList()
-          ..sort((a, b) {
-            final f = (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0);
-            return f != 0 ? f : a.name.compareTo(b.name);
-          });
+    final visible = _visibleHosts();
     final groups = {...folders, ...hosts.map((h) => h.group)}.toList()..sort();
     final ready = !loading && !saving && error == null;
     final body = Column(
@@ -1035,7 +1242,10 @@ class HostsPageState extends State<HostsPage> {
               contentPadding: EdgeInsets.symmetric(vertical: 8),
             ),
             style: const TextStyle(fontSize: 11.5),
-            onChanged: (v) => setState(() => query = v),
+            onChanged: (v) => setState(() {
+              query = v;
+              _pruneSelection();
+            }),
           ),
         ),
         Padding(
@@ -1047,7 +1257,10 @@ class HostsPageState extends State<HostsPage> {
                 visualDensity: VisualDensity.compact,
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 selected: favorites,
-                onSelected: (v) => setState(() => favorites = v),
+                onSelected: (v) => setState(() {
+                  favorites = v;
+                  _pruneSelection();
+                }),
               ),
               const Spacer(),
               Text(
@@ -1059,21 +1272,31 @@ class HostsPageState extends State<HostsPage> {
         ),
         if (selectedIds.length > 1)
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            padding: const EdgeInsets.fromLTRB(12, 0, 4, 2),
             child: Row(
               children: [
-                Text(
-                  '已选 ${selectedIds.length} 台',
-                  style: const TextStyle(fontSize: 11),
+                Expanded(
+                  child: Text(
+                    '已选 ${selectedIds.length} 台',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11),
+                  ),
                 ),
-                const Spacer(),
                 if (widget.onBatchConnect != null)
                   TextButton(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(40, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: ready
                         ? () {
-                            final selected = hosts
-                                .where((host) => selectedIds.contains(host.id))
-                                .toList();
+                            final byId = {for (final h in hosts) h.id: h};
+                            final selected = [
+                              for (final id in _visibleHostOrder())
+                                if (selectedIds.contains(id) && byId[id] != null)
+                                  byId[id]!,
+                            ];
                             if (selected.isEmpty) return;
                             widget.onBatchConnect!(selected);
                             setState(selectedIds.clear);
@@ -1081,20 +1304,44 @@ class HostsPageState extends State<HostsPage> {
                         : null,
                     child: const Text('连接'),
                   ),
-                TextButton(
-                  onPressed: ready ? () => batchFavorite(true) : null,
-                  child: const Text('收藏'),
-                ),
-                TextButton(
-                  onPressed: ready ? () => batchFavorite(false) : null,
-                  child: const Text('取消收藏'),
-                ),
-                TextButton(
-                  onPressed: ready ? batchDelete : null,
-                  child: const Text('删除'),
+                PopupMenuButton<String>(
+                  tooltip: '更多批量操作',
+                  enabled: ready,
+                  padding: EdgeInsets.zero,
+                  onSelected: (value) {
+                    if (value == 'favorite') {
+                      unawaited(batchFavorite(true));
+                    } else if (value == 'unfavorite') {
+                      unawaited(batchFavorite(false));
+                    } else if (value == 'delete') {
+                      unawaited(batchDelete());
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'favorite', child: Text('收藏所选')),
+                    PopupMenuItem(value: 'unfavorite', child: Text('取消收藏所选')),
+                    PopupMenuItem(value: 'delete', child: Text('删除所选')),
+                  ],
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.more_horiz, size: 16),
+                        SizedBox(width: 2),
+                        Text('更多', style: TextStyle(fontSize: 11)),
+                      ],
+                    ),
+                  ),
                 ),
                 IconButton(
                   tooltip: '清除选择',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 28,
+                    height: 28,
+                  ),
                   icon: const Icon(Icons.close, size: 16),
                   onPressed: () => setState(selectedIds.clear),
                 ),

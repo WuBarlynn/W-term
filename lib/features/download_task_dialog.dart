@@ -49,7 +49,7 @@ class DownloadTaskDialog extends StatelessWidget {
       actions: [
         if (task.active)
           TextButton(
-            onPressed: () => cancelActiveTransfers(),
+            onPressed: () => cancelActiveTransfers(singleDownload: true),
             child: const Text('停止下载'),
           ),
         if (!task.active && allowRetry)

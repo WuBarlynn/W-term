@@ -45,6 +45,7 @@ Future<void> pruneStalePreviewFiles({
           name.startsWith('wterm-pdf-') ||
           name.startsWith('wterm-batch-') ||
           name.startsWith('wterm-download-') ||
+          name.startsWith('wterm-upload-') ||
           name.startsWith('wterm-zmodem-') ||
           name.startsWith('wterm-share-') ||
           name.startsWith('wterm-terminal-') ||

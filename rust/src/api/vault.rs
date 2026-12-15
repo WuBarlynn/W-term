@@ -472,6 +472,104 @@ fn imported(db: &Connection) -> Result<bool> {
         .optional()?
         .is_some())
 }
+/// Updates only favorite flags on the latest host rows in one transaction.
+pub fn vault_set_host_favorite(token: String, ids: Vec<String>, favorite: bool) -> Result<()> {
+    ensure!(!ids.is_empty(), "请选择主机");
+    ensure!(ids.len() <= 10000, "主机数量过多");
+    let ids: HashSet<String> = ids.into_iter().collect();
+    with_vault(&token, |db| {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut hosts: Vec<Host> = serde_json::from_str(&read_record(&tx, "hosts")?)?;
+        let mut changed = false;
+        for host in &mut hosts {
+            if ids.contains(&host.id) && host.favorite != favorite {
+                host.favorite = favorite;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        let json = serde_json::to_string(&hosts)?;
+        validate("hosts", &json)?;
+        validate_references(&tx, &hosts)?;
+        validate_host_routes(&hosts)?;
+        put_record(&tx, "hosts", &json)?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+/// Updates only the wiki field of an existing host; deleted targets never reappear.
+pub fn vault_set_host_wiki(token: String, id: String, wiki: String) -> Result<()> {
+    ensure!(!id.is_empty(), "缺少主机 ID");
+    ensure!(
+        wiki.len() <= 64 * 1024 && !wiki.contains('\0'),
+        "服务器 Wiki 过大或包含控制字符"
+    );
+    with_vault(&token, |db| {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut hosts: Vec<Host> = serde_json::from_str(&read_record(&tx, "hosts")?)?;
+        let host = hosts
+            .iter_mut()
+            .find(|host| host.id == id)
+            .context("主机不存在或已被删除，请刷新后重试")?;
+        host.wiki = wiki;
+        let json = serde_json::to_string(&hosts)?;
+        validate("hosts", &json)?;
+        validate_references(&tx, &hosts)?;
+        validate_host_routes(&hosts)?;
+        put_record(&tx, "hosts", &json)?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+/// Deletes only the requested IDs, rejecting routes that still depend on them.
+pub fn vault_delete_hosts(token: String, ids: Vec<String>) -> Result<()> {
+    ensure!(!ids.is_empty(), "请选择主机");
+    ensure!(ids.len() <= 10000, "主机数量过多");
+    let ids: HashSet<String> = ids.into_iter().collect();
+    with_vault(&token, |db| {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut hosts: Vec<Host> = serde_json::from_str(&read_record(&tx, "hosts")?)?;
+        let before = hosts.len();
+        hosts.retain(|host| !ids.contains(&host.id));
+        if hosts.len() == before {
+            return Ok(());
+        }
+        validate_host_routes(&hosts)
+            .context("有主机以被删除的主机为跳板，请先修改这些主机的路线")?;
+        let json = serde_json::to_string(&hosts)?;
+        validate("hosts", &json)?;
+        validate_references(&tx, &hosts)?;
+        put_record(&tx, "hosts", &json)?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+/// Whole-list replacement for imports and bulk edits, guarded by the snapshot read.
+pub fn vault_write_hosts_checked(
+    token: String,
+    expected_hosts_json: String,
+    hosts_json: String,
+) -> Result<()> {
+    validate("hosts", &expected_hosts_json)?;
+    validate("hosts", &hosts_json)?;
+    let expected: serde_json::Value = serde_json::from_str(&expected_hosts_json)?;
+    let hosts: Vec<Host> = serde_json::from_str(&hosts_json)?;
+    with_vault(&token, |db| {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: serde_json::Value = serde_json::from_str(&read_record(&tx, "hosts")?)?;
+        ensure!(
+            current == expected,
+            "主机配置已被其他操作修改，请刷新后重试"
+        );
+        validate_references(&tx, &hosts)?;
+        validate_host_routes(&hosts)?;
+        put_record(&tx, "hosts", &hosts_json)?;
+        tx.commit()?;
+        Ok(())
+    })
+}
 /// One transaction, idempotent, never replaces previously imported/edited data.
 pub fn vault_import_legacy(token: String, hosts_json: String, folders_json: String) -> Result<()> {
     validate("hosts", &hosts_json)?;
@@ -952,6 +1050,65 @@ pub fn vault_rename_folder(token: String, path: String, name: String) -> Result<
         put_record(&tx, "hosts", &serde_json::to_string(&hosts)?)?;
         tx.commit()?;
         Ok(destination.clone())
+    })
+}
+
+/// Moves a folder subtree under another visible folder atomically.
+pub fn vault_move_folder(token: String, source: String, target: String) -> Result<String> {
+    ensure!(!source.is_empty() && !target.is_empty(), "目标文件夹无效");
+    ensure!(
+        source != target && !target.starts_with(&format!("{source}/")),
+        "不能将文件夹移动到自身或其子文件夹"
+    );
+    let leaf = source
+        .rsplit('/')
+        .next()
+        .context("文件夹路径无效")?
+        .to_string();
+    let destination = format!("{target}/{leaf}");
+    ensure!(destination.len() <= 4096, "文件夹路径过长");
+    with_vault(&token, |db| {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut hosts: Vec<Host> = serde_json::from_str(&read_record(&tx, "hosts")?)?;
+        let mut folders: Vec<String> = serde_json::from_str(&read_record(&tx, "folders")?)?;
+        ensure!(
+            folders
+                .iter()
+                .chain(hosts.iter().map(|h| &h.group))
+                .any(|f| within_folder(f, &source)),
+            "文件夹不存在，请刷新列表"
+        );
+        ensure!(
+            folders
+                .iter()
+                .chain(hosts.iter().map(|h| &h.group))
+                .any(|f| within_folder(f, &target)),
+            "目标文件夹不存在，请刷新列表"
+        );
+        ensure!(
+            !folders
+                .iter()
+                .chain(hosts.iter().map(|h| &h.group))
+                .any(|f| within_folder(f, &destination)),
+            "目标文件夹已存在同名文件夹"
+        );
+        for folder in &mut folders {
+            if within_folder(folder, &source) {
+                *folder = format!("{}{}", destination, &folder[source.len()..]);
+            }
+        }
+        for host in &mut hosts {
+            if within_folder(&host.group, &source) {
+                host.group = format!("{}{}", destination, &host.group[source.len()..]);
+            }
+        }
+        if !folders.contains(&destination) {
+            folders.push(destination.clone());
+        }
+        put_record(&tx, "folders", &serde_json::to_string(&folders)?)?;
+        put_record(&tx, "hosts", &serde_json::to_string(&hosts)?)?;
+        tx.commit()?;
+        Ok(destination)
     })
 }
 
@@ -1783,6 +1940,114 @@ mod tests {
         assert_ne!(jump_a.id, "jump-a");
         assert_eq!(jump_b.jump_host_ids, vec![jump_a.id.clone()]);
         assert_eq!(target.jump_host_ids, vec![jump_b.id.clone()]);
+        vault_lock(token)?;
+        Ok(())
+    }
+    #[test]
+    fn host_mutations_preserve_external_rows_and_reject_stale_snapshots() -> Result<()> {
+        let _serial = SERIAL.lock().unwrap();
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mutations.db");
+        let password = "mutation fixture master password".to_string();
+        let token = vault_open(path.to_string_lossy().into(), password.clone(), true)?.token;
+        vault_import_legacy(token.clone(), "[]".into(), "[]".into())?;
+        let save = |json: &str| vault_save_host(token.clone(), json.into(), None);
+        save(
+            r#"{"id":"a","name":"Alpha","host":"a.example","username":"demo","port":22,"group":"Work/Sub","tags":[],"favorite":false,"wiki":"old wiki"}"#,
+        )?;
+        save(
+            r#"{"id":"b","name":"Beta","host":"b.example","username":"demo","port":22,"group":"Work","tags":["ops"],"favorite":false}"#,
+        )?;
+        let before = vault_read(token.clone(), "hosts".into())?;
+        // A second SQLCipher connection sees the same committed rows and adds a host.
+        let external = key_database(&path, &password)?;
+        let mut rows: Vec<serde_json::Value> = serde_json::from_str(&before)?;
+        rows.push(serde_json::json!({
+            "id": "external", "name": "External", "host": "ext.example",
+            "username": "demo", "port": 2222, "group": "Other",
+            "tags": [], "favorite": false
+        }));
+        put_record(&external, "hosts", &serde_json::to_string(&rows)?)?;
+        drop(external);
+        assert!(vault_write_hosts_checked(token.clone(), before.clone(), before.clone()).is_err());
+        assert_eq!(
+            serde_json::from_str::<Vec<Host>>(&vault_read(token.clone(), "hosts".into())?)?.len(),
+            3
+        );
+
+        vault_set_host_favorite(token.clone(), vec!["a".into(), "missing".into()], true)?;
+        let stored: Vec<Host> = serde_json::from_str(&vault_read(token.clone(), "hosts".into())?)?;
+        assert_eq!(stored.len(), 3);
+        assert!(stored.iter().any(|h| h.id == "external" && h.port == 2222));
+        let a = stored.iter().find(|h| h.id == "a").unwrap();
+        assert!(a.favorite);
+        assert_eq!(a.wiki, "old wiki");
+        assert_eq!(a.group, "Work/Sub");
+
+        vault_set_host_wiki(token.clone(), "a".into(), "new wiki".into())?;
+        let stored: Vec<Host> = serde_json::from_str(&vault_read(token.clone(), "hosts".into())?)?;
+        assert_eq!(stored.len(), 3);
+        let a = stored.iter().find(|h| h.id == "a").unwrap();
+        assert!(a.favorite);
+        assert_eq!(a.wiki, "new wiki");
+        assert_eq!(stored.iter().find(|h| h.id == "b").unwrap().tags, ["ops"]);
+        let oversized = "x".repeat(64 * 1024 + 1);
+        assert!(vault_set_host_wiki(token.clone(), "a".into(), oversized).is_err());
+        assert!(vault_set_host_wiki(token.clone(), "missing".into(), "nope".into()).is_err());
+        let unchanged = vault_read(token.clone(), "hosts".into())?;
+        assert_eq!(
+            serde_json::from_str::<Vec<Host>>(&unchanged)?
+                .iter()
+                .find(|h| h.id == "a")
+                .unwrap()
+                .wiki,
+            "new wiki"
+        );
+
+        save(
+            r#"{"id":"target","name":"Target","host":"t.example","username":"demo","port":22,"group":"Work","tags":[],"favorite":false,"jumpHostIds":["a"]}"#,
+        )?;
+        let linked = vault_read(token.clone(), "hosts".into())?;
+        assert!(vault_delete_hosts(token.clone(), vec!["a".into()]).is_err());
+        assert_eq!(vault_read(token.clone(), "hosts".into())?, linked);
+        vault_delete_hosts(token.clone(), vec!["target".into(), "a".into()])?;
+        let remaining: Vec<Host> =
+            serde_json::from_str(&vault_read(token.clone(), "hosts".into())?)?;
+        assert_eq!(
+            remaining.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+            vec!["b", "external"]
+        );
+
+        vault_write(
+            token.clone(),
+            "folders".into(),
+            r#"["Work","Work/Sub","Other"]"#.into(),
+        )?;
+        save(
+            r#"{"id":"moved","name":"Moved","host":"m.example","username":"demo","port":22,"group":"Work/Sub","tags":[],"favorite":false}"#,
+        )?;
+        assert!(vault_move_folder(token.clone(), "Work".into(), "Work/Sub".into()).is_err());
+        assert_eq!(
+            vault_move_folder(token.clone(), "Work".into(), "Other".into())?,
+            "Other/Work"
+        );
+        let moved: Vec<Host> = serde_json::from_str(&vault_read(token.clone(), "hosts".into())?)?;
+        assert_eq!(
+            moved.iter().find(|h| h.id == "moved").unwrap().group,
+            "Other/Work/Sub"
+        );
+        let mut folders: Vec<String> =
+            serde_json::from_str(&vault_read(token.clone(), "folders".into())?)?;
+        folders.sort();
+        assert_eq!(folders, ["Other", "Other/Work", "Other/Work/Sub"]);
+        let latest = vault_read(token.clone(), "hosts".into())?;
+        let mut next: Vec<serde_json::Value> = serde_json::from_str(&latest)?;
+        next.push(serde_json::json!({
+            "id": "imported", "name": "Imported", "host": "i.example",
+            "username": "demo", "port": 22, "group": "", "tags": [], "favorite": false
+        }));
+        vault_write_hosts_checked(token.clone(), latest, serde_json::to_string(&next)?)?;
+        assert!(vault_read(token.clone(), "hosts".into())?.contains("imported"));
         vault_lock(token)?;
         Ok(())
     }

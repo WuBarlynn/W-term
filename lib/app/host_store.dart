@@ -141,6 +141,17 @@ abstract interface class HostStore {
   Future<void> write(List<HostProfile> profiles);
 }
 
+/// Atomic server-side host updates that never rewrite unrelated rows.
+abstract interface class HostMutationStore {
+  Future<void> setHostFavorite(Set<String> ids, bool favorite);
+  Future<void> setHostWiki(String id, String wiki);
+  Future<void> deleteHosts(Set<String> ids);
+  Future<void> writeHostsChecked({
+    required List<HostProfile> expected,
+    required List<HostProfile> next,
+  });
+}
+
 /// Transitional device-local store. Credentials are deliberately absent from
 /// the schema; the future vault migration must explicitly import this version.
 abstract interface class FolderStore {

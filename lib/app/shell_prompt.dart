@@ -3,12 +3,17 @@
 /// bracketed prompts such as [user@host ~]$.
 String? parsePromptDirectory(String line) {
   final text = line.trimRight();
-  if (text.isEmpty) return null;
+  if (text.isEmpty || text.contains('\n') || text.contains('\r')) return null;
   final bracket = RegExp(r'^\[[^\]]*\s([~/][^\]]*)\][#$]\s*$').firstMatch(text);
   if (bracket != null) return bracket.group(1)!.trim();
+  final bracketHome = RegExp(r'^\[\s*(~(?:\/[^\]]*)?)\]\s*[#$]\s*$')
+      .firstMatch(text);
+  if (bracketHome != null) return bracketHome.group(1)!.trim();
   final userHost = RegExp(r'(?:^|\s)[^\s@]+@[^\s:]+:([^\n]+?)[#$]\s*$')
       .firstMatch(text);
   if (userHost != null) return userHost.group(1)!.trim();
+  final homeOnly = RegExp(r'^\s*(~(?:\/[^\r\n]*)?)[#$]\s*$').firstMatch(text);
+  if (homeOnly != null) return homeOnly.group(1)!.trim();
   return null;
 }
 

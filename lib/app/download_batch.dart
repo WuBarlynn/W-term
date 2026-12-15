@@ -53,6 +53,15 @@ class DownloadBatch extends ChangeNotifier {
       if (tasks[index].state == DownloadState.failed) index,
   ];
 
+  int get runningIndex =>
+      tasks.indexWhere((task) => task.state == DownloadState.running);
+
+  String? get stageLabel {
+    final index = runningIndex;
+    if (index < 0) return null;
+    return '第 ${index + 1}/${tasks.length} 项';
+  }
+
   /// Retry only failures, preserving completed, cancelled and skipped work.
   List<int> retryFailures() {
     if (active) return const [];
@@ -141,6 +150,7 @@ class DownloadQueue extends ChangeNotifier {
   bool running = false;
   String connectionId = '';
   String hostId = '';
+  String endpointKey = '';
 
   /// A retry crosses panes only when both panes point at the same saved host.
   /// Ad-hoc connections have no stable host identity, so they stay bound to
@@ -150,9 +160,15 @@ class DownloadQueue extends ChangeNotifier {
     required String connectionId,
     required String hostId,
     required bool busy,
+    String endpointKey = '',
   }) {
     if (busy || running || !identical(candidate, batch)) return false;
     if (candidate.failedIndices.isEmpty) return false;
+    if (this.endpointKey.isNotEmpty &&
+        endpointKey.isNotEmpty &&
+        this.endpointKey != endpointKey) {
+      return false;
+    }
     if (this.hostId.isNotEmpty && hostId.isNotEmpty) {
       return this.hostId == hostId;
     }
@@ -163,9 +179,11 @@ class DownloadQueue extends ChangeNotifier {
     DownloadBatch next, {
     String connectionId = '',
     String hostId = '',
+    String endpointKey = '',
   }) {
     this.connectionId = connectionId;
     this.hostId = hostId;
+    this.endpointKey = endpointKey;
     batch = next;
     running = true;
     notifyListeners();

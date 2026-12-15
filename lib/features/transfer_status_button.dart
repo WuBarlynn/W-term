@@ -21,10 +21,20 @@ class TransferStatusButton extends StatelessWidget {
     final upload = transferCenter.uploadBatch;
     final download = transferCenter.downloadBatch;
     final options = <({String label, Widget dialog})>[
-      if (transferCenter.uploading && upload != null)
+      if (upload != null &&
+          (transferCenter.uploading || upload.failedIndices.isNotEmpty))
         (label: '上传队列', dialog: UploadTasksDialog(batch: upload)),
-      if (transferCenter.downloading && download != null)
+      if (download != null &&
+          (transferCenter.downloading || download.failedIndices.isNotEmpty))
         (label: '下载队列', dialog: DownloadTasksDialog(batch: download)),
+      if (single != null &&
+          !single.active &&
+          single.error != null &&
+          single.error!.isNotEmpty)
+        (
+          label: '最近下载',
+          dialog: DownloadTaskDialog(task: single, allowRetry: false),
+        ),
     ];
     if (options.isEmpty) return;
     if (options.length == 1) {
@@ -55,14 +65,50 @@ class TransferStatusButton extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: transferCenter,
     builder: (context, _) {
-      if (!transferCenter.running) return const SizedBox.shrink();
+      final running = transferCenter.running;
+      final failed = transferCenter.failedCount;
+      if (!running && failed == 0) return const SizedBox.shrink();
+      if (!running) {
+        return Tooltip(
+          message: '传输失败：$failed 项',
+          child: InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => _openQueue(context),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.error_outline,
+                    size: 15,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '$failed 项失败',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
       final percent = transferCenter.progress;
       final value = percent == null ? null : (percent * 100).round();
       final icon = transferCenter.uploading
           ? Icons.cloud_upload_outlined
           : Icons.downloading;
+      final count = transferCenter.runningCount;
+      final stage = transferCenter.runningStage;
       return Tooltip(
-        message: transferCenter.uploading ? '后台上传中' : '后台下载中',
+        message:
+            '${transferCenter.uploading ? '后台上传中' : '后台下载中'} · 共 $count 项'
+            '${stage == null ? '' : ' · $stage'}',
         child: InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: () => _openQueue(context),
@@ -77,8 +123,11 @@ class TransferStatusButton extends StatelessWidget {
                   color: Theme.of(context).colorScheme.primary,
                 ),
                 const SizedBox(width: 4),
-                if (value != null)
+                Text('$count 项', style: const TextStyle(fontSize: 10)),
+                if (value != null) ...[
+                  const SizedBox(width: 4),
                   Text('$value%', style: const TextStyle(fontSize: 10)),
+                ],
                 const SizedBox(width: 5),
                 SizedBox(
                   width: 34,
@@ -92,7 +141,7 @@ class TransferStatusButton extends StatelessWidget {
                 ),
                 const SizedBox(width: 2),
                 IconButton(
-                  tooltip: '停止当前传输',
+                  tooltip: '停止全部传输',
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints.tightFor(

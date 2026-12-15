@@ -6,10 +6,12 @@ import '../app/upload_batch.dart';
 class UploadTasksDialog extends StatefulWidget {
   final UploadBatch batch;
   final bool allowRetry;
+  final bool Function()? canRetry;
   const UploadTasksDialog({
     super.key,
     required this.batch,
     this.allowRetry = false,
+    this.canRetry,
   });
 
   @override
@@ -27,9 +29,13 @@ class _UploadTasksDialogState extends State<UploadTasksDialog> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.batch,
+    listenable: Listenable.merge([widget.batch, uploadQueue]),
     builder: (context, _) {
       final batch = widget.batch;
+      final canRetry =
+          (widget.canRetry?.call() ?? widget.allowRetry) &&
+          !batch.active &&
+          batch.failedIndices.isNotEmpty;
       final visible = filterUploadTasks(
         batch.tasks,
         query: search.text,
@@ -176,9 +182,7 @@ class _UploadTasksDialogState extends State<UploadTasksDialog> {
                   : () => cancelActiveTransfers(uploadBatch: batch),
               child: Text(batch.cancelRequested ? '已请求取消' : '停止传输'),
             ),
-          if (widget.allowRetry &&
-              !batch.active &&
-              batch.failedIndices.isNotEmpty)
+          if (canRetry)
             TextButton(
               onPressed: () => Navigator.pop(context, true),
               child: Text('重试全部失败项（${batch.failedIndices.length}）'),

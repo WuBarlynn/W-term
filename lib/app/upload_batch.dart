@@ -32,6 +32,15 @@ class UploadBatch extends ChangeNotifier {
       if (tasks[i].state == UploadState.failed) i,
   ];
 
+  int get runningIndex =>
+      tasks.indexWhere((task) => task.state == UploadState.running);
+
+  String? get stageLabel {
+    final index = runningIndex;
+    if (index < 0) return null;
+    return '第 ${index + 1}/${tasks.length} 项';
+  }
+
   /// Retry only failures, preserving successful and intentionally cancelled tasks.
   List<int> retryFailures() {
     if (active) return const [];
@@ -134,6 +143,7 @@ class UploadQueue extends ChangeNotifier {
   bool running = false;
   String connectionId = '';
   String hostId = '';
+  String endpointKey = '';
   List<XFile> sources = const [];
   FolderAccess? _access;
 
@@ -147,9 +157,15 @@ class UploadQueue extends ChangeNotifier {
     required String connectionId,
     required String hostId,
     required bool busy,
+    String endpointKey = '',
   }) {
     if (busy || running || !identical(candidate, batch)) return false;
     if (sources.isEmpty || candidate.failedIndices.isEmpty) return false;
+    if (this.endpointKey.isNotEmpty &&
+        endpointKey.isNotEmpty &&
+        this.endpointKey != endpointKey) {
+      return false;
+    }
     if (this.hostId.isNotEmpty && hostId.isNotEmpty) {
       return this.hostId == hostId;
     }
@@ -160,6 +176,7 @@ class UploadQueue extends ChangeNotifier {
     UploadBatch next, {
     String connectionId = '',
     String hostId = '',
+    String endpointKey = '',
     List<XFile> sources = const [],
     FolderAccess? access,
   }) {
@@ -170,6 +187,7 @@ class UploadQueue extends ChangeNotifier {
     }
     this.connectionId = connectionId;
     this.hostId = hostId;
+    this.endpointKey = endpointKey;
     this.sources = List.unmodifiable(sources);
     batch = next;
     running = true;

@@ -26,6 +26,34 @@ class TransferCenter extends ChangeNotifier {
       downloadQueue.running || (_singleDownload?.active ?? false);
   bool get running => uploading || downloading;
 
+  int get uploadCount => _uploadBatch?.tasks.length ?? 0;
+  int get downloadCount =>
+      downloadQueue.running ? (_downloadBatch?.tasks.length ?? 0) : 1;
+  int get runningCount =>
+      (uploading ? uploadCount : 0) + (downloading ? downloadCount : 0);
+
+  String? get runningStage {
+    if (uploading) return _uploadBatch?.stageLabel;
+    if (downloadQueue.running) return _downloadBatch?.stageLabel;
+    return null;
+  }
+
+  int get uploadFailures => _uploadBatch?.failedIndices.length ?? 0;
+  int get downloadFailures =>
+      (_downloadBatch?.failedIndices.length ?? 0) +
+      (!(_singleDownload?.active ?? false) &&
+              (_singleDownload?.error?.isNotEmpty ?? false)
+          ? 1
+          : 0);
+  int get failedCount =>
+      (uploading ? 0 : uploadFailures) +
+      (downloadQueue.running ? 0 : (_downloadBatch?.failedIndices.length ?? 0)) +
+      (!(_singleDownload?.active ?? false) &&
+              (_singleDownload?.error?.isNotEmpty ?? false)
+          ? 1
+          : 0);
+  bool get hasFailures => failedCount > 0;
+
   double? get progress {
     if (uploadQueue.running) {
       final running = _uploadBatch?.tasks

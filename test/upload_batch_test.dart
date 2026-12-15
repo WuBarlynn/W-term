@@ -331,6 +331,53 @@ void main() {
     );
   });
 
+  test('retry is blocked when the saved endpoint changed', () {
+    uploadQueue.finish();
+    final batch = UploadBatch('/tmp', ['notes.txt']);
+    batch.start(0);
+    batch.fail(0, 'closed');
+    batch.finish();
+    uploadQueue.begin(
+      batch,
+      connectionId: 'session-a',
+      hostId: 'host-1',
+      endpointKey: 'old.example:alice',
+      sources: [XFile('/tmp/notes.txt')],
+    );
+    uploadQueue.finish(keepForRetry: true);
+    expect(
+      uploadQueue.canRetry(
+        batch,
+        connectionId: 'session-b',
+        hostId: 'host-1',
+        endpointKey: 'old.example:alice',
+        busy: false,
+      ),
+      isTrue,
+    );
+    expect(
+      uploadQueue.canRetry(
+        batch,
+        connectionId: 'session-b',
+        hostId: 'host-1',
+        endpointKey: 'new.example:alice',
+        busy: false,
+      ),
+      isFalse,
+    );
+    expect(
+      uploadQueue.canRetry(
+        batch,
+        connectionId: 'session-b',
+        hostId: 'host-1',
+        endpointKey: 'old.example:bob',
+        busy: false,
+      ),
+      isFalse,
+    );
+    uploadQueue.finish();
+  });
+
   test('ad-hoc connections retry only in the original SSH session', () {
     uploadQueue.finish();
     final batch = UploadBatch('/tmp', ['notes.txt']);

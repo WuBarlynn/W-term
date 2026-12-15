@@ -180,6 +180,15 @@ Future<int> importSshEntries(
     next.add(e.profile());
     added++;
   }
-  if (added > 0) await store.write(next);
+  if (added > 0) {
+    if (store is HostMutationStore) {
+      await (store as HostMutationStore).writeHostsChecked(
+        expected: existing,
+        next: next,
+      );
+    } else {
+      await store.write(next);
+    }
+  }
   return added;
 }

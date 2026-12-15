@@ -62,11 +62,12 @@ void main() {
     );
     await tester.pump();
     expect(transferCenter.uploading, isTrue);
-    expect(find.byTooltip('后台上传中'), findsOneWidget);
-    expect(find.byTooltip('停止当前传输'), findsOneWidget);
+    expect(find.byTooltip('后台上传中 · 共 1 项 · 第 1/1 项'), findsOneWidget);
+    expect(find.byTooltip('停止全部传输'), findsOneWidget);
+    expect(find.text('1 项'), findsOneWidget);
     expect(find.text('42%'), findsOneWidget);
     expect(task.progress, closeTo(0.42, 0.001));
-    await tester.tap(find.byTooltip('后台上传中'));
+    await tester.tap(find.byTooltip('后台上传中 · 共 1 项 · 第 1/1 项'));
     await tester.pumpAndSettle();
     expect(find.text('上传任务'), findsOneWidget);
     expect(find.text('backup.tar'), findsOneWidget);
@@ -74,6 +75,40 @@ void main() {
     await tester.pumpAndSettle();
     batch.finish();
     uploadQueue.finish();
+  });
+
+  testWidgets('failed transfer stays discoverable until the next batch', (
+    tester,
+  ) async {
+    final batch = UploadBatch('/tmp/out', ['broken.bin']);
+    uploadQueue.begin(batch);
+    expect(batch.start(0), isTrue);
+    batch.fail(0, 'fixture failure');
+    batch.finish();
+    uploadQueue.finish(keepForRetry: true);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: Center(child: TransferStatusButton())),
+      ),
+    );
+    await tester.pump();
+    expect(transferCenter.running, isFalse);
+    expect(transferCenter.failedCount, 1);
+    expect(find.text('1 项失败'), findsOneWidget);
+    expect(find.byTooltip('传输失败：1 项'), findsOneWidget);
+    await tester.tap(find.text('1 项失败'));
+    await tester.pumpAndSettle();
+    expect(find.text('上传任务'), findsOneWidget);
+    expect(find.text('broken.bin'), findsOneWidget);
+    expect(find.textContaining('fixture failure'), findsWidgets);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    final next = UploadBatch('/tmp/out', []);
+    uploadQueue.begin(next);
+    next.finish();
+    uploadQueue.finish();
+    await tester.pump();
+    expect(find.text('1 项失败'), findsNothing);
   });
 
   test('stopping a dialog batch cancels its waiting items', () async {

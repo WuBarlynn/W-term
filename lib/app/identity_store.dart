@@ -56,6 +56,10 @@ abstract interface class FolderTreeStore {
   Future<void> deleteFolder(String path, {bool deleteHosts = false});
 }
 
+abstract interface class FolderMoveStore {
+  Future<String> moveFolder(String source, String target);
+}
+
 abstract interface class VaultMaintenance {
   Future<void> changePassword(String current, String next);
   Future<void> exportBackup(String path, String password);

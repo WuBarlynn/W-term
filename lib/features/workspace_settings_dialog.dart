@@ -97,7 +97,7 @@ class _WorkspaceSettingsDialogState extends State<WorkspaceSettingsDialog> {
                 ? null
                 : (value) => setState(() => restoreLayout = value),
             title: const Text('启动恢复上次布局'),
-            subtitle: const Text('下次启动以未连接窗格恢复标签、分屏与目录。'),
+            subtitle: const Text('下次启动恢复标签与分屏，连接保持断开，不会自动登录。'),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

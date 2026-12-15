@@ -56,6 +56,7 @@ class _ShareCancelled implements Exception {
 class FilesPane extends StatefulWidget {
   final String connectionId;
   final String hostId;
+  final String endpointKey;
   final bool dropActive;
   final String? followedPath;
   final VoidCallback? onCollapse;
@@ -63,6 +64,7 @@ class FilesPane extends StatefulWidget {
     super.key,
     required this.connectionId,
     this.hostId = '',
+    this.endpointKey = '',
     this.dropActive = true,
     this.followedPath,
     this.onCollapse,
@@ -71,8 +73,64 @@ class FilesPane extends StatefulWidget {
   State<FilesPane> createState() => FilesPaneState();
 }
 
-class FilesPaneState extends State<FilesPane> {
+class _NavigationIntent {
+  final String target;
+  final int seq;
+  final bool automatic;
+  final int? historyIndex;
+  final bool fallbackOnError;
+  final bool initialFallback;
+  const _NavigationIntent({
+    required this.target,
+    required this.seq,
+    required this.automatic,
+    this.historyIndex,
+    this.fallbackOnError = false,
+    this.initialFallback = false,
+  });
+}
+
+class _FilePaneSessionState {
+  final String connectionId;
+  _FilePaneSessionState(this.connectionId);
+  bool initialized = false, disposed = false;
+  bool follow = true, awaitingInitial = false;
+  String? initialFallbackPath;
+  String? latestTerminalDirectory;
   native.DirectoryListing? listing;
+  final history = DirectoryHistory();
+  String pathText = '.';
+  String searchText = '';
+  bool showHidden = true, descending = false, selecting = false;
+  final selected = <String>{};
+  FileSort sort = FileSort.name;
+  int latestSeq = 0;
+  bool reading = false, processing = false;
+  _NavigationIntent? active;
+  _NavigationIntent? pending;
+  VoidCallback? onChanged;
+}
+
+final Map<String, _FilePaneSessionState> _filePaneSessionStates = {};
+
+_FilePaneSessionState _filePaneStateFor(String connectionId) =>
+    _filePaneSessionStates.putIfAbsent(
+      connectionId,
+      () => _FilePaneSessionState(connectionId),
+    );
+
+/// Ends the session-scoped file navigation state when its connection closes.
+void discardFilePaneState(String connectionId) {
+  final state = _filePaneSessionStates.remove(connectionId);
+  if (state == null) return;
+  state.disposed = true;
+  state.onChanged = null;
+}
+
+bool isSelectableRemoteEntry(native.RemoteEntry entry) =>
+    !entry.isSymlink && entry.name != '.' && entry.name != '..';
+
+class FilesPaneState extends State<FilesPane> {
   String? error;
   VoidCallback? _retry;
   String? _retryError;
@@ -87,82 +145,164 @@ class FilesPaneState extends State<FilesPane> {
   DownloadTask? downloadTask;
   native.RemoteEntry? downloadEntry;
   List<XFile> uploadSources = const [];
-  final history = DirectoryHistory();
-  final search = TextEditingController();
-  bool showHidden = true, descending = false, follow = true;
-  bool selecting = false;
-  final selected = <String>{};
-  FileSort sort = FileSort.name;
-  final path = TextEditingController(text: '.');
-  bool _awaitingInitialDirectory = false;
-  String? _initialFallbackPath;
+  late _FilePaneSessionState _session;
+  late final TextEditingController search;
+  late final TextEditingController path;
+  late final FocusNode _pathFocus;
+  native.DirectoryListing? _cacheListing;
+  String? _cacheQuery;
+  bool? _cacheHidden;
+  bool? _cacheDescending;
+  FileSort? _cacheSort;
+  List<native.RemoteEntry> _cacheEntries = const [];
+  late final VoidCallback _stateChangeHandler = _handleStateChange;
+  void _handleStateChange() {
+    if (mounted) setState(() {});
+  }
+
+  native.DirectoryListing? get listing => _session.listing;
+  set listing(native.DirectoryListing? value) => _session.listing = value;
+  DirectoryHistory get history => _session.history;
+  bool get follow => _session.follow;
+  set follow(bool value) => _session.follow = value;
+  bool get showHidden => _session.showHidden;
+  set showHidden(bool value) => _session.showHidden = value;
+  bool get descending => _session.descending;
+  set descending(bool value) => _session.descending = value;
+  bool get selecting => _session.selecting;
+  set selecting(bool value) => _session.selecting = value;
+  Set<String> get selected => _session.selected;
+  FileSort get sort => _session.sort;
+  set sort(FileSort value) => _session.sort = value;
+
   @override
   void initState() {
     super.initState();
-    unawaited(_loadInitial());
+    _session = _filePaneStateFor(widget.connectionId);
+    _session.onChanged = _stateChangeHandler;
+    search = TextEditingController(text: _session.searchText);
+    path = TextEditingController(text: _session.pathText);
+    _pathFocus = FocusNode();
+    _attachSession();
   }
 
-  Future<void> _loadInitial() async {
-    final initial = widget.followedPath;
-    if (initial == null || initial.isEmpty) {
-      _awaitingInitialDirectory = true;
-      await load('.');
-      if (mounted && listing != null) {
-        _initialFallbackPath = listing!.path;
+  void _attachSession() {
+    final state = _session;
+    final next = widget.followedPath;
+    if (next != null && next.isNotEmpty) {
+      state.latestTerminalDirectory = next;
+    }
+    if (!state.initialized) {
+      state.initialized = true;
+      if (next == null || next.isEmpty) {
+        state.awaitingInitial = true;
+        _requestDirectory('.', automatic: false, initialFallback: true);
+      } else {
+        _requestDirectory(next, automatic: false, fallbackOnError: true);
       }
       return;
     }
-    await load(initial);
-    if (mounted && error != null && listing == null) {
-      setState(() {
-        error = null;
-        _retry = null;
-        _retryError = null;
-      });
-      await load('.');
+    if (state.listing == null && !state.reading && !state.processing) {
+      _requestDirectory(
+        next == null || next.isEmpty ? '.' : next,
+        automatic: false,
+        fallbackOnError: true,
+        initialFallback: next == null || next.isEmpty,
+      );
+      return;
+    }
+    if (next != null && next.isNotEmpty && next != state.listing?.path) {
+      _onFollowedPath(next);
     }
   }
 
   @override
   void dispose() {
+    if (identical(_session.onChanged, _stateChangeHandler)) {
+      _session.onChanged = null;
+    }
     folderAccess?.release().catchError((Object _) {});
     path.dispose();
     search.dispose();
+    _pathFocus.dispose();
     super.dispose();
   }
 
   @override
   void didUpdateWidget(covariant FilesPane oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final next = widget.followedPath;
-    if (_awaitingInitialDirectory && next != null && next.isNotEmpty) {
-      final atFallback =
-          listing?.path == null || listing?.path == _initialFallbackPath;
-      _awaitingInitialDirectory = false;
-      if (atFallback && listing?.path != next) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) showDirectory(next);
-        });
+    if (oldWidget.connectionId != widget.connectionId) {
+      if (identical(_session.onChanged, _stateChangeHandler)) {
+        _session.onChanged = null;
       }
-    } else if (follow &&
-        next != null &&
-        next != oldWidget.followedPath &&
-        listing?.path != next) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && follow) showDirectory(next);
-      });
+      _session = _filePaneStateFor(widget.connectionId);
+      _session.onChanged = _stateChangeHandler;
+      search.text = _session.searchText;
+      path.text = _session.pathText;
+      _attachSession();
+      return;
+    }
+    final next = widget.followedPath;
+    if (next != null && next.isNotEmpty) {
+      _session.latestTerminalDirectory = next;
+      if (next != oldWidget.followedPath) _onFollowedPath(next);
     }
   }
 
-  List<native.RemoteEntry> get entries => filterRemoteEntries(
-    listing?.entries ?? [],
-    query: search.text,
-    showHidden: showHidden,
-    sort: sort,
-    descending: descending,
-  );
+  void _onFollowedPath(String next) {
+    final state = _session;
+    state.latestTerminalDirectory = next;
+    if (!state.follow || next.isEmpty) return;
+    if (state.awaitingInitial) {
+      if (_pathFocus.hasFocus) return;
+      final atFallback =
+          state.listing != null &&
+          state.initialFallbackPath != null &&
+          state.listing!.path == state.initialFallbackPath;
+      if (!atFallback) {
+        state.awaitingInitial = false;
+        return;
+      }
+      state.awaitingInitial = false;
+      if (state.listing?.path == next) return;
+      _requestDirectory(next, automatic: true);
+      return;
+    }
+    if (_pathFocus.hasFocus) return;
+    if (state.listing?.path == next) return;
+    _requestDirectory(next, automatic: true);
+  }
 
-  Future<void> refresh() => load(listing?.path ?? '.');
+  List<native.RemoteEntry> get entries {
+    final current = listing;
+    final query = search.text;
+    if (!identical(_cacheListing, current) ||
+        _cacheQuery != query ||
+        _cacheHidden != showHidden ||
+        _cacheDescending != descending ||
+        _cacheSort != sort) {
+      _cacheListing = current;
+      _cacheQuery = query;
+      _cacheHidden = showHidden;
+      _cacheDescending = descending;
+      _cacheSort = sort;
+      _cacheEntries = filterRemoteEntries(
+        current?.entries ?? [],
+        query: query,
+        showHidden: showHidden,
+        sort: sort,
+        descending: descending,
+      );
+    }
+    return _cacheEntries;
+  }
+
+  Future<void> refresh() async {
+    _requestDirectory(
+      _session.listing?.path ?? _session.pathText,
+      automatic: false,
+    );
+  }
 
   String _safeLocalName(String name) {
     final clean = name.replaceAll(RegExp(r'[/\\\x00]'), '_').trim();
@@ -269,9 +409,7 @@ class FilesPaneState extends State<FilesPane> {
         .where(
           (entry) =>
               selected.contains(entry.path) &&
-              !entry.isSymlink &&
-              entry.name != '.' &&
-              entry.name != '..',
+              isSelectableRemoteEntry(entry),
         )
         .toList();
     if (items.isEmpty) {
@@ -474,6 +612,7 @@ class FilesPaneState extends State<FilesPane> {
       batch,
       connectionId: widget.connectionId,
       hostId: widget.hostId,
+      endpointKey: widget.endpointKey,
     );
     setState(() {
       selecting = false;
@@ -586,64 +725,265 @@ class FilesPaneState extends State<FilesPane> {
     _notify('下载队列结束：成功 $completed${failed == 0 ? '' : '，失败 $failed'}');
   }
 
-  Future<void> load(String target, {int? historyIndex}) async {
-    if (busy) return;
-    setState(() {
-      busy = true;
-      error = null;
-      _retry = null;
-      _retryError = null;
-      activity = '读取目录…';
-    });
-    try {
-      final result = await native.listDirectory(
-        connectionId: widget.connectionId,
-        path: target,
-      );
-      if (mounted) {
-        setState(() {
-          history.commit(result.path, historyIndex: historyIndex);
-          listing = result;
-          path.text = result.path;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        final message = userFacingError(e);
-        setState(() {
-          error = message;
-          _retryError = message;
-          _retry = () => load(target);
-          if (listing != null) path.text = listing!.path;
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() => busy = false);
-        unawaited(_drainPendingDirectory());
-      }
+  void _stopFollowing() {
+    final state = _session;
+    state.follow = false;
+    state.awaitingInitial = false;
+    if (state.active?.automatic == true) {
+      state.latestSeq++;
     }
+    if (state.pending?.automatic == true) state.pending = null;
   }
 
-  String? _pendingDirectory;
+  void _manualNavigate(String target, {int? historyIndex}) {
+    if (target.isEmpty || _session.disposed) return;
+    _pathFocus.unfocus();
+    _stopFollowing();
+    if (mounted) setState(() {});
+    _requestDirectory(target, automatic: false, historyIndex: historyIndex);
+  }
+
+  Future<void> load(String target, {int? historyIndex}) async {
+    _manualNavigate(target, historyIndex: historyIndex);
+  }
 
   Future<void> showDirectory(String target) async {
-    _pendingDirectory = target;
-    while (mounted && _pendingDirectory != null) {
-      if (!busy) {
-        await _drainPendingDirectory();
-        if (_pendingDirectory == null) return;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+    if (target.isEmpty || _session.disposed) return;
+    _session.awaitingInitial = false;
+    _requestDirectory(target, automatic: false);
+  }
+
+  void _toggleFollow() {
+    final state = _session;
+    if (state.follow) {
+      _stopFollowing();
+      if (mounted) setState(() {});
+      return;
+    }
+    state.follow = true;
+    final target = state.latestTerminalDirectory ?? widget.followedPath;
+    if (mounted) setState(() {});
+    if (target != null &&
+        target.isNotEmpty &&
+        state.listing?.path != target) {
+      _requestDirectory(target, automatic: true);
     }
   }
 
-  Future<void> _drainPendingDirectory() async {
+  void _toggleSelecting() {
     if (busy) return;
-    final target = _pendingDirectory;
-    if (target == null) return;
-    _pendingDirectory = null;
-    await load(target);
+    setState(() {
+      if (_session.selecting) {
+        _session.selecting = false;
+        _session.selected.clear();
+      } else {
+        _session.selecting = true;
+        _stopFollowing();
+      }
+    });
+  }
+
+  void _requestDirectory(
+    String target, {
+    bool automatic = false,
+    int? historyIndex,
+    bool fallbackOnError = false,
+    bool initialFallback = false,
+  }) {
+    final state = _session;
+    if (state.disposed || target.isEmpty) return;
+    if (automatic) {
+      final active = state.active;
+      final pending = state.pending;
+      if (active != null &&
+          !active.automatic &&
+          active.seq == state.latestSeq) {
+        return;
+      }
+      if (pending != null &&
+          !pending.automatic &&
+          pending.seq == state.latestSeq) {
+        return;
+      }
+    }
+    final seq = ++state.latestSeq;
+    final intent = _NavigationIntent(
+      target: target,
+      seq: seq,
+      automatic: automatic,
+      historyIndex: historyIndex,
+      fallbackOnError: fallbackOnError,
+      initialFallback: initialFallback,
+    );
+    if (state.reading || state.processing) {
+      state.pending = intent;
+      state.onChanged?.call();
+      return;
+    }
+    state.reading = true;
+    state.active = intent;
+    unawaited(_processRequests());
+  }
+
+  Future<void> _processRequests() async {
+    final state = _session;
+    if (state.processing) return;
+    state.processing = true;
+    try {
+      while (!state.disposed) {
+        var intent = state.active;
+        if (intent == null) {
+          intent = state.pending;
+          state.pending = null;
+        } else {
+          state.active = null;
+        }
+        if (intent == null) break;
+        if (intent.seq != state.latestSeq) continue;
+        state.active = intent;
+        final fallback = await _executeIntent(intent);
+        if (identical(state.active, intent)) state.active = null;
+        if (state.disposed) break;
+        if (fallback != null &&
+            state.pending == null &&
+            state.latestSeq == intent.seq) {
+          state.latestSeq++;
+          state.active = _NavigationIntent(
+            target: fallback.target,
+            seq: state.latestSeq,
+            automatic: false,
+            initialFallback: true,
+          );
+        }
+        if (state.pending != null && state.pending!.seq != state.latestSeq) {
+          state.pending = null;
+        }
+      }
+    } finally {
+      state.processing = false;
+      state.reading = false;
+      state.active = null;
+      state.onChanged?.call();
+    }
+  }
+
+  Future<_NavigationIntent?> _executeIntent(
+    _NavigationIntent intent,
+  ) async {
+    final state = _session;
+    if (mounted) {
+      setState(() {
+        busy = true;
+        error = null;
+        _retry = null;
+        _retryError = null;
+        activity = '读取目录…';
+      });
+    }
+    try {
+      final result = await native.listDirectory(
+        connectionId: state.connectionId,
+        path: intent.target,
+      );
+      if (state.disposed || intent.seq != state.latestSeq) return null;
+      final previousPath = state.listing?.path;
+      state.history.commit(result.path, historyIndex: intent.historyIndex);
+      state.listing = result;
+      state.pathText = result.path;
+      if (previousPath != null && previousPath != result.path) {
+        state.selected.clear();
+        state.searchText = '';
+        if (mounted) search.clear();
+      } else {
+        final operable = {
+          for (final entry in result.entries)
+            if (isSelectableRemoteEntry(entry)) entry.path,
+        };
+        state.selected.removeWhere((path) => !operable.contains(path));
+      }
+      if (intent.initialFallback) {
+        state.initialFallbackPath = result.path;
+        state.awaitingInitial = true;
+        final latest = state.latestTerminalDirectory;
+        if (state.follow &&
+            latest != null &&
+            latest.isNotEmpty &&
+            latest != result.path) {
+          state.latestSeq++;
+          state.pending = _NavigationIntent(
+            target: latest,
+            seq: state.latestSeq,
+            automatic: true,
+          );
+        }
+      } else {
+        state.awaitingInitial = false;
+        state.initialFallbackPath = null;
+      }
+      if (mounted) {
+        setState(() => path.text = result.path);
+      }
+      state.onChanged?.call();
+      return null;
+    } catch (e) {
+      if (state.disposed || intent.seq != state.latestSeq) return null;
+      if (intent.fallbackOnError && state.listing == null) {
+        if (state.latestTerminalDirectory == intent.target) {
+          state.latestTerminalDirectory = null;
+        }
+        return const _NavigationIntent(
+          target: '.',
+          seq: 0,
+          automatic: false,
+          initialFallback: true,
+        );
+      }
+      final message = userFacingError(e);
+      if (mounted) {
+        setState(() {
+          error = '无法打开 ${intent.target}：$message';
+          _retryError = error;
+          _retry = () => _requestDirectory(
+            intent.target,
+            automatic: false,
+            historyIndex: intent.historyIndex,
+          );
+          path.text = state.listing?.path ?? state.pathText;
+        });
+      }
+      state.onChanged?.call();
+      return null;
+    } finally {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          activity = '';
+        });
+      }
+    }
+  }
+
+  void _onFilterChanged() {
+    setState(() {
+      _session.searchText = search.text;
+      _pruneSelectionToVisible();
+    });
+  }
+
+  void _pruneSelectionToVisible() {
+    if (_session.selected.isEmpty) return;
+    final visible = {
+      for (final entry in entries)
+        if (isSelectableRemoteEntry(entry)) entry.path,
+    };
+    _session.selected.removeWhere((path) => !visible.contains(path));
+  }
+
+  void _toggleHidden() {
+    setState(() {
+      _session.showHidden = !_session.showHidden;
+      _pruneSelectionToVisible();
+    });
   }
 
   Future<String?> nameDialog(String title, String initial) async {
@@ -854,15 +1194,19 @@ class FilesPaneState extends State<FilesPane> {
   Future<void> showUploadTasks() async {
     final batch = uploadQueue.batch;
     if (batch == null) return;
-    final canRetry = uploadQueue.canRetry(
+    bool canRetry() => uploadQueue.canRetry(
       batch,
       connectionId: widget.connectionId,
       hostId: widget.hostId,
+      endpointKey: widget.endpointKey,
       busy: busy,
     );
     final retry = await showDialog<bool>(
       context: context,
-      builder: (_) => UploadTasksDialog(batch: batch, allowRetry: canRetry),
+      builder: (_) => UploadTasksDialog(
+        batch: batch,
+        canRetry: canRetry,
+      ),
     );
     if (retry == true && mounted && uploadQueue.running == false) {
       final pending = uploadQueue.batch;
@@ -871,6 +1215,7 @@ class FilesPaneState extends State<FilesPane> {
             pending,
             connectionId: widget.connectionId,
             hostId: widget.hostId,
+            endpointKey: widget.endpointKey,
             busy: busy,
           )) {
         final sources = uploadQueue.sources;
@@ -883,26 +1228,42 @@ class FilesPaneState extends State<FilesPane> {
   Future<void> showDownloadTasks() async {
     final batch = downloadQueue.batch;
     if (batch == null) return;
-    final canRetry = downloadQueue.canRetry(
+    bool canRetry() => downloadQueue.canRetry(
       batch,
       connectionId: widget.connectionId,
       hostId: widget.hostId,
+      endpointKey: widget.endpointKey,
       busy: busy,
     );
     final retry = await showDialog<bool>(
       context: context,
-      builder: (_) => DownloadTasksDialog(batch: batch, allowRetry: canRetry),
+      builder: (_) => DownloadTasksDialog(
+        batch: batch,
+        canRetry: canRetry,
+      ),
     );
     if (retry != true || !mounted || downloadQueue.running) return;
-    final indices = batch.retryFailures();
+    final pending = downloadQueue.batch;
+    if (pending == null ||
+        !downloadQueue.canRetry(
+          pending,
+          connectionId: widget.connectionId,
+          hostId: widget.hostId,
+          endpointKey: widget.endpointKey,
+          busy: busy,
+        )) {
+      return;
+    }
+    final indices = pending.retryFailures();
     if (indices.isEmpty) return;
     downloadQueue.begin(
-      batch,
+      pending,
       connectionId: widget.connectionId,
       hostId: widget.hostId,
+      endpointKey: widget.endpointKey,
     );
     setState(() => error = null);
-    unawaited(_runDownloadBatch(batch));
+    unawaited(_runDownloadBatch(pending));
     unawaited(showDownloadTasks());
   }
 
@@ -947,6 +1308,7 @@ class FilesPaneState extends State<FilesPane> {
       batch,
       connectionId: widget.connectionId,
       hostId: widget.hostId,
+      endpointKey: widget.endpointKey,
       sources: files,
       access: transferAccess,
     );
@@ -1149,6 +1511,11 @@ class FilesPaneState extends State<FilesPane> {
       batch.finish();
       uploadQueue.finish(keepForRetry: keepForRetry);
       await transferAccess?.release();
+      if (!keepForRetry) {
+        final owner = folderAccess;
+        folderAccess = null;
+        await owner?.release();
+      }
       final summary =
           '后台上传结束：成功 $uploaded 个文件'
           '${skipped == 0 ? '' : '，跳过 $skipped 个'}'
@@ -1159,7 +1526,7 @@ class FilesPaneState extends State<FilesPane> {
           setState(() => error = failures.join('\n'));
         }
         if (listing?.path == directory && !busy) {
-          unawaited(load(directory));
+          _requestDirectory(directory, automatic: false);
         }
       }
       _notify(summary);
@@ -1659,7 +2026,9 @@ class FilesPaneState extends State<FilesPane> {
     } finally {
       if (mounted) {
         setState(() => busy = false);
-        if (error == null) await load(listing!.path);
+        if (error == null) {
+          _requestDirectory(listing!.path, automatic: false);
+        }
       }
     }
   }
@@ -1707,7 +2076,7 @@ class FilesPaneState extends State<FilesPane> {
     } finally {
       if (mounted) {
         setState(() => busy = false);
-        await load(directory);
+        _requestDirectory(directory, automatic: false);
         if (mounted) {
           if (failure != null) {
             setState(() => error = failure);
@@ -1760,7 +2129,7 @@ class FilesPaneState extends State<FilesPane> {
       if (mounted) {
         setState(() => busy = false);
         if (changed) {
-          await load(directory);
+          _requestDirectory(directory, automatic: false);
           if (mounted) {
             ScaffoldMessenger.of(context)
                 .showSnackBar(const SnackBar(content: Text('权限已更新')));
@@ -1807,7 +2176,7 @@ class FilesPaneState extends State<FilesPane> {
       if (mounted) {
         setState(() => busy = false);
         if (saved) {
-          await load(directory);
+          _requestDirectory(directory, automatic: false);
           if (mounted) {
             ScaffoldMessenger.of(context)
                 .showSnackBar(const SnackBar(content: Text('文本已保存')));
@@ -1825,13 +2194,10 @@ class FilesPaneState extends State<FilesPane> {
 
   @override
   Widget build(BuildContext context) {
-    final entries = filterRemoteEntries(
-      listing?.entries ?? [],
-      query: search.text,
-      showHidden: showHidden,
-      sort: sort,
-      descending: descending,
-    );
+    final entries = this.entries;
+    final selectedCount = entries
+        .where((entry) => selected.contains(entry.path))
+        .length;
     return DropTarget(
       enable:
           (Platform.isMacOS || Platform.isWindows) &&
@@ -1867,8 +2233,10 @@ class FilesPaneState extends State<FilesPane> {
               DirectoryHistoryBar(
                 history: history,
                 busy: busy,
-                onNavigate: (index) =>
-                    load(history.paths[index], historyIndex: index),
+                onNavigate: (index) => _manualNavigate(
+                  history.paths[index],
+                  historyIndex: index,
+                ),
               ),
               Padding(
                 padding: const EdgeInsets.all(10),
@@ -1885,11 +2253,12 @@ class FilesPaneState extends State<FilesPane> {
                       icon: Icons.arrow_upward,
                       onPressed: busy || listing == null
                           ? null
-                          : () => load(remote('..')),
+                          : () => _manualNavigate(remote('..')),
                     ),
                     Expanded(
                       child: TextField(
                         controller: path,
+                        focusNode: _pathFocus,
                         enabled: !busy,
                         style: const TextStyle(
                           fontSize: 12,
@@ -1899,7 +2268,7 @@ class FilesPaneState extends State<FilesPane> {
                         decoration: const InputDecoration(
                           prefixIcon: Icon(Icons.folder_outlined, size: 18),
                         ),
-                        onSubmitted: load,
+                        onSubmitted: (value) => _manualNavigate(value),
                       ),
                     ),
                     _headerIcon(
@@ -1908,11 +2277,7 @@ class FilesPaneState extends State<FilesPane> {
                       color: follow
                           ? Theme.of(context).colorScheme.primary
                           : null,
-                      onPressed: () {
-                        setState(() => follow = !follow);
-                        final target = widget.followedPath;
-                        if (follow && target != null && !busy) load(target);
-                      },
+                      onPressed: _toggleFollow,
                     ),
                     _headerIcon(
                       tooltip: selecting ? '取消多选' : '多选文件',
@@ -1920,17 +2285,12 @@ class FilesPaneState extends State<FilesPane> {
                       color: selecting
                           ? Theme.of(context).colorScheme.primary
                           : null,
-                      onPressed: busy
-                          ? null
-                          : () => setState(() {
-                              selecting = !selecting;
-                              if (!selecting) selected.clear();
-                            }),
+                      onPressed: busy ? null : _toggleSelecting,
                     ),
                     _headerIcon(
                       tooltip: '刷新',
                       icon: Icons.refresh,
-                      onPressed: busy ? null : () => load(path.text),
+                      onPressed: busy ? null : refresh,
                     ),
                   ],
                 ),
@@ -2043,11 +2403,11 @@ class FilesPaneState extends State<FilesPane> {
                 showHidden: showHidden,
                 descending: descending,
                 sort: sort,
-                onFilterChanged: () => setState(() {}),
-                onToggleHidden: () => setState(() => showHidden = !showHidden),
+                onFilterChanged: _onFilterChanged,
+                onToggleHidden: _toggleHidden,
                 onToggleDirection: () =>
-                    setState(() => descending = !descending),
-                onSort: (value) => setState(() => sort = value),
+                    setState(() => _session.descending = !_session.descending),
+                onSort: (value) => setState(() => _session.sort = value),
               ),
               if (selecting)
                 Padding(
@@ -2059,21 +2419,26 @@ class FilesPaneState extends State<FilesPane> {
                         style: const TextStyle(fontSize: 11),
                       ),
                       const Spacer(),
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => setState(() {
-                                selected.addAll(
-                                  entries
-                                      .where((entry) => !entry.isSymlink)
-                                      .map((entry) => entry.path),
-                                );
-                              }),
-                        child: const Text('全选'),
+                      Tooltip(
+                        message: '全选当前筛选结果中的可下载项目',
+                        child: TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => setState(() {
+                                  selected.addAll(
+                                    entries
+                                        .where(isSelectableRemoteEntry)
+                                        .map((entry) => entry.path),
+                                  );
+                                }),
+                          child: const Text('全选'),
+                        ),
                       ),
                       FilledButton(
-                        onPressed: busy ? null : downloadSelected,
-                        child: const Text('下载所选'),
+                        onPressed: busy || selectedCount == 0
+                            ? null
+                            : downloadSelected,
+                        child: Text('下载 $selectedCount 项'),
                       ),
                     ],
                   ),
@@ -2163,8 +2528,11 @@ class FilesPaneState extends State<FilesPane> {
                             enabled: !busy,
                             leading: selecting
                                 ? Checkbox(
-                                    value: selected.contains(entry.path),
-                                    onChanged: busy
+                                    value:
+                                        selected.contains(entry.path) &&
+                                        isSelectableRemoteEntry(entry),
+                                    onChanged: busy ||
+                                            !isSelectableRemoteEntry(entry)
                                         ? null
                                         : (_) => setState(() {
                                             if (!selected.remove(entry.path)) {
@@ -2195,13 +2563,16 @@ class FilesPaneState extends State<FilesPane> {
                               style: const TextStyle(fontSize: 11),
                             ),
                             onTap: selecting
-                                ? () => setState(() {
-                                    if (!selected.remove(entry.path)) {
-                                      selected.add(entry.path);
-                                    }
-                                  })
+                                ? () {
+                                    if (!isSelectableRemoteEntry(entry)) return;
+                                    setState(() {
+                                      if (!selected.remove(entry.path)) {
+                                        selected.add(entry.path);
+                                      }
+                                    });
+                                  }
                                 : () => entry.isDirectory
-                                      ? load(entry.path)
+                                      ? _manualNavigate(entry.path)
                                       : preview(entry),
                             trailing: RemoteEntryActions(
                               enabled: !busy,

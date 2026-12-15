@@ -1,50 +1,73 @@
 import '../src/rust/api/client.dart' as native;
 import 'download_batch.dart';
+import 'share_archive.dart';
 import 'transfer_center.dart';
 import 'upload_batch.dart';
 
 bool isTransferCancelled(Object? error) =>
-    error != null && '$error'.contains('传输已取消');
+    error is ShareArchiveCancelled ||
+    (error != null && '$error'.contains('传输已取消'));
 
-/// Requests cancellation of the currently running chunked transfer (and any
-/// waiting items in the same batch). Directory walks stop before their next
-/// file; progress rows remain visible until the native call returns.
+Future<bool> _cancelUploadBatch(UploadBatch batch) async {
+  final running = batch.tasks
+      .where((task) => task.state == UploadState.running)
+      .firstOrNull;
+  final operationId = running?.operationId;
+  var cancelled = false;
+  if (operationId != null) {
+    cancelled = await native.cancelTransfer(operationId: operationId);
+  }
+  batch.cancelRemaining();
+  return cancelled;
+}
+
+Future<bool> _cancelDownloadBatch(DownloadBatch batch) async {
+  final running = batch.tasks
+      .where((task) => task.state == DownloadState.running)
+      .firstOrNull;
+  final operationId = running?.operationId;
+  var cancelled = false;
+  if (operationId != null) {
+    cancelled = await native.cancelTransfer(operationId: operationId);
+  }
+  batch.cancelRemaining();
+  return cancelled;
+}
+
+Future<bool> _cancelSingleDownload() async {
+  final single = transferCenter.singleDownload;
+  final operationId = single?.operationId;
+  if (single == null || !single.active || operationId == null) return false;
+  return native.cancelTransfer(operationId: operationId);
+}
+
+/// Requests cancellation only for the explicitly targeted transfer scope.
+/// Passing [uploadBatch] never touches the download queue (and vice versa);
+/// [singleDownload] only stops the active single download. With no target,
+/// all active transfers are stopped (top-bar global stop).
 Future<bool> cancelActiveTransfers({
   UploadBatch? uploadBatch,
   DownloadBatch? downloadBatch,
+  bool singleDownload = false,
 }) async {
   var cancelled = false;
-  final upload = uploadBatch ?? transferCenter.uploadBatch;
-  if (upload != null && (uploadBatch != null || uploadQueue.running)) {
-    final running = upload.tasks
-        .where((task) => task.state == UploadState.running)
-        .firstOrNull;
-    final operationId = running?.operationId;
-    if (operationId != null) {
-      cancelled =
-          await native.cancelTransfer(operationId: operationId) || cancelled;
-    }
-    upload.cancelRemaining();
+  if (uploadBatch != null) {
+    return _cancelUploadBatch(uploadBatch);
   }
-  final download = downloadBatch ?? transferCenter.downloadBatch;
-  if (download != null && (downloadBatch != null || downloadQueue.running)) {
-    final running = download.tasks
-        .where((task) => task.state == DownloadState.running)
-        .firstOrNull;
-    final operationId = running?.operationId;
-    if (operationId != null) {
-      cancelled =
-          await native.cancelTransfer(operationId: operationId) || cancelled;
-    }
-    download.cancelRemaining();
+  if (downloadBatch != null) {
+    return _cancelDownloadBatch(downloadBatch);
   }
-  final single = uploadBatch == null && downloadBatch == null
-      ? transferCenter.singleDownload
-      : null;
-  final operationId = single?.operationId;
-  if (single != null && single.active && operationId != null) {
-    cancelled =
-        await native.cancelTransfer(operationId: operationId) || cancelled;
+  if (singleDownload) {
+    return _cancelSingleDownload();
   }
+  final upload = transferCenter.uploadBatch;
+  if (upload != null && uploadQueue.running) {
+    cancelled = await _cancelUploadBatch(upload) || cancelled;
+  }
+  final download = transferCenter.downloadBatch;
+  if (download != null && downloadQueue.running) {
+    cancelled = await _cancelDownloadBatch(download) || cancelled;
+  }
+  cancelled = await _cancelSingleDownload() || cancelled;
   return cancelled;
 }

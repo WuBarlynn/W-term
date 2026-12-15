@@ -10,6 +10,8 @@ import 'package:wterm/app/identity_store.dart';
 import 'package:wterm/app/sync_store.dart';
 import 'package:wterm/app/proxy_store.dart';
 import 'package:wterm/src/rust/api/proxy.dart';
+import 'package:wterm/features/connect_dialog.dart';
+import 'package:wterm/features/hosts_page.dart';
 import 'package:wterm/features/proxy_dialog.dart';
 
 class FullSidebarStore extends OfflineSnippetStore
@@ -154,18 +156,37 @@ void main() {
       ]);
       await tester.pumpWidget(MaterialApp(home: Workspace(hostStore: store)));
       await tester.pumpAndSettle();
+      final sidebar = find.byType(HostsPage);
       expect(find.text('Production'), findsOneWidget);
-      expect(find.text('API Server'), findsOneWidget);
+      expect(
+        find.descendant(of: sidebar, matching: find.text('API Server')),
+        findsOneWidget,
+      );
+      expect(find.text('API Server'), findsNWidgets(2));
       final strip = find.byKey(const ValueKey('session-bar'));
       expect(tester.getSize(strip).height, 36);
       expect(tester.getTopLeft(strip).dx, greaterThanOrEqualTo(256));
-      expect(tester.getTopLeft(find.text('API Server')).dx, lessThan(256));
+      expect(
+        tester
+            .getTopLeft(
+              find.descendant(of: sidebar, matching: find.text('API Server')),
+            )
+            .dx,
+        lessThan(256),
+      );
       await tester.tap(find.text('Production'));
       await tester.pumpAndSettle();
-      expect(find.text('API Server'), findsNothing);
+      expect(
+        find.descendant(of: sidebar, matching: find.text('API Server')),
+        findsNothing,
+      );
+      expect(find.text('API Server'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'api');
       await tester.pumpAndSettle();
-      expect(find.text('API Server'), findsOneWidget);
+      expect(
+        find.descendant(of: sidebar, matching: find.text('API Server')),
+        findsOneWidget,
+      );
       await tester.enterText(find.byType(TextField), '');
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('新建文件夹'));
@@ -204,17 +225,30 @@ void main() {
       ]);
       await tester.pumpWidget(MaterialApp(home: Workspace(hostStore: store)));
       await tester.pumpAndSettle();
-      expect(find.text('Home'), findsNothing);
-      await tester.tap(find.byTooltip('主机管理'));
-      await tester.pumpAndSettle();
       expect(find.text('Home'), findsOneWidget);
-      await tester.tap(find.text('Home'));
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('连接 Home'), findsNothing);
-      await tester.tap(find.text('Home'));
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tap(find.text('Home'));
+      await tester.tap(find.text('选择已有主机'));
       await tester.pumpAndSettle();
+      final drawer = find.byType(Drawer);
+      final drawerHome = find.descendant(
+        of: drawer,
+        matching: find.text('Home'),
+      );
+      expect(drawerHome, findsOneWidget);
+      await tester.tap(drawerHome);
+      await tester.pump();
+      expect(find.byType(ConnectDialog), findsNothing);
+      final hostsPage = tester.state<HostsPageState>(
+        find.descendant(of: drawer, matching: find.byType(HostsPage)),
+      );
+      expect(hostsPage.selectedHostId, 'a');
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 350)),
+      );
+      await tester.tap(drawerHome);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(drawerHome);
+      await tester.pumpAndSettle();
+      expect(find.byType(ConnectDialog), findsOneWidget);
       expect(find.text('连接 Home'), findsOneWidget);
       expect(
         tester
@@ -244,15 +278,28 @@ void main() {
     ]);
     await tester.pumpWidget(MaterialApp(home: Workspace(hostStore: store)));
     await tester.pumpAndSettle();
-    expect(find.text('Swipe Host'), findsNothing);
+    expect(find.text('Swipe Host'), findsOneWidget);
     await tester.dragFrom(const Offset(2, 320), const Offset(250, 0));
     await tester.pumpAndSettle();
-    expect(find.text('Swipe Host'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(Drawer),
+        matching: find.text('Swipe Host'),
+      ),
+      findsOneWidget,
+    );
     final drawer = tester.getTopLeft(find.byType(Drawer));
     expect(drawer.dx, 0);
     await tester.tapAt(const Offset(360, 320));
     await tester.pumpAndSettle();
-    expect(find.text('Swipe Host'), findsNothing);
+    expect(find.text('Swipe Host'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(Drawer),
+        matching: find.text('Swipe Host'),
+      ),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -274,14 +321,14 @@ void main() {
     ]);
     await tester.pumpWidget(MaterialApp(home: Workspace(hostStore: store)));
     await tester.pumpAndSettle();
-    expect(find.text('API Server'), findsOneWidget);
+    expect(find.text('API Server'), findsNWidgets(2));
     await tester.tap(find.byTooltip('收起主机列表'));
     await tester.pumpAndSettle();
-    expect(find.text('API Server'), findsNothing);
+    expect(find.text('API Server'), findsOneWidget);
     expect(find.byTooltip('展开主机列表'), findsOneWidget);
     await tester.tap(find.byTooltip('展开主机列表'));
     await tester.pumpAndSettle();
-    expect(find.text('API Server'), findsOneWidget);
+    expect(find.text('API Server'), findsNWidgets(2));
   });
 
   testWidgets('favorite hosts appear in the session bar menu', (tester) async {

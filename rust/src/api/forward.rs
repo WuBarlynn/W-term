@@ -119,7 +119,7 @@ pub async fn start_forward(
     let live = session::live(&connection_id).await?;
     let mut forwards = live.forwards.lock().await;
     forwards.retain(|_, task| !task.task.is_finished());
-    if *live.stop.borrow() {
+    if *live.stop.borrow() || *live.ended.borrow() {
         bail!("SSH 会话已断开");
     }
     ensure!(

@@ -71,6 +71,7 @@ class TerminalSession extends ChangeNotifier {
   Future<void> _writes = Future.value();
   Timer? _resizeTimer;
   bool _ended = false, _closed = false, _handedOff = false, _handingOff = false;
+  bool _sessionOnlyInput = false;
   bool _local = false;
   Pty? _pty;
   StreamSubscription<String>? _localOutput;
@@ -275,6 +276,23 @@ class TerminalSession extends ChangeNotifier {
     terminal.write('\r\n\x1b[90m上次会话已断开，使用“重新连接”恢复。\x1b[0m\r\n');
   }
 
+  @visibleForTesting
+  TerminalSession.inMemory({
+    required this.host,
+    required this.username,
+    required this.onEnded,
+    this.onCommand,
+    this.onCommandFinished,
+    this.onActivity,
+    this.onZmodemOffer,
+    this.onZmodemRequest,
+    this.hostId = '',
+  }) : connectionId =
+           'memory-${DateTime.now().microsecondsSinceEpoch}-${_offlineSequence++}',
+       _offline = false {
+    terminal.onOutput = _handleTerminalInput;
+  }
+
   bool get ended => _ended;
   String? get error => _error;
   String get title => username.isEmpty ? host : '$username@$host';
@@ -334,7 +352,9 @@ class TerminalSession extends ChangeNotifier {
   /// independent of panes, which means splitting, moving or closing a pane can
   /// never disable broadcast.
   void _handleTerminalInput(String text) {
-    if ((terminal as _WTermTerminal).userInput) {
+    if (_sessionOnlyInput) {
+      sendToCurrentSession(text);
+    } else if ((terminal as _WTermTerminal).userInput) {
       // Typed/pasted bytes are not automatically a shell command. Password
       // prompts, editors, pagers and full-screen programs receive the same
       // input path, so manual input is deliberately not recorded.
@@ -379,9 +399,31 @@ class TerminalSession extends ChangeNotifier {
     return _homeDirectory;
   }
 
-  void sendCommand(String command, {bool record = true}) {
+  /// Sends app-generated text (hooks, snippets, ZMODEM, AI commands) only to
+  /// this session. Other broadcast targets and protocol replies never see it.
+  void sendToCurrentSession(String text, {bool record = false}) {
+    if (ended || _closed || text.isEmpty) return;
+    send(text, record: record);
+    for (final listener in List.of(_inputListeners)) {
+      listener(text);
+    }
+  }
+
+  /// Sends an app-generated command line only to this session.
+  void sendCommandToCurrentSession(String command, {bool record = true}) {
     final line = command.endsWith('\n') ? command : '$command\n';
-    sendInput(line, record: record);
+    sendToCurrentSession(line, record: record);
+  }
+
+  /// Inserts text without a trailing newline through this session only.
+  void pasteToCurrentSession(String text) {
+    if (ended || _closed || text.isEmpty) return;
+    _sessionOnlyInput = true;
+    try {
+      terminal.paste(text);
+    } finally {
+      _sessionOnlyInput = false;
+    }
   }
 
   void sendInput(String text, {bool record = false}) {

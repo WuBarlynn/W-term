@@ -69,7 +69,9 @@ class NativeVaultSession
     implements
         VaultSession,
         IdentityStore,
+        HostMutationStore,
         FolderTreeStore,
+        FolderMoveStore,
         VaultMaintenance,
         KeyStore,
         PrivateKeyExportStore,
@@ -251,6 +253,31 @@ class NativeVaultSession
     kind: 'hosts',
     json: jsonEncode(profiles.map((h) => h.toJson()).toList()),
   );
+  @override
+  Future<void> setHostFavorite(Set<String> ids, bool favorite) =>
+      native.vaultSetHostFavorite(
+        token: _token,
+        ids: ids.toList(),
+        favorite: favorite,
+      );
+  @override
+  Future<void> setHostWiki(String id, String wiki) =>
+      native.vaultSetHostWiki(token: _token, id: id, wiki: wiki);
+  @override
+  Future<void> deleteHosts(Set<String> ids) =>
+      native.vaultDeleteHosts(token: _token, ids: ids.toList());
+  @override
+  Future<void> writeHostsChecked({
+    required List<HostProfile> expected,
+    required List<HostProfile> next,
+  }) => native.vaultWriteHostsChecked(
+    token: _token,
+    expectedHostsJson: jsonEncode(expected.map((h) => h.toJson()).toList()),
+    hostsJson: jsonEncode(next.map((h) => h.toJson()).toList()),
+  );
+  @override
+  Future<String> moveFolder(String source, String target) =>
+      native.vaultMoveFolder(token: _token, source: source, target: target);
   @override
   Future<List<String>> readFolders() async => List<String>.from(
     jsonDecode(await native.vaultRead(token: _token, kind: 'folders')) as List,

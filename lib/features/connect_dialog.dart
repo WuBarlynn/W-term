@@ -27,10 +27,12 @@ class ConnectionRequest {
 class ConnectDialog extends StatefulWidget {
   final HostProfile? profile;
   final bool persistCredentials;
+  final bool temporary;
   const ConnectDialog({
     super.key,
     this.profile,
     this.persistCredentials = false,
+    this.temporary = false,
   });
   @override
   State<ConnectDialog> createState() => _ConnectDialogState();
@@ -122,7 +124,11 @@ class _ConnectDialogState extends State<ConnectDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text(
-      widget.profile == null ? '新建 SSH 连接' : '连接 ${widget.profile!.name}',
+      widget.temporary
+          ? '临时 SSH 连接'
+          : widget.profile == null
+          ? '新建 SSH 连接'
+          : '连接 ${widget.profile!.name}',
     ),
     content: SizedBox(
       width: 440,
@@ -134,7 +140,9 @@ class _ConnectDialogState extends State<ConnectDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                widget.persistCredentials
+                widget.temporary
+                    ? '临时连接：仅本次连接，本次输入的密码或私钥不会保存，也不会创建主机记录。'
+                    : widget.persistCredentials
                     ? '密码或私钥将加密保存，下次可双击连接。密码留空时使用临时交互式连接，不保存凭证。'
                     : '直接连接服务器，凭证仅用于本次会话。',
                 style: const TextStyle(fontSize: 13),

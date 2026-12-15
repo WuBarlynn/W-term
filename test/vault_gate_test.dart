@@ -166,7 +166,7 @@ void main() {
       expect(find.text('请输入主密码'), findsOneWidget);
       await fill(tester);
       await tester.pumpAndSettle();
-      expect(find.text('Private host'), findsOneWidget);
+      expect(find.text('Private host'), findsNWidgets(2));
       expect(service.vault.folders, ['Work']);
       expect((await old.read()).length, 1);
       await tester.tap(find.byTooltip('锁定保险库'));
@@ -183,7 +183,7 @@ void main() {
       await old.write([]);
       await fill(tester, create: false);
       await tester.pumpAndSettle();
-      expect(find.text('Private host'), findsOneWidget);
+      expect(find.text('Private host'), findsNWidgets(2));
       expect(service.modes, [true, false]);
     },
   );
