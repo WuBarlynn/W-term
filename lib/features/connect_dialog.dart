@@ -50,8 +50,23 @@ class _ConnectDialogState extends State<ConnectDialog> {
   String key = '', keyName = '', certificate = '', certificateName = '';
   bool useKey = false;
   String? error;
+  bool get _savesCredentials =>
+      widget.persistCredentials &&
+      !widget.temporary &&
+      (useKey ? key.isNotEmpty : password.text.isNotEmpty);
+  void _credentialsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    password.addListener(_credentialsChanged);
+  }
+
   @override
   void dispose() {
+    password.removeListener(_credentialsChanged);
     for (final c in [host, port, username, password, passphrase]) {
       c.clear();
       c.dispose();
@@ -143,7 +158,7 @@ class _ConnectDialogState extends State<ConnectDialog> {
                 widget.temporary
                     ? '临时连接：仅本次连接，本次输入的密码或私钥不会保存，也不会创建主机记录。'
                     : widget.persistCredentials
-                    ? '密码或私钥将加密保存，下次可双击连接。密码留空时使用临时交互式连接，不保存凭证。'
+                    ? '密码或私钥将加密保存并在连接前写入本机；即使连接失败，已保存主机配置仍会保留，可在主机列表删除。密码留空时使用临时交互式连接，不保存凭证。'
                     : '直接连接服务器，凭证仅用于本次会话。',
                 style: const TextStyle(fontSize: 13),
               ),
@@ -282,7 +297,10 @@ class _ConnectDialogState extends State<ConnectDialog> {
         onPressed: () => Navigator.pop(context),
         child: const Text('取消'),
       ),
-      FilledButton(onPressed: submit, child: const Text('连接')),
+      FilledButton(
+        onPressed: submit,
+        child: Text(_savesCredentials ? '保存并连接' : '连接'),
+      ),
     ],
   );
 }

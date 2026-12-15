@@ -54,8 +54,21 @@ Future<void> pruneStalePreviewFiles({
           name.startsWith('private-key-export-');
       if (!preview) continue;
       try {
-        final stat = await entity.stat();
-        if (stat.modified.isBefore(cutoff)) {
+        var newest = (await entity.stat()).modified;
+        if (entity is Directory) {
+          await for (final child in entity.list(
+            recursive: true,
+            followLinks: false,
+          )) {
+            try {
+              final modified = (await child.stat()).modified;
+              if (modified.isAfter(newest)) newest = modified;
+            } catch (_) {
+              // A concurrent cleanup may remove a child while scanning.
+            }
+          }
+        }
+        if (newest.isBefore(cutoff)) {
           await entity.delete(recursive: true);
         }
       } catch (_) {

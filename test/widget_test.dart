@@ -27,6 +27,31 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('saved connection explains pre-connect persistence clearly', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: ConnectDialog(persistCredentials: true)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'demo.example');
+    await tester.enterText(fields.at(2), 'demo');
+    await tester.enterText(fields.at(3), 'fixture-only');
+    await tester.pump();
+    expect(find.widgetWithText(FilledButton, '保存并连接'), findsOneWidget);
+    expect(find.textContaining('即使连接失败'), findsOneWidget);
+    await tester.enterText(fields.at(3), '');
+    await tester.pump();
+    expect(find.widgetWithText(FilledButton, '连接'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('phone and keyboard constrained form do not overflow', (
     tester,
   ) async {
