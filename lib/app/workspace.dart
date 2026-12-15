@@ -1899,8 +1899,125 @@ class _WorkspaceState extends State<Workspace>
   final List<HostProfile> _batchQueue = [];
   bool _batchConnecting = false;
 
+  String _batchHostSignature(HostProfile host) => jsonEncode([
+    host.id,
+    host.name,
+    host.host,
+    host.port,
+    host.username,
+    host.group,
+    host.identityId,
+    host.jumpHostIds,
+    host.startupCommand,
+  ]);
+
+  Future<bool> _confirmedBatchUnchanged(List<HostProfile> shown) async {
+    try {
+      final latest = await hostStore.read();
+      final byId = {for (final host in latest) host.id: host};
+      final current = [
+        for (final host in shown)
+          if (byId[host.id] != null) byId[host.id]!,
+      ];
+      if (current.length != shown.length) return false;
+      for (var index = 0; index < shown.length; index++) {
+        if (_batchHostSignature(current[index]) !=
+            _batchHostSignature(shown[index])) {
+          return false;
+        }
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _queueBatchConnections(List<HostProfile> profiles) async {
-    _batchQueue.addAll(profiles);
+    if (profiles.isEmpty) return;
+    var shown = profiles;
+    var changedNotice = false;
+    while (mounted) {
+      final List<HostProfile> current;
+      try {
+        final latest = await hostStore.read();
+        if (!mounted) return;
+        final byId = {for (final host in latest) host.id: host};
+        current = [
+          for (final host in profiles)
+            if (byId[host.id] != null) byId[host.id]!,
+        ];
+      } catch (e) {
+        message('无法读取主机配置：${userFacingError(e)}');
+        return;
+      }
+      if (current.isEmpty) {
+        message('选中的主机已被删除或不再存在。');
+        return;
+      }
+      if (!mounted) return;
+      shown = current;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            changedNotice
+                ? '主机清单已变化，请重新确认'
+                : '批量连接 ${shown.length} 台主机？',
+          ),
+          scrollable: true,
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('将按顺序逐个连接以下主机：'),
+                const SizedBox(height: 8),
+                for (final host in shown)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      host.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      '${host.username}@${host.host}:${host.port}'
+                      '${host.group.isEmpty ? '' : ' · ${host.group}'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                const Text(
+                  '确认后若端点或清单发生变化，会重新展示确认，不沿用旧确认。',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text('连接 ${shown.length} 台'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      if (!await _confirmedBatchUnchanged(shown)) {
+        if (!mounted) return;
+        changedNotice = true;
+        continue;
+      }
+      break;
+    }
+    _batchQueue.addAll(shown);
     if (_batchConnecting) return;
     _batchConnecting = true;
     try {
@@ -5016,7 +5133,9 @@ class _TabViewState extends State<_TabView> {
             connectionId: active.id,
             hostId: active.hostId,
             endpointKey:
-                '${active.host}:${active.profile?.port ?? 22}:${active.username}',
+                '${active.host}:${active.profile?.port ?? 22}:${active.username}'
+                ':${active.profile?.identityId ?? ''}'
+                ':${active.profile?.jumpHostIds.join(',') ?? ''}',
             dropActive: widget.active && files && active.connected,
             followedPath: cwd,
             onCollapse: () => setState(() => files = false),

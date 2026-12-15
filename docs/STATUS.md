@@ -5,10 +5,11 @@
 ## 1.1.46 最近使用主机、终端尾帧夹具与验收记录（2026-12-15）
 
 - B1 第二步：本机加密保存最近成功连接的已保存 hostId 与时间戳（最多 8 条、首页显示最近 5 条），成功连接后记录，去重保序；临时连接、失败连接和未保存主机不记录；首页显示“最近使用”并可清除记录，加载主机时自动清理失效引用；记录不进入加密同步载荷。
+- A2/C1 收尾：批量连接前展示主机名与端点清单（长列表可滚动），确认后执行前再次读取存储，若端点/清单变化则重新展示确认而不沿用旧确认；传输重试端点键加入身份 ID 与跳板路线。
 - C4：将终端输出泵送逻辑提取为可测试函数 `pump_terminal_output`；新增单元测试验证正常 EOF 先排空已排队帧（含拆分 UTF-8 字节）再关闭、主动停止仍优先于读取队列；新增回环 SSH 夹具命令 `tail-eof` 与忽略测试验证真实远端 EOF 尾帧到达且不触发快速停止。
 - D2：新增 `docs/PERFORMANCE_NOTES.md` 记录文件筛选缓存、会话索引复用、同步摘要去重与三组本地终端搜索/高亮微基准（中位数）；明确端到端真机帧耗时实验未执行。
 - D3：新增 `docs/DEVICE_ACCEPTANCE.md`，按交接文档列出 macOS/Windows/iPhone/iPad/Android/隔离弱网矩阵；当前环境无真机，所有真机行诚实标记为“未执行（环境受限）”，并列出自动化替代证据。
-- 验证：Flutter 全量 **434 项**、`flutter analyze` 通过；Rust 库测试 **127 通过 / 20 忽略**；隔离核心夹具 **20 项通过**（含新增 `fixture_normal_eof_drains_tail_frames_without_fast_stop`）；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
+- 验证：Flutter 全量 **435 项**、`flutter analyze` 通过；Rust 库测试 **127 通过 / 20 忽略**；隔离核心夹具 **20 项通过**（含新增 `fixture_normal_eof_drains_tail_frames_without_fast_stop`）；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
 - 发布：待记录。
 
 ## 1.1.45 优化交接批次 A1–C6 与 D1–D2 收尾（2026-12-15）

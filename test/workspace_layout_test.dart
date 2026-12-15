@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/host_store.dart';
@@ -359,5 +360,87 @@ void main() {
     await tester.tap(menu);
     await tester.pumpAndSettle();
     expect(find.text('Prod Web'), findsWidgets);
+  });
+
+  testWidgets('batch connect requires frozen confirmation with endpoints', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = KeychainHostStore();
+    final alpha = HostProfile(
+      id: 'a',
+      name: 'Alpha',
+      host: 'a.example',
+      port: 22,
+      username: 'alice',
+    );
+    await store.write([
+      alpha,
+      HostProfile(
+        id: 'b',
+        name: 'Beta',
+        host: 'b.example',
+        port: 2222,
+        username: 'bob',
+      ),
+    ]);
+    await tester.pumpWidget(MaterialApp(home: Workspace(hostStore: store)));
+    await tester.pumpAndSettle();
+    final sidebar = find.byType(HostsPage);
+    Finder sideText(String name) =>
+        find.descendant(of: sidebar, matching: find.text(name));
+    await tester.tap(sideText('Alpha'));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    try {
+      await tester.tap(sideText('Beta'));
+      await tester.pump();
+    } finally {
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    }
+    await tester.tap(
+      find.descendant(
+        of: sidebar,
+        matching: find.widgetWithText(TextButton, '连接'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('批量连接 2 台主机？'), findsOneWidget);
+    final dialog = find.byType(AlertDialog);
+    expect(
+      find.descendant(
+        of: dialog,
+        matching: find.textContaining('alice@a.example:22'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: dialog,
+        matching: find.textContaining('bob@b.example:2222'),
+      ),
+      findsOneWidget,
+    );
+    await store.write([
+      alpha,
+      HostProfile(
+        id: 'b',
+        name: 'Beta',
+        host: 'b.example',
+        port: 2200,
+        username: 'bob',
+      ),
+    ]);
+    await tester.tap(find.widgetWithText(FilledButton, '连接 2 台'));
+    await tester.pumpAndSettle();
+    expect(find.text('主机清单已变化，请重新确认'), findsOneWidget);
+    expect(find.textContaining('bob@b.example:2200'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('主机清单已变化，请重新确认'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

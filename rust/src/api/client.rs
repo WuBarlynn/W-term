@@ -201,10 +201,7 @@ pub async fn terminal_output(connection_id: String, sink: StreamSink<Vec<u8>>) -
         &mut handoff,
         &live.ack,
         Duration::from_secs(60),
-        |data| {
-            let ok = sink.add(data).is_ok();
-            ok
-        },
+        |data| sink.add(data).is_ok(),
     )
     .await;
     if end == TerminalPumpEnd::Handoff {
@@ -846,33 +843,43 @@ mod terminal_pump_tests {
     use std::time::Duration;
     use tokio::sync::{mpsc, watch, Semaphore};
 
-    fn channels() -> (
-        mpsc::Sender<Vec<u8>>,
-        mpsc::Receiver<Vec<u8>>,
-        watch::Sender<bool>,
-        watch::Receiver<bool>,
-        watch::Sender<u64>,
-        watch::Receiver<u64>,
-    ) {
+    struct PumpChannels {
+        tx: mpsc::Sender<Vec<u8>>,
+        rx: mpsc::Receiver<Vec<u8>>,
+        stop: watch::Sender<bool>,
+        stop_rx: watch::Receiver<bool>,
+        handoff: watch::Sender<u64>,
+        handoff_rx: watch::Receiver<u64>,
+    }
+
+    fn channels() -> PumpChannels {
         let (tx, rx) = mpsc::channel(8);
         let (stop, stop_rx) = watch::channel(false);
         let (handoff, handoff_rx) = watch::channel(0u64);
-        (tx, rx, stop, stop_rx, handoff, handoff_rx)
+        PumpChannels {
+            tx,
+            rx,
+            stop,
+            stop_rx,
+            handoff,
+            handoff_rx,
+        }
     }
 
     #[tokio::test]
     async fn normal_eof_drains_queued_frames_including_split_utf8() {
-        let (tx, mut rx, _stop, mut stop_rx, _handoff, mut handoff_rx) = channels();
-        tx.send(b"frame-1".to_vec()).await.unwrap();
-        tx.send(b"frame-\xe4\xbd".to_vec()).await.unwrap();
-        tx.send(b"\xa0-end".to_vec()).await.unwrap();
-        drop(tx);
+        let mut ch = channels();
+        let _handoff_subscription = ch.handoff.subscribe();
+        ch.tx.send(b"frame-1".to_vec()).await.unwrap();
+        ch.tx.send(b"frame-\xe4\xbd".to_vec()).await.unwrap();
+        ch.tx.send(b"\xa0-end".to_vec()).await.unwrap();
+        drop(ch.tx);
         let ack = Semaphore::new(0);
         let mut frames = Vec::new();
         let end = pump_terminal_output(
-            &mut rx,
-            &mut stop_rx,
-            &mut handoff_rx,
+            &mut ch.rx,
+            &mut ch.stop_rx,
+            &mut ch.handoff_rx,
             &ack,
             Duration::from_secs(1),
             |data| {
@@ -889,10 +896,13 @@ mod terminal_pump_tests {
 
     #[tokio::test]
     async fn explicit_stop_still_breaks_before_queued_frames() {
-        let (tx, mut rx, stop, mut stop_rx, _handoff, mut handoff_rx) = channels();
-        tx.send(b"queued".to_vec()).await.unwrap();
-        stop.send_replace(true);
+        let ch = channels();
+        ch.tx.send(b"queued".to_vec()).await.unwrap();
+        ch.stop.send_replace(true);
         let ack = Semaphore::new(1);
+        let mut rx = ch.rx;
+        let mut stop_rx = ch.stop_rx;
+        let mut handoff_rx = ch.handoff_rx;
         let end = pump_terminal_output(
             &mut rx,
             &mut stop_rx,
