@@ -7,7 +7,7 @@
 - A1：保存连接表单在输入密码/私钥后按钮明确显示“保存并连接”，并说明凭据会在连接前写入本机、连接失败时已保存配置仍保留；密码清空或切回临时交互时恢复“连接”。仍不改变临时连接零持久化语义。
 - C2：启动临时目录清理改为检查目录内最新文件修改时间，避免长时间仍在写入的 `wterm-upload-*` 等任务目录因目录本身时间较旧而被误删。
 - 验证：Flutter 全量 **436 项**、`flutter analyze` 通过；Rust 库测试 **127 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
-- 发布：待记录。
+- 发布：标签工作流（https://github.com/WuBarlynn/W-term/actions/runs/49530190054）的 android、windows、apple-release 成功；validate 因托管 macOS runner 容量取消、publish 跳过，按交付文档 5.2 回退流程使用本次 CI 产物本地运行 `scripts/verify-release-artifacts.sh` 后手动发布。Release v1.1.47 含六项附件与 SHA256SUMS（共 7 个附件），已重新下载并 `shasum -a 256 -c` 校验通过；IPA 版本核对为 1.1.47 (180)，APK 含 classes.dex、三种 ABI 的 `libwterm_core.so` 与 1.1.47 版本字符串，APK 签名由 Android CI 校验。
 
 ## 1.1.46 最近使用主机、终端尾帧夹具与验收记录（2026-12-15）
 
