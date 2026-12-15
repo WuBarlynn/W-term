@@ -89,7 +89,7 @@ class FilesPaneState extends State<FilesPane> {
   List<XFile> uploadSources = const [];
   final history = DirectoryHistory();
   final search = TextEditingController();
-  bool showHidden = true, descending = false, follow = false;
+  bool showHidden = true, descending = false, follow = true;
   bool selecting = false;
   final selected = <String>{};
   FileSort sort = FileSort.name;
@@ -144,14 +144,12 @@ class FilesPaneState extends State<FilesPane> {
           if (mounted) showDirectory(next);
         });
       }
-    }
-    if (follow &&
+    } else if (follow &&
         next != null &&
         next != oldWidget.followedPath &&
-        !busy &&
         listing?.path != next) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && follow) load(next);
+        if (mounted && follow) showDirectory(next);
       });
     }
   }
