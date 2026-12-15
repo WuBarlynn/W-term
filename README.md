@@ -150,6 +150,7 @@ flutter_rust_bridge_codegen generate
 
 ## 文档
 
+- [交付与继续开发交接](docs/DELIVERY_HANDOVER.md)
 - [功能审计](docs/CLOUDTERM_FEATURE_AUDIT.md)
 - [项目状态](docs/STATUS.md)
 - [工作区与分屏](docs/WORKSPACE_TABS.md)

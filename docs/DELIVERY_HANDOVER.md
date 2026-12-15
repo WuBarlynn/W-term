@@ -1,0 +1,202 @@
+# W Term 交付与继续开发交接文档
+
+更新日期：2026-12-15  
+当前正式版本：**1.1.44 (177)**  
+最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.44
+
+本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.44.md`。
+
+---
+
+## 1. 项目概览
+
+- **定位**：基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持 macOS（Apple Silicon / Intel）、iOS / iPadOS、Windows x64、Android。
+- **界面**：Flutter（`lib/`），终端使用 `xterm`，文件/终端/设置/同步/插件界面均在 Flutter 层。
+- **核心**：Rust 1.98.1（`rust/`），通过 flutter_rust_bridge 2.13.0 生成绑定（`lib/src/rust/`）处理 SSH 连接、认证、终端流、SFTP、端口转发、本地加密保险库、同步和传输取消。
+- **同步范围**：**仅保留 GitHub 私有仓库端到端加密同步**。云端账号、团队/组织共享、Gist/S3、Web 端已被用户明确延期，不要自行扩展。
+- **数据安全**：
+  - 仓库是公开 MIT 项目，**绝不可提交**真实私钥、token、ssh 密码、签名 keystore、真实业务主机配置。
+  - 自动化测试和验证只使用隔离夹具、临时目录、合成凭据；不要连接真实业务 SSH / GitHub / 保险库数据。
+  - 不要自动批准未知主机指纹，不要在代理配置失败时回退直连，不要强制推送或删除未知远端同步结果。
+
+---
+
+## 2. 当前交付状态
+
+- 版本常量三处必须同步：
+  - `pubspec.yaml`：`version: 1.1.44+177`
+  - `lib/app/update_checker.dart`：`appVersion = '1.1.44'`、`appBuild = '177'`
+  - `README.md` 与 `docs/STATUS.md` 的当前版本说明
+- 当前发布验证：
+  - GitHub Actions 标签工作流 `49464885832` 全绿（validate、windows、android、apple-release、publish）。
+  - Release 附件共 7 个条目：macOS arm64 DMG、macOS Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、SHA256SUMS.txt。
+  - IPA/APK 已核对为 1.1.44 (177)；APK 在工作流内由 `apksigner` 核对固定签名指纹。
+  - Flutter 全量 **413 项测试**通过，`flutter analyze` 无问题；Rust 最近全量 **123 passed / 19 ignored**（自 1.1.20 起 Rust 核心未改动）。
+- 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
+
+---
+
+## 3. 关键目录与文件
+
+| 路径 | 说明 |
+| --- | --- |
+| `lib/main.dart` | 应用入口、窗口初始化、Rust/设置加载、深链接与托盘 |
+| `lib/app/workspace.dart` | 工作区、标签/分屏/文件面板/窗口关闭与桌面交互 |
+| `lib/features/terminal_pane.dart` | 终端视图、路径预览、提示符目录解析调度、终端内操作 |
+| `lib/features/files_pane.dart` | SFTP 文件面板、上传/下载、预览、移动端分享、目录跟随 |
+| `lib/app/terminal_session.dart` | 终端会话、输入跟踪、OSC 7/OSC 9/OSC 133 解析、目录通知 |
+| `lib/app/shell_prompt.dart` | 常见提示符目录解析（**不向终端发送命令**） |
+| `lib/app/command_completion.dart` | 内置补全、历史建议、远端动态补全查询解析与过滤 |
+| `lib/app/native_image.dart` | `dev.wterm/image` 原生解码通道封装 |
+| `lib/app/temporary_directory.dart` | 临时目录、分享延迟清理、启动清扫 |
+| `lib/app/folder_access.dart` / `folder_upload.dart` | 文件夹访问（iPhone 安全作用域 / Android SAF 缓存导入）与上传计划 |
+| `lib/app/share_archive.dart` | 移动端文件夹 ZIP 打包 |
+| `lib/features/detached_terminal.dart` | 独立终端窗口（Windows 标题栏/拖动/控制） |
+| `rust/src/api/client.rs` | SSH/SFTP/传输/取消/状态采样等核心 API |
+| `rust/src/session.rs` | 会话、认证与连接生命周期 |
+| `android/app/src/main/kotlin/dev/wterm/wterm/MainActivity.kt` | Android 生物识别、APK 安装、SAF 文件夹导入取消、图像解码 |
+| `ios/Runner/AppDelegate.swift` | iOS 原生通道（文件夹、剪贴板、字体、生物识别、图像解码、Scene 多窗口） |
+| `macos/Runner/MainFlutterWindow.swift` | macOS 原生窗口、拖动、剪贴板、字体、生物识别、图像解码 |
+| `windows/runner/` | Windows Runner；隐藏标题栏由 Dart 的 `window_manager` 设置 |
+| `.github/workflows/build.yml` | 唯一 Build 工作流（分支验证 + 标签发布） |
+| `scripts/verify-release-artifacts.sh` | 发布附件结构与 SHA256 校验 |
+| `test/` | 413 项 Flutter 测试 |
+| `docs/` | STATUS、功能审计、路线图、发布说明与专题文档 |
+
+---
+
+## 4. 工具链与常用命令
+
+```bash
+# Flutter SDK 在本机的路径示例；如未在 PATH 中请替换为实际路径
+export PATH="/Users/a5580/development/flutter/bin:$PATH"
+
+flutter pub get --enforce-lockfile
+flutter analyze
+flutter test
+
+# Rust 核心校验（CI 中执行）
+cargo fmt --manifest-path rust/Cargo.toml -- --check
+cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
+bash scripts/test-core.sh
+
+# Apple 本地构建（会生成本地 Podfile / 修改 xcodeproj；不要提交这些生成改动）
+flutter build macos --debug
+flutter build ios --debug --simulator --no-codesign
+```
+
+- 修改 `rust/src/api/` 后运行 `flutter_rust_bridge_codegen generate`，并把 Rust 与生成绑定一起提交。
+- **工作区注意**：本地 Flutter 构建/测试会生成或修改未跟踪的 `ios/Podfile`、`ios/Podfile.lock`、`macos/Podfile`、`macos/Podfile.lock`，并可能修改 `ios/Flutter/*.xcconfig`、`macos/Flutter/*.xcconfig`、`ios/Runner.xcodeproj/project.pbxproj`、`macos/Runner.xcodeproj/project.pbxproj` 和 workspace 配置。这些属于本机 CocoaPods 集成产物，**提交前 revert 生成改动，不要提交 Podfile/xcconfig/pbxproj**。
+
+---
+
+## 5. 发布流程与签名
+
+### 5.1 单一 Build 工作流
+
+- 分支推送：`validate`（Flutter analyze/test、Rust fmt/clippy/test、Python 测试、vault bridge、macOS/iOS 模拟器构建）、`windows`、`android` 执行；`apple-release` 与 `publish` 因 `if: startsWith(github.ref, 'refs/tags/v')` 显示 skipped，这是正常设计。
+- 标签推送：两任务真正执行，生成 DMG（arm64/Intel）、未签名 IPA、Windows 安装包/便携 ZIP、Android APK，`publish` 校验后创建并公开 Release。
+- 发布前必须先让 main 分支构建全绿，再打 `v<version>` 标签（用户明确要求）。
+- 版本号、构建号、`pubspec.yaml`、`update_checker.dart`、README、STATUS、审计、路线图、Release Notes 必须在同一次提交/标签内同步。
+
+### 5.2 发布产物与校验
+
+- `scripts/verify-release-artifacts.sh 1.1.x <build> <release-dir>` 校验六个二进制名称、非空、macOS DMG 版本/架构、IPA Payload、Windows `wterm.exe`、APK `classes.dex` 和 `lib/*/libwterm_core.so`，并生成 `SHA256SUMS.txt`。
+- 下载 Release 附件后应 `shasum -a 256 -c SHA256SUMS.txt`，核对 IPA `CFBundleShortVersionString`/`CFBundleVersion`，APK 版本字符串和 ABI 库（`lib/arm64-v8a/libapp.so`、`armeabi-v7a`、`x86_64`）。
+- **macOS runner 容量问题**：GitHub 托管 macOS runner 有时会在排队中取消 `validate`/`apple-release`/`publish`（曾多次出现在标签构建）。处理顺序：
+  1. `gh run rerun <run-id> --failed` 重跑被取消的任务；
+  2. 若构建任务均成功但 `publish` 持续因 runner 取消，可下载该次 run 的 artifacts（`gh run download <run-id> -D <stage>`），按 publish 步骤在本地组装 `release/`、运行 `scripts/verify-release-artifacts.sh`，然后 `gh release create --draft`、`gh release upload ... --clobber`、`gh release edit <tag> --draft=false --latest`；发布后再次下载附件复核 SHA256。1.1.41 曾用此方式完成。
+
+### 5.3 Android 固定签名（重要）
+
+- 1.1.21 起使用仓库外的长期 release keystore：
+  - `~/.config/wterm-signing/wterm-release.jks`
+  - `~/.config/wterm-signing/password.txt`
+  - 本地忽略的 `android/key.properties` 指向它们
+- GitHub Secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`（`wterm`）、`ANDROID_KEY_PASSWORD`。
+- 预期证书 SHA-256 指纹：
+  `22:AF:14:BD:CC:5E:CA:E7:27:6E:63:2A:65:41:8A:45:CF:0B:7E:62:B8:8B:55:87:8B:69:38:5F:59:99:AC:C7`
+  仓库参考文件 `scripts/android-signing-fingerprint.txt`，CI 用 `apksigner` 校验。
+- **绝不可轮换/丢失此密钥**，否则已安装用户无法覆盖升级。请所有者备份 keystore 与密码；绝不可提交。标签构建强制 release 签名（`WTERM_REQUIRE_RELEASE_SIGNING=true`）。
+- 1.1.20 及以前为一次性 debug 签名，旧用户第一次升级到 1.1.21+ 需备份后卸载重装一次。
+
+---
+
+## 6. 已完成的主要能力与最近迭代
+
+完整时间线见 [STATUS.md](STATUS.md)；功能对照见 [CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)。
+
+- 连接/认证：SSH 密码、加密私钥、键盘交互/MFA、SSH 证书、跳板路由、HTTP CONNECT/SOCKS5 代理、本地/远程/动态端口转发、主机指纹阻断。
+- 终端/工作区：多标签/分屏/拖拽重排、会话恢复、输入广播、搜索、高亮、tmux、系统监控、独立窗口、深链接、托盘与全局快捷键。
+- 文件/传输：SFTP 浏览/编辑/权限、上传/下载队列、取消与重试、目录递归、ZMODEM、移动端分享面板、iOS/Android 文件夹上传、Android SAF 导入取消、移动端文件夹 ZIP 打包、临时文件延迟清理。
+- 预览：文本/Markdown/图片/PDF/OOXML；SVG 内嵌；AVIF/HEIC/HEIF 通过 Apple ImageIO 与 Android BitmapFactory 解码为 PNG 内嵌，解码不可用回退系统应用/分享。
+- 安全：SQLCipher 保险库、iOS/macOS/Windows/Android 快速解锁、Android 隐私遮罩、命令历史加密与敏感输入排除、AI 只读白名单与上下文脱敏、更新包 SHA256 与架构选择。
+- 同步：GitHub 私有仓库端到端加密同步、冲突审阅、密钥轮换、自动同步、版本历史恢复。
+- 最近 1.1.33–1.1.44 重点：
+  - 标签/主机单击移除双击判定延迟；双击统一系统 300 ms；
+  - 隐藏标签停止光标闪烁、状态采样、会话信息重绘；分割线改用终端主题背景/细线；
+  - 终端目录路径点击直接打开文件面板跳转；
+  - 默认开启文件面板跟随终端目录；
+  - 移除自动 shell 探测/OSC 7 注入与提示；改为被动解析常见提示符（`user@host:/path#/$`、`~/path$`、`[user@host /path]$`）+ 静默 `pwd` 解析 `~`，**不向终端发送任何命令**；
+  - Windows 空白标题栏/侧栏拖动、双击最大化、关闭按钮直连确认并先隐藏窗口；Windows 独立终端窗口标题栏控制；
+  - Android SAF 文件夹导入可取消；ZMODEM 文件名清洗；移动端分享临时文件延迟清理；AVIF/HEIC 系统回退。
+- 可选功能：远端动态补全（默认关闭；仅固定只读 `git for-each-ref`/`docker ps` 查询，`git -C` 使用终端 OSC 7 目录并 shell 转义，30 秒缓存、单查询限流，设置随加密设置同步）。
+
+---
+
+## 7. 明确边界、已知限制与待真机验收
+
+**用户明确延期/不在范围（不要自行开发为当前目标）**
+- Cloud Term 云账号、组织/团队共享与角色权限、SSH 公钥目录、审计日志、多端在线状态。
+- Gist / S3 等其它同步后端、Web 端。
+- Flutter 渲染器的 WebGL/DOM 切换（不适用于当前应用形态）。
+
+**设计边界/已知限制**
+- 未加引号的含空格终端路径不自动识别（存在歧义，保留选中文本/右键预览）。
+- 上传/下载队列不跨应用重启恢复（SSH 会话与安全作用域无法跨进程恢复）；重试只重试失败项。
+- 提示符目录解析只覆盖常见含路径的提示符；不包含路径的 PS1、特殊框架/全屏程序内无法推断，此时文件面板保持上一目录/主目录。**不要重新引入自动向终端发送探测/钩子命令**（用户明确反对终端出现这些命令回显和自动提示）。
+- Windows/Linux 无内置 AVIF/HEIC 解码器时回退系统应用/分享；Windows 依赖系统 HEIF/AVIF 扩展是否安装。
+- 命令历史只记录主机与用户，不含远端机器 IP/来源字段；旧版快捷键同步载荷仅迁移未自定义的默认组合。
+- Linux 没有当前交付的 Flutter 窗口工程；不要声称 Linux 已构建/验收。
+
+**需要真机/真实环境验收（自动化/CI 不能替代）**
+- Android：真实 SAF 目录（本地/云盘）复制速度、4 GB/2000 项限制提示、取消/缓存清理、ZIP 分享落地、指纹/面部/虹膜解锁、应用内 APK 安装/覆盖升级、隐私遮罩、分享面板保存、原生抽屉动画/边缘滑动。
+- Windows：标签栏空白/侧栏拖动、独立窗口标题栏、关闭按钮响应、最大化/还原/多显示器/触控板、物理键盘/中文输入法、自动更新安装。
+- Apple：Touch ID/Face ID、iPad 多窗口共享保险库与最后窗口关闭锁定、iOS 抽屉手势、签名/真机安装。
+- 真实 SSH/代理/转发/跳板、GitHub 双设备同时同步与冲突、弱网/后台/外接键盘、至少四周日用。
+- 提示符解析在 bash/zsh/fish 及自定义 PS1 下的实际识别；文件面板默认跟随与手动关闭的交互手感。
+
+---
+
+## 8. 推荐继续开发方式
+
+1. **多轮本地开发再触发 Action**：用户明确希望先累积多轮改动与测试，避免每改一行就构建/等待。建议本地一次完成 2–5 个相关改动，跑 `flutter analyze` + `flutter test`（必要时本地 macOS/iOS 编译），再统一提交到 main 触发一次分支构建。
+2. **分支构建全绿后再打标签**：`git tag -a v<version> -b?` 实际命令为 `git tag -a v<version> -m "W Term <version>" && git push origin v<version>`。标签构建才会执行 `apple-release` 与 `publish`。
+3. **版本同步清单**：`pubspec.yaml`、`lib/app/update_checker.dart`、`README.md`、`docs/STATUS.md`、`docs/CLOUDTERM_FEATURE_AUDIT.md`、`docs/DEVELOPMENT_ROADMAP_1.1.md`、新建 `docs/RELEASE_NOTES_<version>.md`。发布后把 Release 证据和验证结果写入 STATUS，并修正审计/路线图中过时描述。
+4. **发布后复核**：下载六项附件 + SHA256SUMS，核对 IPA/APK 版本与 APK ABI/dex，确认 APK 固定签名指纹；在 STATUS 记录 Release 链接与验证结果。
+5. **避免破坏已有体验的约束**：
+   - 不要向终端自动输入任何 shell 命令/钩子（用户明确要求）；
+   - 保留原生控件与手势（macOS AppKit 红绿灯与原生窗口拖动、原生 `Scaffold.drawer`、系统分享面板）；
+   - 不合并/删减两个顶部栏（标签栏 + 工具栏），不浪费工作区垂直空间；
+   - 标签单击/主机单击/拖动必须保持即时响应；
+   - 分屏线使用终端主题配色，不要恢复浅色宽条；
+   - 隐藏标签暂停后台重绘/采样；
+   - 本地测试/构建生成的 Podfile、xcconfig、pbxproj 改动提交前 revert；
+   - 提交前检查 `git status`，不要误提交任何密钥、token、真实主机配置或生成产物。
+6. **建议下一步优先级**（在无真实设备反馈前均为可选优化）：
+   - 在更多 PS1 格式/多行提示符下增强被动目录解析，或提供不产生终端回显的其它只读方式（不得注入命令）；
+   - 进一步降低多标签/多分屏的 IndexedStack 构建成本（先测量再改）；
+   - 为 Windows 独立窗口/关闭/拖动和文件面板跟随补充真机验收记录；
+   - 若用户提供真实设备反馈，优先修复实际故障，不盲目追加功能。
+
+---
+
+## 9. 交接检查清单
+
+- [ ] 已阅读 `docs/STATUS.md` 最新 10 个版本记录与 `docs/CLOUDTERM_FEATURE_AUDIT.md` 的“仍未完成”段。
+- [ ] `git status` 仅有预期改动；未跟踪的 `ios/Podfile`、`macos/Podfile` 等本地产物不提交。
+- [ ] 版本三处同步；release notes 已创建；README/docs 已同步。
+- [ ] `flutter analyze`、`flutter test` 通过；Rust 未改则注明未改，改则完成 fmt/clippy/test。
+- [ ] main 分支构建（validate/windows/android）成功后再打 `v*` 标签。
+- [ ] 标签构建的 `apple-release` 与 `publish` 成功，或按 5.2 的 runner 取消回退流程本地校验并发布，随后下载 Release 附件复核。
+- [ ] 未向终端添加自动命令/提示；未提交密钥或真实数据；未擅自启用被延期的云端范围。
