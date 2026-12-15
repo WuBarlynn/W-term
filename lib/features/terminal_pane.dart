@@ -42,6 +42,7 @@ import '../app/errors.dart';
 import '../app/preview_policy.dart';
 import '../app/workspace_layout.dart';
 import '../app/native_image.dart';
+import '../app/shell_prompt.dart';
 import '../app/temporary_directory.dart';
 
 /// A view over a [TerminalSession]. Multiple panes never own the SSH session;
@@ -117,6 +118,7 @@ class _TerminalPaneState extends State<TerminalPane> {
   bool _selectionRouteAdded = false;
   final _inputTracker = TerminalInputTracker();
   Timer? _highlightTimer;
+  Timer? _promptDirectoryTimer;
   int? _highlightSignature;
   static const _imeChannel = MethodChannel('dev.wterm/biometrics');
   List<CommandCompletion> _completions = const [];
@@ -414,6 +416,33 @@ class _TerminalPaneState extends State<TerminalPane> {
   void _markLinksDirty() {
     _linkRepaint.value++;
     if (keywordHighlights.enabled) _scheduleHighlights();
+    _schedulePromptDirectory();
+  }
+
+  void _schedulePromptDirectory() {
+    if (widget.session.isLocal) return;
+    _promptDirectoryTimer?.cancel();
+    _promptDirectoryTimer = Timer(const Duration(milliseconds: 350), () {
+      unawaited(_detectPromptDirectory());
+    });
+  }
+
+  Future<void> _detectPromptDirectory() async {
+    if (!mounted) return;
+    final buffer = widget.session.terminal.buffer;
+    final y = buffer.absoluteCursorY;
+    if (y < 0 || y >= buffer.lines.length) return;
+    final raw = parsePromptDirectory(buffer.lines[y].getText());
+    if (raw == null) return;
+    var directory = resolvePromptDirectory(raw);
+    if (directory == null && raw.startsWith('~')) {
+      final home = await widget.session.homeDirectory();
+      if (!mounted) return;
+      directory = resolvePromptDirectory(raw, home: home);
+    }
+    if (directory != null) {
+      widget.session.updateDirectoryFromPrompt(directory);
+    }
   }
 
   void _imeFocusChanged() {
@@ -2491,6 +2520,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     _removeSelectionRoute();
     _terminalScroll.dispose();
     _highlightTimer?.cancel();
+    _promptDirectoryTimer?.cancel();
     _shellProbeTimer?.cancel();
     _statusTimer?.cancel();
     _infoTimer?.cancel();

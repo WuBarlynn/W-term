@@ -84,6 +84,8 @@ class TerminalSession extends ChangeNotifier {
   int? _lastColumns, _lastRows;
   String? currentDirectory;
   final ValueNotifier<String?> currentDirectoryNotifier = ValueNotifier(null);
+  bool _directoryFromOsc7 = false;
+  String? _homeDirectory;
   String? reportedShell;
   static int _offlineSequence = 0;
 
@@ -199,6 +201,7 @@ class TerminalSession extends ChangeNotifier {
     final value = uri?.path;
     if (value == null || value.isEmpty) return;
     currentDirectory = Uri.decodeComponent(value);
+    _directoryFromOsc7 = true;
     currentDirectoryNotifier.value = currentDirectory;
     notifyListeners();
   }
@@ -343,6 +346,39 @@ class TerminalSession extends ChangeNotifier {
 
   /// Sends an explicitly constructed command from an in-app action. Only this
   /// path records history, so credentials typed at a prompt never enter it.
+  /// Updates the directory from a parsed prompt only when the shell has not
+  /// already reported OSC 7 for this session.
+  void updateDirectoryFromPrompt(String directory) {
+    if (_ended || _closed || _directoryFromOsc7) return;
+    if (directory.isEmpty || directory == currentDirectory) return;
+    currentDirectory = directory;
+    currentDirectoryNotifier.value = directory;
+    notifyListeners();
+  }
+
+  Future<String?> homeDirectory() async {
+    if (isLocal) {
+      return Platform.environment['HOME'] ??
+          Platform.environment['USERPROFILE'];
+    }
+    if (_homeDirectory != null) return _homeDirectory;
+    try {
+      final raw = await native.runCommand(
+        connectionId: connectionId,
+        command: 'pwd',
+      );
+      final lines = raw
+          .split('\n')
+          .map((line) => line.trim())
+          .where((line) => line.startsWith('/'))
+          .toList();
+      if (lines.isNotEmpty) _homeDirectory = lines.last;
+    } catch (_) {
+      // Prompt-derived relative directories stay unresolved if home is unknown.
+    }
+    return _homeDirectory;
+  }
+
   void sendCommand(String command, {bool record = true}) {
     final line = command.endsWith('\n') ? command : '$command\n';
     sendInput(line, record: record);
