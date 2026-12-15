@@ -58,7 +58,6 @@ class FilesPane extends StatefulWidget {
   final String hostId;
   final bool dropActive;
   final String? followedPath;
-  final VoidCallback? onEnableDirectoryReporting;
   final VoidCallback? onCollapse;
   const FilesPane({
     super.key,
@@ -66,7 +65,6 @@ class FilesPane extends StatefulWidget {
     this.hostId = '',
     this.dropActive = true,
     this.followedPath,
-    this.onEnableDirectoryReporting,
     this.onCollapse,
   });
   @override
@@ -1868,28 +1866,6 @@ class FilesPaneState extends State<FilesPane> {
         children: [
           Column(
             children: [
-              if (widget.onEnableDirectoryReporting != null &&
-                  (widget.followedPath == null || widget.followedPath!.isEmpty))
-                Material(
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 2, 4, 2),
-                    child: Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            '终端未上报当前目录',
-                            style: TextStyle(fontSize: 11),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: widget.onEnableDirectoryReporting,
-                          child: const Text('启用目录上报'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
               DirectoryHistoryBar(
                 history: history,
                 busy: busy,
