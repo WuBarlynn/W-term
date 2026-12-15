@@ -62,12 +62,14 @@ void main() {
     );
     await tester.pump();
     expect(transferCenter.uploading, isTrue);
-    expect(find.byTooltip('后台上传中 · 共 1 项 · 第 1/1 项'), findsOneWidget);
+    expect(find.byTooltip('后台上传中 · 共 1 项 · 第 1/1 项 · 当前文件 42%'), findsOneWidget);
     expect(find.byTooltip('停止全部传输'), findsOneWidget);
     expect(find.text('1 项'), findsOneWidget);
     expect(find.text('42%'), findsOneWidget);
     expect(task.progress, closeTo(0.42, 0.001));
-    await tester.tap(find.byTooltip('后台上传中 · 共 1 项 · 第 1/1 项'));
+    await tester.tap(
+      find.byTooltip('后台上传中 · 共 1 项 · 第 1/1 项 · 当前文件 42%'),
+    );
     await tester.pumpAndSettle();
     expect(find.text('上传任务'), findsOneWidget);
     expect(find.text('backup.tar'), findsOneWidget);

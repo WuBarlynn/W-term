@@ -104,11 +104,11 @@ class TransferStatusButton extends StatelessWidget {
           ? Icons.cloud_upload_outlined
           : Icons.downloading;
       final count = transferCenter.runningCount;
-      final stage = transferCenter.runningStage;
+      final detail = transferCenter.progressDetail;
       return Tooltip(
         message:
             '${transferCenter.uploading ? '后台上传中' : '后台下载中'} · 共 $count 项'
-            '${stage == null ? '' : ' · $stage'}',
+            '${detail == null ? '' : ' · $detail'}',
         child: InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: () => _openQueue(context),

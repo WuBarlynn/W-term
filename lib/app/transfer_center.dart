@@ -38,6 +38,18 @@ class TransferCenter extends ChangeNotifier {
     return null;
   }
 
+  String? get progressDetail {
+    final percent = progress;
+    final value = percent == null ? null : (percent * 100).round();
+    final stage = runningStage;
+    if (stage != null && value != null) {
+      return '$stage · 当前文件 $value%';
+    }
+    if (stage != null) return stage;
+    if (value != null) return '当前文件 $value%';
+    return null;
+  }
+
   int get uploadFailures => _uploadBatch?.failedIndices.length ?? 0;
   int get downloadFailures =>
       (_downloadBatch?.failedIndices.length ?? 0) +

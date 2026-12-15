@@ -4942,7 +4942,8 @@ class _TabViewState extends State<_TabView> {
             key: _filesKey(active.id),
             connectionId: active.id,
             hostId: active.hostId,
-            endpointKey: '${active.host}:${active.username}',
+            endpointKey:
+                '${active.host}:${active.profile?.port ?? 22}:${active.username}',
             dropActive: widget.active && files && active.connected,
             followedPath: cwd,
             onCollapse: () => setState(() => files = false),
