@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{mpsc, watch, Semaphore};
 
 #[derive(Clone, Debug)]
 pub struct ServerIdentity {
@@ -143,6 +144,47 @@ pub async fn authenticate_jump(
     )
     .await
 }
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TerminalPumpEnd {
+    Closed,
+    Handoff,
+    Stopped,
+    SinkClosed,
+    AckFailed,
+}
+
+pub(crate) async fn pump_terminal_output<S: FnMut(Vec<u8>) -> bool>(
+    rx: &mut mpsc::Receiver<Vec<u8>>,
+    stop: &mut watch::Receiver<bool>,
+    handoff: &mut watch::Receiver<u64>,
+    ack: &Semaphore,
+    ack_timeout: Duration,
+    mut sink: S,
+) -> TerminalPumpEnd {
+    loop {
+        let data = tokio::select! { biased;
+            _ = handoff.changed() => return TerminalPumpEnd::Handoff,
+            _ = stop.changed() => return TerminalPumpEnd::Stopped,
+            data = rx.recv() => data,
+        };
+        let Some(data) = data else {
+            return TerminalPumpEnd::Closed;
+        };
+        if !sink(data) {
+            return TerminalPumpEnd::SinkClosed;
+        }
+        // One unacknowledged frame across FFI; no unbounded Dart message queue.
+        let permit = tokio::select! { biased;
+            _ = handoff.changed() => return TerminalPumpEnd::Handoff,
+            permit = tokio::time::timeout(ack_timeout, ack.acquire()) => permit,
+        };
+        match permit {
+            Ok(Ok(permit)) => permit.forget(),
+            _ => return TerminalPumpEnd::AckFailed,
+        }
+    }
+}
+
 pub async fn terminal_output(connection_id: String, sink: StreamSink<Vec<u8>>) -> Result<()> {
     let live = session::live(&connection_id).await?;
     let mut rx = live
@@ -153,31 +195,21 @@ pub async fn terminal_output(connection_id: String, sink: StreamSink<Vec<u8>>) -
         .context("Output already subscribed")?;
     let mut stop = live.stop.subscribe();
     let mut handoff = live.handoff.subscribe();
-    loop {
-        let data = tokio::select! { biased;
-            _ = handoff.changed() => {
-                *live.output.lock().await = Some(rx);
-                return Ok(());
-            }
-            _ = stop.changed() => break,
-            data = rx.recv() => data
-        };
-        let Some(data) = data else { break };
-        if sink.add(data).is_err() {
-            break;
-        }
-        // One unacknowledged frame across FFI; no unbounded Dart message queue.
-        let permit = tokio::select! { biased;
-            _ = handoff.changed() => {
-                *live.output.lock().await = Some(rx);
-                return Ok(());
-            }
-            permit = tokio::time::timeout(Duration::from_secs(60), live.ack.acquire()) => permit,
-        };
-        match permit {
-            Ok(Ok(permit)) => permit.forget(),
-            _ => break,
-        }
+    let end = pump_terminal_output(
+        &mut rx,
+        &mut stop,
+        &mut handoff,
+        &live.ack,
+        Duration::from_secs(60),
+        |data| {
+            let ok = sink.add(data).is_ok();
+            ok
+        },
+    )
+    .await;
+    if end == TerminalPumpEnd::Handoff {
+        *live.output.lock().await = Some(rx);
+        return Ok(());
     }
     session::disconnect(&connection_id).await
 }
@@ -806,6 +838,72 @@ pub async fn preview_text(connection_id: String, path: String) -> Result<String>
         bail!("Preview limited to 256 KiB; download the file instead");
     }
     String::from_utf8(bytes).context("File is not UTF-8 text")
+}
+
+#[cfg(test)]
+mod terminal_pump_tests {
+    use super::{pump_terminal_output, TerminalPumpEnd};
+    use std::time::Duration;
+    use tokio::sync::{mpsc, watch, Semaphore};
+
+    fn channels() -> (
+        mpsc::Sender<Vec<u8>>,
+        mpsc::Receiver<Vec<u8>>,
+        watch::Sender<bool>,
+        watch::Receiver<bool>,
+        watch::Sender<u64>,
+        watch::Receiver<u64>,
+    ) {
+        let (tx, rx) = mpsc::channel(8);
+        let (stop, stop_rx) = watch::channel(false);
+        let (handoff, handoff_rx) = watch::channel(0u64);
+        (tx, rx, stop, stop_rx, handoff, handoff_rx)
+    }
+
+    #[tokio::test]
+    async fn normal_eof_drains_queued_frames_including_split_utf8() {
+        let (tx, mut rx, _stop, mut stop_rx, _handoff, mut handoff_rx) = channels();
+        tx.send(b"frame-1".to_vec()).await.unwrap();
+        tx.send(b"frame-\xe4\xbd".to_vec()).await.unwrap();
+        tx.send(b"\xa0-end".to_vec()).await.unwrap();
+        drop(tx);
+        let ack = Semaphore::new(0);
+        let mut frames = Vec::new();
+        let end = pump_terminal_output(
+            &mut rx,
+            &mut stop_rx,
+            &mut handoff_rx,
+            &ack,
+            Duration::from_secs(1),
+            |data| {
+                frames.push(data);
+                ack.add_permits(1);
+                true
+            },
+        )
+        .await;
+        assert_eq!(end, TerminalPumpEnd::Closed);
+        let joined: Vec<u8> = frames.concat();
+        assert_eq!(joined, b"frame-1frame-\xe4\xbd\xa0-end");
+    }
+
+    #[tokio::test]
+    async fn explicit_stop_still_breaks_before_queued_frames() {
+        let (tx, mut rx, stop, mut stop_rx, _handoff, mut handoff_rx) = channels();
+        tx.send(b"queued".to_vec()).await.unwrap();
+        stop.send_replace(true);
+        let ack = Semaphore::new(1);
+        let end = pump_terminal_output(
+            &mut rx,
+            &mut stop_rx,
+            &mut handoff_rx,
+            &ack,
+            Duration::from_secs(1),
+            |_| panic!("stop must win before reading queued frames"),
+        )
+        .await;
+        assert_eq!(end, TerminalPumpEnd::Stopped);
+    }
 }
 
 #[cfg(test)]

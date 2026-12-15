@@ -65,6 +65,14 @@ async def shell_impl(process, marker):
     async for line in process.stdin:
         if line.strip() == 'exit':
             break
+        if line.strip() == 'tail-eof':
+            process.stdout.write('TAIL-1')
+            process.stdout.write('TAIL-2-')
+            process.stdout.write('你')
+            process.stdout.write('好END\r\n')
+            await asyncio.sleep(0.05)
+            process.exit(0)
+            return
         process.stdout.write('ECHO:' + line)
     process.exit(0)
 

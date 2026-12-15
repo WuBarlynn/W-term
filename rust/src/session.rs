@@ -877,6 +877,43 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "Run scripts/test-core.sh to start the loopback fixture"]
+    async fn fixture_normal_eof_drains_tail_frames_without_fast_stop() {
+        let id = password_session().await;
+        let state = live(&id).await.unwrap();
+        let mut output = state.output.lock().await.take().unwrap();
+        let mut stop = state.stop.subscribe();
+        let mut handoff = state.handoff.subscribe();
+        client::write_terminal(id.clone(), b"tail-eof\n".to_vec())
+            .await
+            .unwrap();
+        let mut frames = Vec::new();
+        let end = tokio::time::timeout(
+            Duration::from_secs(10),
+            client::pump_terminal_output(
+                &mut output,
+                &mut stop,
+                &mut handoff,
+                &state.ack,
+                Duration::from_secs(5),
+                |data| {
+                    frames.push(data);
+                    state.ack.add_permits(1);
+                    true
+                },
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(end, client::TerminalPumpEnd::Closed);
+        let joined = String::from_utf8(frames.concat()).unwrap();
+        assert!(joined.contains("WTERM_FIXTURE_READY"));
+        assert!(joined.contains("TAIL-1"), "joined={joined:?}");
+        assert!(joined.contains("TAIL-2-你好END"), "joined={joined:?}");
+        assert!(!*state.stop.borrow());
+        disconnect(&id).await.unwrap();
+    }
+    #[tokio::test]
+    #[ignore = "Run scripts/test-core.sh to start the loopback fixture"]
     async fn fixture_encrypted_private_key_and_terminal() {
         let root = std::env::var("WTERM_FIXTURE_ROOT").unwrap();
         let key = tokio::fs::read_to_string(format!("{root}/client_key"))

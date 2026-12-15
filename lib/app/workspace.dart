@@ -30,6 +30,7 @@ import '../features/forwarding_dialog.dart';
 import 'errors.dart';
 import 'app_version_label.dart';
 import 'host_store.dart';
+import 'recent_hosts.dart';
 import 'identity_store.dart';
 import 'snippet_store.dart';
 import 'sync_store.dart';
@@ -79,8 +80,15 @@ import 'trust_store.dart';
 class Workspace extends StatefulWidget {
   final TrustStore? trustStore;
   final HostStore? hostStore;
+  final RecentHosts? recentHosts;
   final VoidCallback? onLock;
-  const Workspace({super.key, this.trustStore, this.hostStore, this.onLock});
+  const Workspace({
+    super.key,
+    this.trustStore,
+    this.hostStore,
+    this.recentHosts,
+    this.onLock,
+  });
   @override
   State<Workspace> createState() => _WorkspaceState();
 }
@@ -123,6 +131,7 @@ class _WorkspaceState extends State<Workspace>
   late final Future<void> Function() _appCloseHandler = _confirmWindowClose;
   late final TrustStore trust = widget.trustStore ?? KeychainTrustStore();
   late final HostStore hostStore = widget.hostStore ?? KeychainHostStore();
+  late final RecentHosts recentHosts = widget.recentHosts ?? RecentHosts();
   final scaffoldKey = GlobalKey<ScaffoldState>();
   final hostPanelKey = GlobalKey<HostsPageState>();
   bool showIdentities = false, sidebarCollapsed = false, focusMode = false;
@@ -133,6 +142,7 @@ class _WorkspaceState extends State<Workspace>
   final tabs = <WorkspaceTab>[];
   List<HostProfile> _favoriteHosts = [];
   List<HostProfile> _homeHosts = [];
+  List<RecentHostEntry> _recentHosts = [];
   bool _homeHostsLoading = true;
   String? _homeHostsError;
   int selected = -1, attempt = 0;
@@ -923,6 +933,9 @@ class _WorkspaceState extends State<Workspace>
         );
       }
       if (sessionProfile != null) _applyStartup(session, sessionProfile);
+      if (sessionProfile != null && sessionProfile.id.isNotEmpty) {
+        unawaited(_recordRecentHost(sessionProfile.id));
+      }
       _scheduleLayoutSave();
       handedOff = true;
       activeOperationId = null;
@@ -2163,9 +2176,35 @@ class _WorkspaceState extends State<Workspace>
     }
   }
 
+  Future<void> _recordRecentHost(String hostId) async {
+    try {
+      final entries = await recentHosts.record(hostId);
+      if (mounted) setState(() => _recentHosts = entries);
+    } catch (_) {
+      // Recording a convenience timestamp must never fail a connection.
+    }
+  }
+
+  Future<void> _clearRecentHosts() async {
+    try {
+      await recentHosts.clear();
+      if (mounted) setState(() => _recentHosts = []);
+    } catch (_) {}
+  }
+
   Future<void> _loadHomeHosts() async {
     try {
       final hosts = await hostStore.read();
+      var recent = const <RecentHostEntry>[];
+      try {
+        recent = await recentHosts.read();
+        final valid = {for (final host in hosts) host.id};
+        if (recent.any((entry) => !valid.contains(entry.hostId))) {
+          recent = await recentHosts.prune(valid);
+        }
+      } catch (_) {
+        // Recent hosts are optional; host loading must still succeed.
+      }
       if (!mounted) return;
       final same =
           !_homeHostsLoading &&
@@ -2176,12 +2215,20 @@ class _WorkspaceState extends State<Workspace>
             (index) =>
                 jsonEncode(_homeHosts[index].toJson()) ==
                 jsonEncode(hosts[index].toJson()),
+          ).every((unchanged) => unchanged) &&
+          _recentHosts.length == recent.length &&
+          List.generate(
+            recent.length,
+            (index) =>
+                _recentHosts[index].hostId == recent[index].hostId &&
+                _recentHosts[index].lastUsedMs == recent[index].lastUsedMs,
           ).every((unchanged) => unchanged);
       if (same) return;
       setState(() {
         _homeHosts = hosts;
         _homeHostsLoading = false;
         _homeHostsError = null;
+        _recentHosts = recent;
       });
     } catch (e) {
       if (!mounted) return;
@@ -4321,6 +4368,12 @@ class _WorkspaceState extends State<Workspace>
             : a.name.toLowerCase().compareTo(b.name.toLowerCase());
       });
     final homeHosts = sortedHosts.take(6).toList();
+    final byId = {for (final host in _homeHosts) host.id: host};
+    final recentHosts = [
+      for (final entry in _recentHosts)
+        if (byId[entry.hostId] != null) byId[entry.hostId]!,
+    ].take(5).toList();
+    final shownHosts = recentHosts.isNotEmpty ? recentHosts : homeHosts;
     final desktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
     final narrow = MediaQuery.sizeOf(context).width < 760;
     void temporary() => unawaited(connect(null, null, _ConnectIntent.temporary));
@@ -4390,13 +4443,33 @@ class _WorkspaceState extends State<Workspace>
                 alignment: WrapAlignment.center,
                 children: actions,
               ),
-              if (homeHosts.isNotEmpty) ...[
+              if (shownHosts.isNotEmpty) ...[
                 const SizedBox(height: 20),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 460),
                   child: Column(
                     children: [
-                      for (final host in homeHosts)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          children: [
+                            Text(
+                              recentHosts.isNotEmpty ? '最近使用' : '已保存主机',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const Spacer(),
+                            if (recentHosts.isNotEmpty)
+                              TextButton(
+                                onPressed: _clearRecentHosts,
+                                child: const Text('清除最近使用'),
+                              ),
+                          ],
+                        ),
+                      ),
+                      for (final host in shownHosts)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 6),
                           child: Material(
