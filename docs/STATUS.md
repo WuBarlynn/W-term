@@ -7,6 +7,7 @@
 - 文件面板 `follow` 默认改为开启：终端目录（OSC 7 或提示符解析）变化时自动跳转；面板顶部按钮可关闭跟随以手动浏览。
 - 跟随更新改用 `showDirectory` 排队，加载中不丢目录变化。
 - 验证：Flutter 全量 **413 项**、`flutter analyze` 通过。Rust 本轮未改动。默认跟随与手动浏览的交互手感仍需真机验收。
+- 发布：标签工作流（https://github.com/WuBarlynn/W-term/actions/runs/49464885832）成功；Release v1.1.44 含六项附件与 SHA256SUMS，已下载复核；IPA 版本核对为 1.1.44 (177)，APK 版本字符串 1.1.44 (177)，APK 签名由 Android CI 校验。
 
 ## 1.1.43 提示符目录跟随（2026-12-15）
 
