@@ -9,7 +9,7 @@
 - UI：右上角收藏图标与同步/聚焦/新建按钮垂直居中一致；聚焦模式“退出聚焦模式”控件下移到终端工具栏下方（top 42），不再遮挡工具栏按钮；左侧文件夹默认全部收起（未分类主机保持可见），标题栏新增全部展开/全部收起按钮。
 - macOS 侧栏滚动：主机行悬停高亮改为行内局部状态，避免快速滚动触发整页重建；按 Flutter macOS 已知问题在窗口 first responder 切换时隐藏 `NSTextInsertionIndicator`，避免聚焦输入框时 trackpad 滚动出现严重卡顿/假死。
 - 验证：Flutter 全量 **444 项**、`flutter analyze` 通过；Rust 库测试 **128 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过；macOS 本地 debug 构建通过。
-- 发布：待记录。
+- 发布：[v1.1.50](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.50) 完成。主分支 CI [49759927196](https://github.com/WuBarlynn/W-term/actions/runs/49759927196) 全绿（Android 因 Maven Central 429 限流重跑通过）；标签工作流 [49768224328](https://github.com/WuBarlynn/W-term/actions/runs/49768224328) 的 validate、windows、android、apple-release 成功，publish 因 macOS runner 容量取消，按交接文档回退：下载成功任务产物本地组装，`scripts/verify-release-artifacts.sh 1.1.50 183` 通过，发布 7 个附件（含 `SHA256SUMS.txt`），下载后 SHA-256 全部校验通过，IPA 版本 1.1.50 (183)，APK 含 classes.dex 与 arm64/armeabi-v7a/x86_64 的 libwterm_core.so。
 
 ## 1.1.49 macOS 失焦恢复重试与 Windows 自动切英文（2026-12-16）
 
