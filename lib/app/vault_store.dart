@@ -105,15 +105,31 @@ class NativeVaultSession
   Future<void> _captureSettings() async {
     final export = _exportSettings;
     if (export == null) return;
-    final json = await export();
-    await native.vaultWrite(token: _token, kind: 'settings', json: json);
+    final exported = await export();
+    final current = await native.vaultRead(token: _token, kind: 'settings');
+    final document = SyncedSettings.upsertPlatformSettings(
+      document: current.trim().isEmpty || current.trim() == '[]'
+          ? null
+          : current,
+      platform: SyncedSettings.currentPlatformKey,
+      settingsJson: exported,
+    );
+    await native.vaultWrite(
+      token: _token,
+      kind: 'settings',
+      json: document,
+    );
   }
 
   Future<void> _applySettings() async {
     final import = _importSettings;
     if (import == null) return;
-    final json = await native.vaultRead(token: _token, kind: 'settings');
-    if (json.trim().isEmpty) return;
+    final document = await native.vaultRead(token: _token, kind: 'settings');
+    final json = SyncedSettings.settingsForPlatform(
+      document,
+      SyncedSettings.currentPlatformKey,
+    );
+    if (json == null || json.trim().isEmpty) return;
     await import(json);
   }
 

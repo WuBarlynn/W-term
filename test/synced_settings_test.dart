@@ -124,6 +124,53 @@ void main() {
     expect(highlights.toJson()['keywords'], ['error', 'failed']);
   });
 
+  test('synced settings keep separate platform profiles and migrate legacy', () {
+    const mac = '{"version":1,"appearance":{"palette":"nord"}}';
+    const win = '{"version":1,"appearance":{"palette":"mono"}}';
+    const legacy = '{"version":1,"appearance":{"palette":"legacy"}}';
+    final migrated = SyncedSettings.upsertPlatformSettings(
+      document: legacy,
+      platform: 'macos',
+      settingsJson: mac,
+    );
+    var doc = jsonDecode(migrated) as Map<String, dynamic>;
+    expect(doc['version'], 2);
+    var profiles = doc['profiles'] as Map<String, dynamic>;
+    expect(profiles['macos'], jsonDecode(mac));
+    expect(profiles['app'], jsonDecode(legacy));
+    final added = SyncedSettings.upsertPlatformSettings(
+      document: migrated,
+      platform: 'windows',
+      settingsJson: win,
+    );
+    doc = jsonDecode(added) as Map<String, dynamic>;
+    profiles = doc['profiles'] as Map<String, dynamic>;
+    expect(profiles['macos'], jsonDecode(mac));
+    expect(profiles['windows'], jsonDecode(win));
+    expect(profiles['app'], jsonDecode(legacy));
+    const updatedWin = '{"version":1,"appearance":{"palette":"solarized"}}';
+    final updated = SyncedSettings.upsertPlatformSettings(
+      document: added,
+      platform: 'windows',
+      settingsJson: updatedWin,
+    );
+    expect(
+      jsonDecode(SyncedSettings.settingsForPlatform(updated, 'macos')!),
+      jsonDecode(mac),
+    );
+    expect(
+      jsonDecode(SyncedSettings.settingsForPlatform(updated, 'windows')!),
+      jsonDecode(updatedWin),
+    );
+    expect(
+      jsonDecode(SyncedSettings.settingsForPlatform(updated, 'ios')!),
+      jsonDecode(legacy),
+    );
+    expect(SyncedSettings.platformKeyFor('macOS'), 'macos');
+    expect(SyncedSettings.platformKeyFor('Windows'), 'windows');
+    expect(SyncedSettings.platformKeyFor('android'), 'android');
+  });
+
   test('failed sync applies committed settings before the next capture', () async {
     var nativeSettings = '{"theme":"old"}';
     var uiSettings = <String, dynamic>{'theme': 'old'};

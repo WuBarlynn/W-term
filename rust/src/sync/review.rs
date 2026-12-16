@@ -399,14 +399,24 @@ pub(super) fn describe(r: &Review, plan: &MergePlan) -> SyncConflictReview {
         items: plan
             .conflicts
             .iter()
-            .map(|c| SyncConflictItem {
-                kind: kind(&c.key.kind).into(),
-                id: c.key.id.clone(),
-                local_summary: summary(&c.key.kind, payload(c.local.as_ref())),
-                remote_summary: summary(&c.key.kind, payload(c.remote.as_ref())),
-                local_deleted: c.local_deleted(),
-                remote_deleted: c.remote_deleted(),
-                changed_fields: differences(c),
+            .map(|c| {
+                let platform_label = |value| {
+                    let text = summary(&c.key.kind, value);
+                    if c.key.kind == Kind::Settings && c.key.id != "app" {
+                        format!("平台：{}\n{text}", c.key.id)
+                    } else {
+                        text
+                    }
+                };
+                SyncConflictItem {
+                    kind: kind(&c.key.kind).into(),
+                    id: c.key.id.clone(),
+                    local_summary: platform_label(payload(c.local.as_ref())),
+                    remote_summary: platform_label(payload(c.remote.as_ref())),
+                    local_deleted: c.local_deleted(),
+                    remote_deleted: c.remote_deleted(),
+                    changed_fields: differences(c),
+                }
             })
             .collect(),
     }

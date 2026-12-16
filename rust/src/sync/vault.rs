@@ -83,7 +83,7 @@ pub(super) fn validate_value(key: &Key, value: &Value) -> Result<()> {
         }
         Kind::Settings => {
             let json = Zeroizing::new(serde_json::to_string(value)?);
-            validate_settings(&json)
+            validate_settings_profile(&json)
         }
     }
 }
@@ -153,14 +153,31 @@ pub(super) fn current(db: &Connection) -> Result<Vec<Record>> {
         validate_settings(&settings)?;
         let value: Value =
             serde_json::from_str(&settings).map_err(|_| anyhow::anyhow!("同步设置格式无效"))?;
-        records.push(Record {
-            key: Key {
-                kind: Kind::Settings,
-                id: "app".into(),
-            },
-            revision: revision.clone(),
-            value: Some(value),
-        });
+        if value.get("version").and_then(Value::as_u64) == Some(2) {
+            for (platform, profile) in value
+                .get("profiles")
+                .and_then(Value::as_object)
+                .context("同步设置缺少平台配置")?
+            {
+                records.push(Record {
+                    key: Key {
+                        kind: Kind::Settings,
+                        id: platform.clone(),
+                    },
+                    revision: revision.clone(),
+                    value: Some(profile.clone()),
+                });
+            }
+        } else {
+            records.push(Record {
+                key: Key {
+                    kind: Kind::Settings,
+                    id: "app".into(),
+                },
+                revision: revision.clone(),
+                value: Some(value),
+            });
+        }
     }
     let mut stmt =
         db.prepare("SELECT id,name,username,kind,password,private_key,passphrase FROM identities")?;
@@ -330,7 +347,7 @@ pub(super) fn apply_in_transaction(tx: &Connection, plan: &MergePlan) -> Result<
     let mut hosts = vec![];
     let mut snippets = vec![];
     let mut folders = Value::Array(vec![]);
-    let mut settings = None;
+    let mut settings_profiles = BTreeMap::<String, Value>::new();
     tx.execute("DELETE FROM identities", [])?;
     for record in &merged.records {
         let Some(value) = &record.value else {
@@ -366,7 +383,9 @@ pub(super) fn apply_in_transaction(tx: &Connection, plan: &MergePlan) -> Result<
             Kind::Host => hosts.push(value),
             Kind::Snippet => snippets.push(value),
             Kind::Folders => folders = value.clone(),
-            Kind::Settings => settings = Some(value.clone()),
+            Kind::Settings => {
+                settings_profiles.insert(record.key.id.clone(), value.clone());
+            }
         }
     }
     for (kind, value) in [
@@ -377,20 +396,21 @@ pub(super) fn apply_in_transaction(tx: &Connection, plan: &MergePlan) -> Result<
         let json = Zeroizing::new(value);
         put_record(tx, kind, &json)?;
     }
-    if let Some(value) = settings {
-        let json = Zeroizing::new(serde_json::to_string(&value)?);
+    if settings_profiles.is_empty() {
+        tx.execute("DELETE FROM records WHERE kind='settings'", [])?;
+    } else {
+        let document = serde_json::json!({
+            "version": 2,
+            "profiles": settings_profiles,
+        });
+        let json = Zeroizing::new(serde_json::to_string(&document)?);
         validate_settings(&json)?;
         put_record(tx, "settings", &json)?;
-    } else {
-        tx.execute("DELETE FROM records WHERE kind='settings'", [])?;
     }
     Ok(())
 }
 
-pub(crate) fn validate_settings(json: &str) -> Result<()> {
-    ensure!(json.len() <= 4 * 1024 * 1024, "同步设置超过 4 MiB");
-    let value: Value =
-        serde_json::from_str(json).map_err(|_| anyhow::anyhow!("同步设置格式无效"))?;
+fn validate_settings_profile_value(value: &Value) -> Result<()> {
     let object = value.as_object().context("同步设置格式无效")?;
     ensure!(
         object.get("version").and_then(Value::as_u64) == Some(1),
@@ -412,4 +432,42 @@ pub(crate) fn validate_settings(json: &str) -> Result<()> {
     );
     ensure!(object.len() <= 8, "同步设置字段过多");
     Ok(())
+}
+
+pub(crate) fn validate_settings_profile(json: &str) -> Result<()> {
+    ensure!(json.len() <= 4 * 1024 * 1024, "同步设置超过 4 MiB");
+    let value: Value =
+        serde_json::from_str(json).map_err(|_| anyhow::anyhow!("同步设置格式无效"))?;
+    validate_settings_profile_value(&value)
+}
+
+pub(crate) fn validate_settings(json: &str) -> Result<()> {
+    ensure!(json.len() <= 4 * 1024 * 1024, "同步设置超过 4 MiB");
+    let value: Value =
+        serde_json::from_str(json).map_err(|_| anyhow::anyhow!("同步设置格式无效"))?;
+    let object = value.as_object().context("同步设置格式无效")?;
+    match object.get("version").and_then(Value::as_u64) {
+        Some(1) => validate_settings_profile_value(&value),
+        Some(2) => {
+            ensure!(object.len() == 2, "同步设置字段过多");
+            let profiles = object
+                .get("profiles")
+                .and_then(Value::as_object)
+                .context("同步设置缺少平台配置")?;
+            ensure!(profiles.len() <= 16, "同步设置平台配置过多");
+            for (platform, profile) in profiles {
+                ensure!(
+                    !platform.is_empty()
+                        && platform.len() <= 64
+                        && platform
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+                    "同步设置平台标识无效"
+                );
+                validate_settings_profile_value(profile)?;
+            }
+            Ok(())
+        }
+        _ => anyhow::bail!("不支持的同步设置版本"),
+    }
 }

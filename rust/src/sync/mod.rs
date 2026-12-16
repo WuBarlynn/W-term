@@ -129,13 +129,22 @@ impl Snapshot {
                 ensure!(record.key.id == "tree", "文件夹集合 ID 无效");
             }
             if record.key.kind == Kind::Settings {
-                ensure!(record.key.id == "app", "设置集合 ID 无效");
+                let id = &record.key.id;
+                ensure!(
+                    id == "app"
+                        || (id.len() <= 64
+                            && id
+                                .chars()
+                                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')),
+                    "设置集合 ID 无效"
+                );
             }
         }
         for (kind, count) in live_counts {
             let limit = match kind {
                 Kind::Snippet => 1000,
-                Kind::Folders | Kind::Settings => 1,
+                Kind::Settings => 16,
+                Kind::Folders => 1,
                 _ => 10000,
             };
             ensure!(count <= limit, "同步记录超过保险库容量限制");

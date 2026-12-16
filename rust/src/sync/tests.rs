@@ -451,10 +451,76 @@ fn sync_settings_roundtrip_and_merge() {
     assert!(plan.is_resolved());
     apply_merge(&mut a, &plan).unwrap();
     let stored: Value = serde_json::from_str(&read_record(&a, "settings").unwrap()).unwrap();
-    assert_eq!(stored, settings);
+    assert_eq!(stored["version"], 2);
+    assert_eq!(stored["profiles"]["app"], settings);
     let recaptured = capture(&a, plan.snapshot().unwrap(), DEVICE_A).unwrap();
-    assert!(recaptured
-        .records
-        .iter()
-        .any(|r| r.key.kind == Kind::Settings));
+    assert!(recaptured.records.iter().any(|r| {
+        r.key.kind == Kind::Settings && r.key.id == "app" && r.value.as_ref() == Some(&settings)
+    }));
+}
+
+#[test]
+fn sync_settings_are_scoped_per_platform_record() {
+    let profile = |palette: &str| {
+        json!({
+            "version": 1,
+            "appearance": {"palette": palette, "fontSize": 15},
+            "plugins": {"linkUnderline": true},
+            "pinned": {"version": 1, "entries": []},
+            "highlights": {"enabled": false, "keywords": [], "colorArgb": 0},
+            "shortcuts": {"version": 1, "bindings": {}}
+        })
+    };
+    let (_dir, mut a, mut b, base0) = pair();
+    let initial = json!({
+        "version": 2,
+        "profiles": {"macos": profile("nord"), "windows": profile("default")}
+    });
+    put_record(&a, "settings", &initial.to_string()).unwrap();
+    let snap_a = capture(&a, &base0, DEVICE_A).unwrap();
+    let snap_b = capture(&b, &base0, DEVICE_B).unwrap();
+    let first = merge(&base0, &snap_b, &snap_a).unwrap();
+    assert!(first.is_resolved());
+    apply_merge(&mut b, &first).unwrap();
+    let base = first.snapshot().unwrap().clone();
+    let mut changed_a = initial.clone();
+    changed_a["profiles"]["macos"]["appearance"]["palette"] = json!("solarized");
+    let mut changed_b = initial.clone();
+    changed_b["profiles"]["windows"]["appearance"]["palette"] = json!("mono");
+    put_record(&a, "settings", &changed_a.to_string()).unwrap();
+    put_record(&b, "settings", &changed_b.to_string()).unwrap();
+    let local_a = capture(&a, &base, DEVICE_A).unwrap();
+    let local_b = capture(&b, &base, DEVICE_B).unwrap();
+    let plan = merge(&base, &local_a, &local_b).unwrap();
+    assert!(
+        plan.is_resolved(),
+        "different platforms must not conflict on application settings"
+    );
+    let snapshot = plan.snapshot().unwrap().clone();
+    let record = |platform: &str| {
+        snapshot
+            .records
+            .iter()
+            .find(|r| r.key.kind == Kind::Settings && r.key.id == platform)
+            .and_then(|r| r.value.clone())
+            .unwrap()
+    };
+    assert_eq!(record("macos")["appearance"]["palette"], "solarized");
+    assert_eq!(record("windows")["appearance"]["palette"], "mono");
+    let plan_b = merge(&base, &local_b, &local_a).unwrap();
+    assert!(plan_b.snapshot().unwrap() == &snapshot);
+    apply_merge(&mut a, &plan).unwrap();
+    apply_merge(&mut b, &plan_b).unwrap();
+    for db in [&a, &b] {
+        let stored: Value = serde_json::from_str(&read_record(db, "settings").unwrap()).unwrap();
+        assert_eq!(stored["version"], 2);
+        assert_eq!(
+            stored["profiles"]["macos"]["appearance"]["palette"],
+            "solarized"
+        );
+        assert_eq!(
+            stored["profiles"]["windows"]["appearance"]["palette"],
+            "mono"
+        );
+    }
 }
