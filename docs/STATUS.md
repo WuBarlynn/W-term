@@ -8,7 +8,7 @@
 - Windows 左下角版本号：原生 `dev.wterm/biometrics` 通道新增 `buildVersion`，返回 `FLUTTER_VERSION_MAJOR.MINOR.PATCH (BUILD)`，`AppVersionLabel` 在 Windows 侧栏与锁屏恢复显示 “W Term 1.1.52 (185)”。
 - macOS 第三方输入法激活：确认 W Term 的 App Sandbox 会拒绝访问其他应用的 pid-local TSM 端口（`CFMessagePortCreatePerProcessRemote` 返回 nil），导致切回第三方输入法时仅视觉切换、IMK 控制器未激活、输入法菜单显示省略号；在全部 macOS entitlements 增加 `com.apple.security.temporary-exception.mach-lookup.local-name = [com.apple.tsm.portname]`，签名脚本校验该 entitlement 保留。沙盒夹具实测 TSM 返回 `reply error=0` 并成功切回微信输入法。
 - 验证：Flutter 全量 **446 项**、`flutter analyze` 通过；Rust 库测试 **128 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过；macOS 本地 debug 构建通过。
-- 发布：待记录。
+- 发布：[v1.1.52](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.52) 完成。主分支 CI [49817513255](https://github.com/WuBarlynn/W-term/actions/runs/49817513255) 全绿；标签工作流 [49824998372](https://github.com/WuBarlynn/W-term/actions/runs/49824998372) validate、windows、android、apple-release 成功，publish 因 macOS runner 容量取消，按交接文档回退：下载成功任务产物本地组装，`scripts/verify-release-artifacts.sh 1.1.52 185` 通过，发布 7 个附件并下载复核 SHA-256、IPA 1.1.52 (185) 与 APK ABI/Rust 核心。
 
 ## 1.1.51 断线终端回车重连（2026-12-16）
 
