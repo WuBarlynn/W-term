@@ -212,7 +212,7 @@ class _PluginSettingsDialogState extends State<PluginSettingsDialog> {
                   ? null
                   : (value) => setState(() => imeAutoEnglish = value),
               title: const Text('终端自动切英文输入'),
-              subtitle: const Text('聚焦终端时切到 ASCII 键盘，离开时恢复原输入法'),
+              subtitle: const Text('聚焦终端时切到 ASCII 键盘；离开终端或切换到其他应用时恢复原输入法'),
             ),
           if (defaultTargetPlatform == TargetPlatform.windows)
             SwitchListTile(

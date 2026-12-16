@@ -13,6 +13,9 @@ class MainFlutterWindow: NSWindow {
   private var showHotKeyRef: EventHotKeyRef?
   private var showHotKeyHandler: EventHandlerRef?
   private var previousInputSource: TISInputSource?
+  private var selectedAsciiInputSource: TISInputSource?
+  private var asciiInputWanted = false
+  private var inputSourceObservers: [NSObjectProtocol] = []
   private var fontChannel: FlutterMethodChannel?
   private var clipboardChannel: FlutterMethodChannel?
   private var imageChannel: FlutterMethodChannel?
@@ -188,6 +191,7 @@ class MainFlutterWindow: NSWindow {
     registerShowHotKey()
     super.awakeFromNib()
     configureTitlebar()
+    configureInputSourceHandling()
   }
 
   /// Borderless window: no native titlebar drag region, with AppKit traffic
@@ -378,25 +382,81 @@ class MainFlutterWindow: NSWindow {
   deinit {
     let center = NotificationCenter.default
     fullScreenObservers.forEach(center.removeObserver)
+    inputSourceObservers.forEach(center.removeObserver)
     if let dragMonitor {
       NSEvent.removeMonitor(dragMonitor)
     }
   }
 
-  private func setAsciiInput(_ ascii: Bool) {
-    if ascii {
-      if previousInputSource == nil {
-        previousInputSource =
-          TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
-      }
-      if let layout =
-        TISCopyCurrentASCIICapableKeyboardInputSource()?.takeRetainedValue() {
-        TISSelectInputSource(layout)
-      }
-    } else if let previous = previousInputSource {
-      TISSelectInputSource(previous)
-      previousInputSource = nil
+  private func configureInputSourceHandling() {
+    let center = NotificationCenter.default
+    let restore: (Notification) -> Void = { [weak self] _ in
+      self?.restorePreviousInputSource()
     }
+    let apply: (Notification) -> Void = { [weak self] _ in
+      self?.applyAsciiInputIfNeeded()
+    }
+    inputSourceObservers.append(
+      center.addObserver(
+        forName: NSApplication.didResignActiveNotification,
+        object: nil, queue: .main, using: restore))
+    inputSourceObservers.append(
+      center.addObserver(
+        forName: NSApplication.willTerminateNotification,
+        object: nil, queue: .main, using: restore))
+    inputSourceObservers.append(
+      center.addObserver(
+        forName: NSApplication.didBecomeActiveNotification,
+        object: nil, queue: .main, using: apply))
+    inputSourceObservers.append(
+      center.addObserver(
+        forName: NSWindow.didResignKeyNotification,
+        object: self, queue: .main, using: restore))
+    inputSourceObservers.append(
+      center.addObserver(
+        forName: NSWindow.didBecomeKeyNotification,
+        object: self, queue: .main, using: apply))
+  }
+
+  private func inputSourceId(_ source: TISInputSource?) -> String? {
+    guard let source,
+          let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceID)
+    else { return nil }
+    return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+  }
+
+  private func setAsciiInput(_ ascii: Bool) {
+    asciiInputWanted = ascii
+    if ascii {
+      applyAsciiInputIfNeeded()
+    } else {
+      restorePreviousInputSource()
+    }
+  }
+
+  private func applyAsciiInputIfNeeded() {
+    guard asciiInputWanted, NSApp.isActive, isKeyWindow else { return }
+    if previousInputSource == nil {
+      previousInputSource =
+        TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+    }
+    guard let layout =
+      TISCopyCurrentASCIICapableKeyboardInputSource()?.takeRetainedValue()
+    else { return }
+    selectedAsciiInputSource = layout
+    TISSelectInputSource(layout)
+  }
+
+  private func restorePreviousInputSource() {
+    guard let previous = previousInputSource else { return }
+    let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+    let selected = selectedAsciiInputSource
+    // Keep a manual input source change made while the terminal was focused.
+    if selected == nil || inputSourceId(current) == inputSourceId(selected) {
+      TISSelectInputSource(previous)
+    }
+    previousInputSource = nil
+    selectedAsciiInputSource = nil
   }
 
   private func registerShowHotKey() {
