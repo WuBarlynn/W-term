@@ -15,6 +15,7 @@ class MainFlutterWindow: NSWindow {
   private var previousInputSource: TISInputSource?
   private var selectedAsciiInputSource: TISInputSource?
   private var asciiInputWanted = false
+  private var inputRestoreGeneration = 0
   private var inputSourceObservers: [NSObjectProtocol] = []
   private var fontChannel: FlutterMethodChannel?
   private var clipboardChannel: FlutterMethodChannel?
@@ -425,6 +426,19 @@ class MainFlutterWindow: NSWindow {
     return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
   }
 
+  private func inputSourceIsASCIICapable(_ source: TISInputSource?) -> Bool {
+    guard let source,
+          let raw = TISGetInputSourceProperty(
+            source, kTISPropertyInputSourceIsASCIICapable)
+    else { return false }
+    return CFBooleanGetValue(
+      Unmanaged<CFBoolean>.fromOpaque(raw).takeUnretainedValue())
+  }
+
+  private func cancelPendingInputRestores() {
+    inputRestoreGeneration &+= 1
+  }
+
   private func setAsciiInput(_ ascii: Bool) {
     asciiInputWanted = ascii
     if ascii {
@@ -435,10 +449,14 @@ class MainFlutterWindow: NSWindow {
   }
 
   private func applyAsciiInputIfNeeded() {
+    if NSApp.isActive {
+      cancelPendingInputRestores()
+    }
     guard asciiInputWanted, NSApp.isActive, isKeyWindow else { return }
+    let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+    if inputSourceIsASCIICapable(current) { return }
     if previousInputSource == nil {
-      previousInputSource =
-        TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+      previousInputSource = current
     }
     guard let layout =
       TISCopyCurrentASCIICapableKeyboardInputSource()?.takeRetainedValue()
@@ -449,14 +467,41 @@ class MainFlutterWindow: NSWindow {
 
   private func restorePreviousInputSource() {
     guard let previous = previousInputSource else { return }
+    let previousId = inputSourceId(previous)
     let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
     let selected = selectedAsciiInputSource
+    let selectedId = inputSourceId(selected)
     // Keep a manual input source change made while the terminal was focused.
-    if selected == nil || inputSourceId(current) == inputSourceId(selected) {
-      TISSelectInputSource(previous)
+    if selected == nil || inputSourceId(current) == selectedId {
+      let status = TISSelectInputSource(previous)
+      // macOS can apply the next app's remembered source right after this
+      // notification; re-assert the restore once that transition settles.
+      if !NSApp.isActive, status == noErr,
+         let previousId, let selectedId, previousId != selectedId {
+        scheduleInputRestoreRetries(
+          previous: previous, previousId: previousId, selectedId: selectedId)
+      }
     }
     previousInputSource = nil
     selectedAsciiInputSource = nil
+  }
+
+  private func scheduleInputRestoreRetries(
+    previous: TISInputSource, previousId: String, selectedId: String
+  ) {
+    cancelPendingInputRestores()
+    let generation = inputRestoreGeneration
+    for delay in [0.05, 0.15, 0.35] {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+        guard let self, self.inputRestoreGeneration == generation,
+              !NSApp.isActive else { return }
+        let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+        let currentId = self.inputSourceId(current)
+        if currentId == previousId { return }
+        guard currentId == selectedId else { return }
+        TISSelectInputSource(previous)
+      }
+    }
   }
 
   private func registerShowHotKey() {

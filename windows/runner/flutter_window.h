@@ -6,6 +6,8 @@
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
 
+#include <windows.h>
+
 #include <memory>
 
 #include "win32_window.h"
@@ -32,6 +34,17 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       font_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      input_channel_;
+
+  void ApplyAsciiInput();
+  void RestorePreviousInputLayout();
+
+  bool ascii_input_wanted_ = false;
+  bool has_previous_input_layout_ = false;
+  bool english_layout_loaded_by_us_ = false;
+  HKL previous_input_layout_ = nullptr;
+  HKL selected_english_layout_ = nullptr;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

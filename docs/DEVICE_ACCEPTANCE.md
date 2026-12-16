@@ -1,12 +1,12 @@
 # 真机验收矩阵（D3）
 
-更新日期：2026-12-15。当前环境只有本地 macOS 构建机与 GitHub Actions CI，没有可用的 Windows x64、iPhone/iPad、Android 真机或隔离弱网测试网络；下表中所有真机流程均标记为 **未执行（环境受限）**，不以 CI 构建、模拟器或单元测试替代真机结论。
+更新日期：2026-12-16。当前环境只有本地 macOS 构建机与 GitHub Actions CI，没有可用的 Windows x64、iPhone/iPad、Android 真机或隔离弱网测试网络；下表中所有真机流程均标记为 **未执行（环境受限）**，不以 CI 构建、模拟器或单元测试替代真机结论。
 
 | 环境 | 必测流程 | 结果 | 记录内容 |
 | --- | --- | --- | --- |
 | macOS Apple Silicon | 原生窗口按钮、拖动、独立窗口收回、输入法、Touch ID、Finder 拖入、浅深切换 | 未执行（环境受限） | 系统与架构、窗口尺寸、操作前后截图、焦点是否误切 |
 | macOS Intel | 同上，DMG 安装/启动/版本显示 | 未执行（环境受限） | 架构 `x86_64`、DMG 挂载与版本、Intel 真机运行 |
-| Windows x64 | 空白标题栏和侧栏拖动、最大化/还原、独立窗口关闭、多显示器 DPI、中文输入、安装与更新 | 未执行（环境受限） | 窗口缩放、实际关闭响应、异常提示；安装仅在获准测试环境验证 |
+| Windows x64 | 空白标题栏和侧栏拖动、最大化/还原、独立窗口关闭、多显示器 DPI、中文输入与自动切英文布局、安装与更新 | 未执行（环境受限） | 窗口缩放、实际关闭响应、异常提示；安装仅在获准测试环境验证 |
 | iPhone | 边缘抽屉、软键盘、安全区域、系统分享、目录选择、Face ID、后台后返回 | 未执行（环境受限） | 方向、键盘状态、授权释放、是否错误重连或丢失输入 |
 | iPad | 分屏尺寸、外接键盘、第二窗口、共享解锁、关闭最后窗口 | 未执行（环境受限） | 每个窗口可见主机、锁定状态、变更传播 |
 | Android | 本地/云盘 SAF、取消、缓存回收、ZIP 分享、生物识别、隐私遮罩、安装器覆盖升级 | 未执行（环境受限） | 提供方、数据规模、空间变化、权限结果、测试设备签名升级 |
@@ -14,8 +14,8 @@
 
 ## 已执行的自动化替代证据
 
-- Flutter 全量测试与 `flutter analyze`（当前 438 项通过）。
-- Rust 库测试（127 通过 / 20 忽略）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`。
+- Flutter 全量测试与 `flutter analyze`（当前 439 项通过）。
+- Rust 库测试（128 通过 / 20 忽略）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`。
 - `scripts/test-core.sh`：隔离回环 SSH/SFTP 夹具、Probe/代理/跳板/转发/SFTP/交互认证/终端正常 EOF 尾帧测试。
 - `scripts/test-vault-bridge.sh`：SQLCipher 保险库桥接。
 - 主分支与标签 GitHub Actions：macOS/iOS 模拟器构建、Windows Release + 安装器冒烟、Android APK 结构与固定签名指纹校验、发布附件校验与 `SHA256SUMS.txt`。

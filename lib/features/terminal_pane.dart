@@ -450,7 +450,11 @@ class _TerminalPaneState extends State<TerminalPane> {
   }
 
   void _applyImeState() {
-    if (!(Theme.of(context).platform == TargetPlatform.macOS)) return;
+    final platform = Theme.of(context).platform;
+    if (platform != TargetPlatform.macOS &&
+        platform != TargetPlatform.windows) {
+      return;
+    }
     unawaited(
       _imeChannel
           .invokeMethod<void>(

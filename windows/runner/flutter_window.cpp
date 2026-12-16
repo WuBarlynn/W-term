@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include <flutter/standard_method_codec.h>
@@ -30,6 +31,46 @@ int CALLBACK CollectFontFamily(const LOGFONTW* logfont, const TEXTMETRICW*,
     }
   }
   return 1;
+}
+
+constexpr UINT kApplyAsciiInputMessage = WM_APP + 0x51;
+
+bool IsEnglishLayout(HKL layout) {
+  if (layout == nullptr) {
+    return false;
+  }
+  const WORD language_id =
+      LOWORD(reinterpret_cast<UINT_PTR>(layout));
+  return PRIMARYLANGID(language_id) == LANG_ENGLISH;
+}
+
+bool SameLayout(HKL first, HKL second) {
+  return reinterpret_cast<UINT_PTR>(first) ==
+         reinterpret_cast<UINT_PTR>(second);
+}
+
+HKL FindEnglishKeyboardLayout() {
+  const int count = GetKeyboardLayoutList(0, nullptr);
+  if (count <= 0) {
+    return nullptr;
+  }
+  std::vector<HKL> layouts(static_cast<size_t>(count));
+  const int loaded = GetKeyboardLayoutList(count, layouts.data());
+  HKL fallback = nullptr;
+  for (int i = 0; i < loaded; ++i) {
+    const HKL layout = layouts[static_cast<size_t>(i)];
+    if (!IsEnglishLayout(layout)) {
+      continue;
+    }
+    if (LOWORD(reinterpret_cast<UINT_PTR>(layout)) ==
+        MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US)) {
+      return layout;
+    }
+    if (fallback == nullptr) {
+      fallback = layout;
+    }
+  }
+  return fallback;
 }
 
 std::vector<std::string> ListFontFamilies() {
@@ -88,6 +129,27 @@ bool FlutterWindow::OnCreate() {
         }
         result->Success(flutter::EncodableValue(values));
       });
+  input_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "dev.wterm/biometrics",
+          &flutter::StandardMethodCodec::GetInstance());
+  input_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() != "setAsciiInput") {
+          result->NotImplemented();
+          return;
+        }
+        const bool* ascii = std::get_if<bool>(call.arguments());
+        ascii_input_wanted_ = ascii != nullptr && *ascii;
+        if (ascii_input_wanted_) {
+          ApplyAsciiInput();
+        } else {
+          RestorePreviousInputLayout();
+        }
+        result->Success();
+      });
   DesktopMultiWindowSetWindowCreatedCallback([](void* controller) {
     auto* flutter_view_controller =
         reinterpret_cast<flutter::FlutterViewController*>(controller);
@@ -112,6 +174,8 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   UnregisterHotKey(GetHandle(), 1);
+  RestorePreviousInputLayout();
+  input_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -119,10 +183,87 @@ void FlutterWindow::OnDestroy() {
   Win32Window::OnDestroy();
 }
 
+void FlutterWindow::ApplyAsciiInput() {
+  if (!ascii_input_wanted_) {
+    return;
+  }
+  HWND foreground = GetForegroundWindow();
+  if (foreground == nullptr ||
+      GetAncestor(foreground, GA_ROOT) != GetHandle()) {
+    return;
+  }
+  HKL current = GetKeyboardLayout(0);
+  if (IsEnglishLayout(current)) {
+    return;
+  }
+  HKL english = FindEnglishKeyboardLayout();
+  bool loaded_now = false;
+  if (english == nullptr) {
+    english = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
+    if (!IsEnglishLayout(english)) {
+      return;
+    }
+    loaded_now = true;
+  }
+  if (!SameLayout(GetKeyboardLayout(0), english)) {
+    ActivateKeyboardLayout(english, 0);
+  }
+  if (!SameLayout(GetKeyboardLayout(0), english)) {
+    if (loaded_now) {
+      UnloadKeyboardLayout(english);
+    }
+    return;
+  }
+  if (!has_previous_input_layout_) {
+    previous_input_layout_ = current;
+    has_previous_input_layout_ = true;
+  }
+  selected_english_layout_ = english;
+  english_layout_loaded_by_us_ = loaded_now;
+}
+
+void FlutterWindow::RestorePreviousInputLayout() {
+  if (!has_previous_input_layout_) {
+    return;
+  }
+  const HKL previous = previous_input_layout_;
+  const HKL selected = selected_english_layout_;
+  const bool loaded_by_us = english_layout_loaded_by_us_;
+  has_previous_input_layout_ = false;
+  previous_input_layout_ = nullptr;
+  selected_english_layout_ = nullptr;
+  english_layout_loaded_by_us_ = false;
+  const HKL current = GetKeyboardLayout(0);
+  // Keep a manual keyboard layout change made while the terminal was focused.
+  if (selected != nullptr && IsEnglishLayout(current) &&
+      !SameLayout(current, selected)) {
+    if (loaded_by_us) {
+      UnloadKeyboardLayout(selected);
+    }
+    return;
+  }
+  if (selected == nullptr || SameLayout(current, selected)) {
+    ActivateKeyboardLayout(previous, 0);
+  }
+  if (loaded_by_us && selected != nullptr) {
+    UnloadKeyboardLayout(selected);
+  }
+}
+
 LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_ACTIVATE) {
+    if (LOWORD(wparam) == WA_INACTIVE) {
+      RestorePreviousInputLayout();
+    } else if (ascii_input_wanted_) {
+      PostMessage(hwnd, kApplyAsciiInputMessage, 0, 0);
+    }
+  } else if (message == kApplyAsciiInputMessage) {
+    ApplyAsciiInput();
+    return 0;
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
