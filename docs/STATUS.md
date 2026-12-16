@@ -1,14 +1,14 @@
 # 开发与验证记录
 
-更新日期：2026-12-15。当前版本：1.1.48 (181) 四端开发预览。顶部会话栏新增“进入聚焦模式”手动按钮，聚焦模式退出控件明确显示“退出聚焦模式”。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-16。当前版本：1.1.48 (181) 四端开发预览。顶部会话栏新增“进入聚焦模式”手动按钮，聚焦模式退出控件明确显示“退出聚焦模式”；macOS 失去应用焦点时恢复原输入法；GitHub 同步应用设置按平台拆分独立记录。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
 
-## 1.1.48 顶部手动聚焦模式按钮（2026-12-15）
+## 1.1.48 顶部手动聚焦模式按钮、输入法恢复与平台独立设置（2026-12-16）
 
 - B2 补充：会话栏在窄屏与宽屏均新增“进入聚焦模式”按钮（全屏图标），点击隐藏侧栏与会话栏进入纯终端聚焦模式；聚焦模式右上角退出控件文案改为“退出聚焦模式”，退出后恢复原布局，F11 快捷键与设置入口保持不变。
 - macOS 输入法：原生层监听应用失活、窗口失焦与即将退出，在切换到其他应用时恢复进入终端前的输入法；应用重新激活且终端仍聚焦时再按设置切回 ASCII；若用户在终端聚焦期间手动切换输入法，失焦恢复不会覆盖手动选择。设置说明同步更新；真机输入法行为仍需人工确认。
 - GitHub 同步设置按平台拆分：本地 `settings` 文档升级为 `version:2 profiles`（macos/windows/ios/android/linux），同步快照按平台生成独立设置记录；不同平台修改应用设置不再互相冲突，旧版 `app` 设置记录保留并作为旧库回退；冲突审阅摘要标注平台。
 - 验证：Flutter 全量 **438 项**、`flutter analyze` 通过；Rust 库测试 **128 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过；macOS 原生编译由本地 debug 构建与主分支/标签构建验证。
-- 发布：待记录。
+- 发布：[v1.1.48](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.48) 完成。主分支 CI [49708744265](https://github.com/WuBarlynn/W-term/actions/runs/49708744265) 全绿；标签工作流 [49712781177](https://github.com/WuBarlynn/W-term/actions/runs/49712781177) 的 validate、windows、android、apple-release、publish 全部成功。Release 含 6 个安装包与 `SHA256SUMS.txt` 共 7 个附件；下载后 SHA-256 全部校验通过，`scripts/verify-release-artifacts.sh 1.1.48 181` 通过，IPA 版本为 1.1.48 (181)，APK 含 classes.dex、arm64/armeabi-v7a 与 libwterm_core.so。
 
 ## 1.1.47 保存入口文案与活动临时目录保护（2026-12-15）
 
