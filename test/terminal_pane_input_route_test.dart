@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/pinned_commands.dart';
 import 'package:wterm/app/plugins.dart';
@@ -297,7 +298,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(controller.selection, isNotNull);
     expect(bottomRow(controller.selection!), anchorBefore);
-    expect(session.terminal.buffer.getText(controller.selection!), contains('line 0000'));
+    expect(
+      session.terminal.buffer.getText(controller.selection!),
+      contains('line 0000'),
+    );
     await gesture.up();
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(seconds: 2));
@@ -346,6 +350,42 @@ void main() {
     await tester.pump();
     expect(find.byTooltip('收起文件面板'), findsOneWidget);
     expect(find.byIcon(Icons.folder_open), findsOneWidget);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('pressing Enter on a disconnected terminal reconnects', (
+    tester,
+  ) async {
+    var reconnects = 0;
+    final session = _RoutingSession();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TerminalPane(
+            session: session,
+            active: true,
+            onActivate: () {},
+            onReconnect: () => reconnects++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byTooltip('重新连接（回车）'), findsOneWidget);
+    await tester.tap(find.byType(TerminalView));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(reconnects, 1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+    await tester.pump();
+    expect(reconnects, 2);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(reconnects, 2);
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(seconds: 2));
   });

@@ -2426,7 +2426,7 @@ class _TerminalPaneState extends State<TerminalPane> {
             ),
           if (ended && widget.onReconnect != null)
             IconButton(
-              tooltip: '重新连接',
+              tooltip: '重新连接（回车）',
               onPressed: widget.onReconnect,
               icon: const Icon(
                 Icons.refresh,
@@ -2627,7 +2627,10 @@ class _TerminalPaneState extends State<TerminalPane> {
             onSelected: paneMenu,
             itemBuilder: (_) => [
               if (ended && widget.onReconnect != null)
-                const PopupMenuItem(value: 'reconnect', child: Text('重新连接')),
+                const PopupMenuItem(
+                  value: 'reconnect',
+                  child: Text('重新连接（回车）'),
+                ),
               if (compact &&
                   (pluginSettings.showStatusBar || _showConnectionInfo))
                 const PopupMenuItem(value: 'info', child: Text('连接信息与运行状态')),
@@ -2884,6 +2887,29 @@ class _TerminalPaneState extends State<TerminalPane> {
                                       scrollController: _terminalScroll,
                                       focusNode: focus,
                                       onKeyEvent: (_, event) {
+                                        if (ended &&
+                                            widget.onReconnect != null &&
+                                            event is KeyDownEvent &&
+                                            (event.logicalKey ==
+                                                    LogicalKeyboardKey.enter ||
+                                                event.logicalKey ==
+                                                    LogicalKeyboardKey
+                                                        .numpadEnter) &&
+                                            !HardwareKeyboard
+                                                .instance
+                                                .isMetaPressed &&
+                                            !HardwareKeyboard
+                                                .instance
+                                                .isControlPressed &&
+                                            !HardwareKeyboard
+                                                .instance
+                                                .isAltPressed &&
+                                            !HardwareKeyboard
+                                                .instance
+                                                .isShiftPressed) {
+                                          widget.onReconnect!();
+                                          return KeyEventResult.handled;
+                                        }
                                         if (event is KeyDownEvent &&
                                             _completions.isNotEmpty) {
                                           final keyboard =
