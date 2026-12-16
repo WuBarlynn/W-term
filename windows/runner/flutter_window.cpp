@@ -11,6 +11,9 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "desktop_multi_window/desktop_multi_window_plugin.h"
 
+#define WTERM_STRINGIFY_INNER(value) #value
+#define WTERM_STRINGIFY(value) WTERM_STRINGIFY_INNER(value)
+
 namespace {
 
 int CALLBACK CollectFontFamily(const LOGFONTW* logfont, const TEXTMETRICW*,
@@ -137,6 +140,15 @@ bool FlutterWindow::OnCreate() {
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
                  result) {
+        if (call.method_name() == "buildVersion") {
+          const std::string version =
+              std::string(WTERM_STRINGIFY(FLUTTER_VERSION_MAJOR)) + "." +
+              WTERM_STRINGIFY(FLUTTER_VERSION_MINOR) + "." +
+              WTERM_STRINGIFY(FLUTTER_VERSION_PATCH) + " (" +
+              WTERM_STRINGIFY(FLUTTER_VERSION_BUILD) + ")";
+          result->Success(flutter::EncodableValue(version));
+          return;
+        }
         if (call.method_name() != "setAsciiInput") {
           result->NotImplemented();
           return;

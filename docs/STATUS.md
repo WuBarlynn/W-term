@@ -1,6 +1,14 @@
 # 开发与验证记录
 
-更新日期：2026-12-16。当前版本：1.1.51 (184) 四端开发预览。断开的终端聚焦后按回车（Enter / 小键盘 Enter）即可直接重连。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-16。当前版本：1.1.52 (185) 四端开发预览。修复 Windows 断线终端硬件键盘模式回车重连与左下角版本号；macOS 沙盒放行 TSM 端口以使切回第三方输入法时 IMK 控制器正常激活。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.52 Windows 回车重连/版本号与 macOS TSM 沙盒修复（2026-12-16）
+
+- Windows 回车重连：硬件键盘模式（默认开启）下 `TerminalView` 在只读/断开状态仍保留 `CustomKeyboardListener` 焦点监听但不再插入字符，使 Enter / 小键盘 Enter 能触发 TerminalPane 的重连回调；macOS 原有行为保持不变。新增 Windows 平台硬件键盘模式测试。
+- Windows 左下角版本号：原生 `dev.wterm/biometrics` 通道新增 `buildVersion`，返回 `FLUTTER_VERSION_MAJOR.MINOR.PATCH (BUILD)`，`AppVersionLabel` 在 Windows 侧栏与锁屏恢复显示 “W Term 1.1.52 (185)”。
+- macOS 第三方输入法激活：确认 W Term 的 App Sandbox 会拒绝访问其他应用的 pid-local TSM 端口（`CFMessagePortCreatePerProcessRemote` 返回 nil），导致切回第三方输入法时仅视觉切换、IMK 控制器未激活、输入法菜单显示省略号；在全部 macOS entitlements 增加 `com.apple.security.temporary-exception.mach-lookup.local-name = [com.apple.tsm.portname]`，签名脚本校验该 entitlement 保留。沙盒夹具实测 TSM 返回 `reply error=0` 并成功切回微信输入法。
+- 验证：Flutter 全量 **446 项**、`flutter analyze` 通过；Rust 库测试 **128 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过；macOS 本地 debug 构建通过。
+- 发布：待记录。
 
 ## 1.1.51 断线终端回车重连（2026-12-16）
 

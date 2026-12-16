@@ -141,6 +141,7 @@ assert p.get("com.apple.security.app-sandbox") is True, "Missing sandbox entitle
 assert p.get("com.apple.security.network.client") is True, "Missing outgoing network entitlement"
 assert p.get("com.apple.security.network.server") is True, "Missing forwarding listener entitlement"
 assert p.get("com.apple.security.files.user-selected.read-write") is True, "Missing selected-file entitlement"
+assert p.get("com.apple.security.temporary-exception.mach-lookup.local-name") == ["com.apple.tsm.portname"], "Missing TSM port exception for input method activation"
 '
 
 printf '\nVerified self-signed app: %s\n' "$app"

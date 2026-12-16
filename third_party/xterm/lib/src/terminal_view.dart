@@ -286,8 +286,10 @@ class TerminalViewState extends State<TerminalView> {
         readOnly: widget.readOnly,
         child: child,
       );
-    } else if (!widget.readOnly) {
-      // Only listen for key input from a hardware keyboard.
+    } else {
+      // Only listen for key input from a hardware keyboard. Keep the focus
+      // listener alive for read-only (ended) terminals so host shortcuts such
+      // as Enter-to-reconnect still receive key events.
       child = CustomKeyboardListener(
         child: child,
         focusNode: _focusNode,
@@ -295,6 +297,7 @@ class TerminalViewState extends State<TerminalView> {
         onInsert: _onInsert,
         onComposing: _onComposing,
         onKeyEvent: _handleKeyEvent,
+        readOnly: widget.readOnly,
       );
     }
 

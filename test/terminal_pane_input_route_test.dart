@@ -354,6 +354,37 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('hardware keyboard mode delivers Enter reconnect on Windows', (
+    tester,
+  ) async {
+    final previous = pluginSettings.windowsHardwareInput;
+    pluginSettings.windowsHardwareInput = true;
+    addTearDown(() => pluginSettings.windowsHardwareInput = previous);
+    var reconnects = 0;
+    final session = _RoutingSession();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.windows),
+        home: Scaffold(
+          body: TerminalPane(
+            session: session,
+            active: true,
+            onActivate: () {},
+            onReconnect: () => reconnects++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byType(TerminalView));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(reconnects, 1);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('pressing Enter on a disconnected terminal reconnects', (
     tester,
   ) async {

@@ -13,6 +13,8 @@ class CustomKeyboardListener extends StatelessWidget {
 
   final KeyEventResult Function(FocusNode, KeyEvent) onKeyEvent;
 
+  final bool readOnly;
+
   const CustomKeyboardListener({
     super.key,
     required this.child,
@@ -21,12 +23,13 @@ class CustomKeyboardListener extends StatelessWidget {
     required this.onInsert,
     required this.onComposing,
     required this.onKeyEvent,
+    this.readOnly = false,
   });
 
   KeyEventResult _onKeyEvent(FocusNode focusNode, KeyEvent keyEvent) {
     // First try to handle the key event directly.
     final handled = onKeyEvent(focusNode, keyEvent);
-    if (handled == KeyEventResult.ignored) {
+    if (handled == KeyEventResult.ignored && !readOnly) {
       // If it was not handled, but the key corresponds to a character,
       // insert the character.
       if (keyEvent.character != null && keyEvent.character != "") {
