@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_pty/flutter_pty.dart';
 import 'package:xterm/xterm.dart';
 
@@ -197,6 +198,22 @@ class TerminalSession extends ChangeNotifier {
       }
       return;
     }
+    if (code == '52' && args.length >= 2) {
+      final payload = args[1];
+      if (payload.isEmpty || payload == '?') return;
+      try {
+        final decoded = base64Decode(payload);
+        if (decoded.length > 1024 * 1024) return;
+        final text = utf8.decode(decoded, allowMalformed: true);
+        unawaited(
+          Clipboard.setData(ClipboardData(text: text))
+              .catchError((Object _) {}),
+        );
+      } catch (_) {
+        // Ignore malformed or oversized clipboard escape sequences.
+      }
+      return;
+    }
     if (code != '7' || args.isEmpty) return;
     final uri = Uri.tryParse(args.first);
     final value = uri?.path;
@@ -291,6 +308,7 @@ class TerminalSession extends ChangeNotifier {
            'memory-${DateTime.now().microsecondsSinceEpoch}-${_offlineSequence++}',
        _offline = false {
     terminal.onOutput = _handleTerminalInput;
+    terminal.onPrivateOSC = _handlePrivateOsc;
   }
 
   bool get ended => _ended;

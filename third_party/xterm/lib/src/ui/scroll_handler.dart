@@ -76,6 +76,7 @@ class _TerminalScrollGestureHandlerState
   void _onTerminalUpdated() {
     if (isAltBuffer != widget.terminal.isUsingAltBuffer) {
       isAltBuffer = widget.terminal.isUsingAltBuffer;
+      lastLineOffset = 0;
       setState(() {});
     }
   }
@@ -117,15 +118,15 @@ class _TerminalScrollGestureHandlerState
       return widget.child;
     }
 
-    return Listener(
-      onPointerSignal: (event) {
-        lastPointerPosition = event.position;
-      },
-      onPointerDown: (event) {
-        lastPointerPosition = event.position;
-      },
-      child: InfiniteScrollView(
-        onScroll: _onScroll,
+    return InfiniteScrollView(
+      onScroll: _onScroll,
+      child: Listener(
+        onPointerSignal: (event) {
+          lastPointerPosition = event.position;
+        },
+        onPointerDown: (event) {
+          lastPointerPosition = event.position;
+        },
         child: widget.child,
       ),
     );

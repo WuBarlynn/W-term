@@ -98,7 +98,9 @@ class TerminalPane extends StatefulWidget {
 }
 
 class _TerminalPaneState extends State<TerminalPane> {
-  final controller = TerminalController();
+  final controller = TerminalController(
+    pointerInputs: const PointerInputs.none(),
+  );
   final compose = TextEditingController();
   final focus = FocusNode();
   final _terminalBoundary = GlobalKey();
@@ -115,6 +117,9 @@ class _TerminalPaneState extends State<TerminalPane> {
   Timer? _selectionScrollTimer;
   CellAnchor? _selectionDragAnchor;
   Offset? _selectionDragPointer;
+  TerminalMouseButton? _mouseReportButton;
+  CellOffset? _lastReportedMouseCell;
+  TerminalMouseButton? _lastReportedMouseButton;
   bool _selectionRouteAdded = false;
   final _inputTracker = TerminalInputTracker();
   Timer? _highlightTimer;
@@ -1067,6 +1072,154 @@ class _TerminalPaneState extends State<TerminalPane> {
       anchor.line!.createAnchor(anchor.x),
       buffer.createAnchorFromOffset(cell),
     );
+  }
+
+  bool get _shouldReportMouse =>
+      widget.session.terminal.mouseMode != MouseMode.none &&
+      !HardwareKeyboard.instance.isShiftPressed;
+
+  TerminalMouseButton? _pointerMouseButton(int buttons) {
+    if (buttons & kPrimaryButton != 0) return TerminalMouseButton.left;
+    if (buttons & kMiddleMouseButton != 0) return TerminalMouseButton.middle;
+    if (buttons & kSecondaryMouseButton != 0) return TerminalMouseButton.right;
+    return null;
+  }
+
+  int _mouseModifiers() {
+    final keyboard = HardwareKeyboard.instance;
+    var modifiers = 0;
+    if (keyboard.isShiftPressed) modifiers |= 4;
+    if (keyboard.isAltPressed) modifiers |= 8;
+    if (keyboard.isControlPressed) modifiers |= 16;
+    return modifiers;
+  }
+
+  void _reportTerminalMouse(
+    TerminalMouseButton button,
+    TerminalMouseButtonState state,
+    Offset globalPosition,
+  ) {
+    final render = _terminalViewKey.currentState?.renderTerminal;
+    if (render == null) return;
+    try {
+      final local = render.globalToLocal(globalPosition);
+      final cell = render.getCellOffset(local);
+      if (state == TerminalMouseButtonState.moved) {
+        if (_lastReportedMouseCell == cell &&
+            _lastReportedMouseButton == button) {
+          return;
+        }
+        _lastReportedMouseCell = cell;
+        _lastReportedMouseButton = button;
+      } else {
+        _lastReportedMouseCell = null;
+        _lastReportedMouseButton = null;
+      }
+      widget.session.terminal.mouseInput(
+        button,
+        state,
+        cell,
+        modifiers: _mouseModifiers(),
+      );
+    } catch (_) {
+      // The terminal view can be rebuilding while a pointer event arrives.
+    }
+  }
+
+  void _terminalPointerDown(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.mouse && _shouldReportMouse) {
+      final button = _pointerMouseButton(event.buttons);
+      if (button != null) {
+        _endSelectionDrag();
+        if (_mouseReportButton != null && _mouseReportButton != button) {
+          _reportTerminalMouse(
+            _mouseReportButton!,
+            TerminalMouseButtonState.up,
+            event.position,
+          );
+        }
+        _mouseReportButton = button;
+        _reportTerminalMouse(
+          button,
+          TerminalMouseButtonState.down,
+          event.position,
+        );
+        return;
+      }
+    }
+    _beginSelectionDrag(event);
+  }
+
+  void _terminalPointerMove(PointerMoveEvent event) {
+    if (event.kind == PointerDeviceKind.mouse) {
+      final button = _mouseReportButton;
+      if (button != null) {
+        if (event.buttons == 0) {
+          _mouseReportButton = null;
+          _reportTerminalMouse(
+            button,
+            TerminalMouseButtonState.up,
+            event.position,
+          );
+          return;
+        }
+        final mode = widget.session.terminal.mouseMode;
+        if (mode == MouseMode.upDownScrollDrag ||
+            mode == MouseMode.upDownScrollMove) {
+          _reportTerminalMouse(
+            button,
+            TerminalMouseButtonState.moved,
+            event.position,
+          );
+        }
+        return;
+      }
+      if (_shouldReportMouse &&
+          widget.session.terminal.mouseMode == MouseMode.upDownScrollMove) {
+        _reportTerminalMouse(
+          TerminalMouseButton.none,
+          TerminalMouseButtonState.moved,
+          event.position,
+        );
+        return;
+      }
+    }
+    _moveSelectionDrag(event);
+  }
+
+  void _terminalPointerHover(PointerHoverEvent event) {
+    if (event.kind != PointerDeviceKind.mouse || _mouseReportButton != null) {
+      return;
+    }
+    if (_shouldReportMouse &&
+        widget.session.terminal.mouseMode == MouseMode.upDownScrollMove) {
+      _reportTerminalMouse(
+        TerminalMouseButton.none,
+        TerminalMouseButtonState.moved,
+        event.position,
+      );
+    }
+  }
+
+  void _terminalPointerUp(PointerUpEvent event) {
+    final button = _mouseReportButton;
+    if (button != null) {
+      _mouseReportButton = null;
+      _reportTerminalMouse(button, TerminalMouseButtonState.up, event.position);
+      _endSelectionDrag();
+      return;
+    }
+    _endSelectionDrag();
+    _openLinkAt(event);
+  }
+
+  void _terminalPointerCancel(PointerCancelEvent event) {
+    final button = _mouseReportButton;
+    _mouseReportButton = null;
+    if (button != null) {
+      _reportTerminalMouse(button, TerminalMouseButtonState.up, event.position);
+    }
+    _endSelectionDrag();
   }
 
   void _beginSelectionDrag(PointerDownEvent event) {
@@ -2133,7 +2286,9 @@ class _TerminalPaneState extends State<TerminalPane> {
       await _autoShellIntegration('notify');
       return;
     }
-    _sendCurrentSession('${shellCommandFinishedIntegrationCommandFor(shell)}\n');
+    _sendCurrentSession(
+      '${shellCommandFinishedIntegrationCommandFor(shell)}\n',
+    );
     if (mounted) {
       ScaffoldMessenger.of(
         context,
@@ -2360,8 +2515,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                 width: compact ? 34 : 30,
                 height: 30,
               ),
-              onPressed: () =>
-                  widget.onBroadcastChanged!(BroadcastScope.off),
+              onPressed: () => widget.onBroadcastChanged!(BroadcastScope.off),
               icon: const Icon(
                 Icons.stop_circle_outlined,
                 color: Color(0xffffc66d),
@@ -2688,13 +2842,11 @@ class _TerminalPaneState extends State<TerminalPane> {
                             onHover: _hoverPath,
                             onExit: (_) => _clearHoverPath(),
                             child: Listener(
-                              onPointerDown: _beginSelectionDrag,
-                              onPointerMove: _moveSelectionDrag,
-                              onPointerUp: (event) {
-                                _endSelectionDrag();
-                                _openLinkAt(event);
-                              },
-                              onPointerCancel: (_) => _endSelectionDrag(),
+                              onPointerDown: _terminalPointerDown,
+                              onPointerMove: _terminalPointerMove,
+                              onPointerHover: _terminalPointerHover,
+                              onPointerUp: _terminalPointerUp,
+                              onPointerCancel: _terminalPointerCancel,
                               child: NotificationListener<ScrollNotification>(
                                 onNotification: (_) {
                                   _linkRepaint.value++;
@@ -2881,6 +3033,7 @@ class _TerminalPaneState extends State<TerminalPane> {
                                             _terminalFontFallback,
                                       ),
                                       onSecondaryTapDown: (details, _) async {
+                                        if (_shouldReportMouse) return;
                                         _dismissSelectionMenu();
                                         if (pluginSettings.rightClickPaste) {
                                           await paste();

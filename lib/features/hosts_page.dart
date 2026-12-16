@@ -42,8 +42,9 @@ class HostsPageState extends State<HostsPage> {
   String query = '';
   List<String> folders = [];
   final collapsed = <String>{};
+  bool _foldersInitialized = false;
   String? error;
-  String? selectedHostId, hoveredHostId, anchorHostId;
+  String? selectedHostId, anchorHostId;
   String? _lastHostTapId;
   DateTime? _lastHostTapAt;
   final selectedIds = <String>{};
@@ -87,9 +88,19 @@ class HostsPageState extends State<HostsPage> {
             hosts = result;
             folders = savedFolders;
             error = null;
+            if (!_foldersInitialized) {
+              _foldersInitialized = true;
+              collapsed.addAll(_namedFolderPaths());
+            } else {
+              final existing = _namedFolderPaths();
+              collapsed.removeWhere((path) => !existing.contains(path));
+            }
             _pruneSelection();
           });
           widget.onChanged?.call();
+        } else if (!_foldersInitialized) {
+          _foldersInitialized = true;
+          collapsed.addAll(_namedFolderPaths());
         }
       }
     } catch (e) {
@@ -99,11 +110,40 @@ class HostsPageState extends State<HostsPage> {
     }
   }
 
+  Set<String> _namedFolderPaths({
+    List<HostProfile>? sourceHosts,
+    List<String>? sourceFolders,
+  }) {
+    final paths = <String>{};
+    final folderList = sourceFolders ?? folders;
+    final hostList = sourceHosts ?? hosts;
+    for (final path in {...folderList, ...hostList.map((h) => h.group)}) {
+      if (path.isEmpty) continue;
+      final parts = path.split('/');
+      for (var i = 1; i <= parts.length; i++) {
+        paths.add(parts.take(i).join('/'));
+      }
+    }
+    return paths;
+  }
+
+  void _toggleAllFolders() {
+    final all = _namedFolderPaths();
+    if (all.isEmpty) return;
+    setState(() {
+      final allExpanded = all.every((path) => !collapsed.contains(path));
+      if (allExpanded) {
+        collapsed.addAll(all);
+      } else {
+        collapsed.removeAll(all);
+      }
+    });
+  }
+
   void _showSaveError(Object e) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('保存失败：${userFacingError(e)}')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('保存失败：${userFacingError(e)}')));
   }
 
   Future<bool> _mutateHosts(
@@ -170,37 +210,30 @@ class HostsPageState extends State<HostsPage> {
     }
   }
 
-  Future<bool> _setHostFavorite(Set<String> ids, bool favorite) =>
-      _mutateHosts(
-        (store) => store.setHostFavorite(ids, favorite),
-        (latest) => [
-          for (final host in latest)
-            ids.contains(host.id) ? host.withFavorite(favorite) : host,
-        ],
-      );
-
-  Future<bool> _setHostWiki(String id, String value) => _mutateHosts(
-    (store) => store.setHostWiki(id, value),
-    (latest) {
-      final index = latest.indexWhere((host) => host.id == id);
-      if (index < 0) throw StateError('主机不存在或已被删除，请刷新后重试');
-      return [
-        ...latest.sublist(0, index),
-        latest[index].withWiki(value),
-        ...latest.sublist(index + 1),
-      ];
-    },
+  Future<bool> _setHostFavorite(Set<String> ids, bool favorite) => _mutateHosts(
+    (store) => store.setHostFavorite(ids, favorite),
+    (latest) => [
+      for (final host in latest)
+        ids.contains(host.id) ? host.withFavorite(favorite) : host,
+    ],
   );
+
+  Future<bool> _setHostWiki(String id, String value) =>
+      _mutateHosts((store) => store.setHostWiki(id, value), (latest) {
+        final index = latest.indexWhere((host) => host.id == id);
+        if (index < 0) throw StateError('主机不存在或已被删除，请刷新后重试');
+        return [
+          ...latest.sublist(0, index),
+          latest[index].withWiki(value),
+          ...latest.sublist(index + 1),
+        ];
+      });
 
   Future<bool> _deleteHosts(Set<String> ids) => _mutateHosts(
     (store) => store.deleteHosts(ids),
     (latest) {
-      final remaining = latest
-          .where((host) => !ids.contains(host.id))
-          .toList();
-      if (remaining.any(
-        (host) => host.jumpHostIds.any(ids.contains),
-      )) {
+      final remaining = latest.where((host) => !ids.contains(host.id)).toList();
+      if (remaining.any((host) => host.jumpHostIds.any(ids.contains))) {
         throw StateError('有主机以被删除的主机为跳板，请先修改这些主机的路线');
       }
       return remaining;
@@ -491,7 +524,12 @@ class HostsPageState extends State<HostsPage> {
     try {
       final next = [...folders, name];
       await (store as FolderStore).writeFolders(next);
-      if (mounted) setState(() => folders = next);
+      if (mounted) {
+        setState(() {
+          folders = next;
+          collapsed.add(name);
+        });
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -675,9 +713,7 @@ class HostsPageState extends State<HostsPage> {
       if (filtered && matches.isEmpty) return;
       final open = !collapsed.contains(path) || filtered;
       if (!open) return;
-      order.addAll(
-        matches.where((h) => h.group == path).map((h) => h.id),
-      );
+      order.addAll(matches.where((h) => h.group == path).map((h) => h.id));
       if (path.isEmpty) return;
       for (final child in all.where(
         (p) =>
@@ -801,142 +837,130 @@ class HostsPageState extends State<HostsPage> {
     icon: Icon(icon, size: 17),
   );
 
-  Widget hostTile(HostProfile h, int depth) => MouseRegion(
-    onEnter: (_) => setState(() => hoveredHostId = h.id),
-    onExit: (_) {
-      if (hoveredHostId == h.id) setState(() => hoveredHostId = null);
-    },
-    child: Material(
-      key: ValueKey('host-row-${h.id}'),
-      color: selectedIds.contains(h.id)
-          ? Theme.of(context).colorScheme.primaryContainer
-          : hoveredHostId == h.id && !saving
-          ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .08)
-          : Colors.transparent,
-      child: Row(
-        children: [
-          Expanded(
-            child: InkWell(
-              onTap: saving
-                  ? null
-                  : () {
-                      final now = DateTime.now();
-                      final previous = _lastHostTapAt;
-                      final doubleTap =
-                          _lastHostTapId == h.id &&
-                          previous != null &&
-                          now.difference(previous) < kDoubleTapTimeout;
-                      _lastHostTapId = h.id;
-                      _lastHostTapAt = now;
-                      if (doubleTap) {
-                        _lastHostTapId = null;
-                        _lastHostTapAt = null;
-                        selectHost(h);
-                        connectHost(h);
-                        return;
-                      }
+  Widget hostTile(HostProfile h, int depth) => _HostHoverRow(
+    hostId: h.id,
+    selected: selectedIds.contains(h.id),
+    saving: saving,
+    child: Row(
+      children: [
+        Expanded(
+          child: InkWell(
+            onTap: saving
+                ? null
+                : () {
+                    final now = DateTime.now();
+                    final previous = _lastHostTapAt;
+                    final doubleTap =
+                        _lastHostTapId == h.id &&
+                        previous != null &&
+                        now.difference(previous) < kDoubleTapTimeout;
+                    _lastHostTapId = h.id;
+                    _lastHostTapAt = now;
+                    if (doubleTap) {
+                      _lastHostTapId = null;
+                      _lastHostTapAt = null;
                       selectHost(h);
-                    },
-              child: ListTile(
-                dense: true,
-                visualDensity: const VisualDensity(
-                  horizontal: -2,
-                  vertical: -4,
-                ),
-                minTileHeight: 40,
-                minVerticalPadding: 0,
-                titleAlignment: ListTileTitleAlignment.center,
-                contentPadding: EdgeInsets.only(
-                  left: 26 + depth * 10.0,
-                  right: 2,
-                ),
-                minLeadingWidth: 20,
-                horizontalTitleGap: 10,
-                leading: _sidebarGlyph(
-                  h.favorite
-                      ? Icon(
-                          Icons.star_rounded,
-                          size: 13,
-                          color: Theme.of(context).colorScheme.primary,
-                        )
-                      : hostIconWidget(h.icon, size: 13),
-                ),
-                title: Tooltip(
-                  message: h.name,
-                  child: Text(
-                    h.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.2,
-                    ),
+                      connectHost(h);
+                      return;
+                    }
+                    selectHost(h);
+                  },
+            child: ListTile(
+              dense: true,
+              visualDensity: const VisualDensity(horizontal: -2, vertical: -4),
+              minTileHeight: 40,
+              minVerticalPadding: 0,
+              titleAlignment: ListTileTitleAlignment.center,
+              contentPadding: EdgeInsets.only(
+                left: 26 + depth * 10.0,
+                right: 2,
+              ),
+              minLeadingWidth: 20,
+              horizontalTitleGap: 10,
+              leading: _sidebarGlyph(
+                h.favorite
+                    ? Icon(
+                        Icons.star_rounded,
+                        size: 13,
+                        color: Theme.of(context).colorScheme.primary,
+                      )
+                    : hostIconWidget(h.icon, size: 13),
+              ),
+              title: Tooltip(
+                message: h.name,
+                child: Text(
+                  h.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
                   ),
                 ),
-                subtitle: Builder(
-                  builder: (context) {
-                    final meta =
-                        '${h.username}@${h.host}:${h.port}'
-                        '${h.jumpHostIds.isEmpty ? '' : ' · ${h.jumpHostIds.length} 台跳板'}'
-                        '${h.tags.isEmpty ? '' : ' · ${h.tags.take(2).join(', ')}'}';
-                    return Tooltip(
-                      message: meta,
-                      child: Text(
-                        meta,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          height: 1.2,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
+              ),
+              subtitle: Builder(
+                builder: (context) {
+                  final meta =
+                      '${h.username}@${h.host}:${h.port}'
+                      '${h.jumpHostIds.isEmpty ? '' : ' · ${h.jumpHostIds.length} 台跳板'}'
+                      '${h.tags.isEmpty ? '' : ' · ${h.tags.take(2).join(', ')}'}';
+                  return Tooltip(
+                    message: meta,
+                    child: Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        height: 1.2,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  );
+                },
               ),
             ),
           ),
-          PopupMenuButton<String>(
-            tooltip: '主机操作：${h.name}',
-            onOpened: () => setState(() => selectedHostId = h.id),
-            enabled: !saving,
-            onSelected: (v) {
-              if (v == 'connect') {
-                connectHost(h);
-              } else if (v == 'favorite') {
-                unawaited(_setHostFavorite({h.id}, !h.favorite));
-              } else if (v == 'edit') {
-                edit(h);
-              } else if (v == 'wiki') {
-                editWiki(h);
-              } else {
-                remove(h);
-              }
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'connect', child: Text('连接')),
-              PopupMenuItem(
-                value: 'favorite',
-                child: Text(h.favorite ? '取消收藏' : '收藏主机'),
-              ),
-              const PopupMenuItem(value: 'edit', child: Text('编辑')),
-              const PopupMenuItem(value: 'wiki', child: Text('服务器 Wiki')),
-              const PopupMenuItem(value: 'delete', child: Text('删除')),
-            ],
-            child: SizedBox(
-              width: 28,
-              height: 40,
-              child: Icon(
-                Icons.more_vert,
-                size: 16,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+        ),
+        PopupMenuButton<String>(
+          tooltip: '主机操作：${h.name}',
+          onOpened: () => setState(() => selectedHostId = h.id),
+          enabled: !saving,
+          onSelected: (v) {
+            if (v == 'connect') {
+              connectHost(h);
+            } else if (v == 'favorite') {
+              unawaited(_setHostFavorite({h.id}, !h.favorite));
+            } else if (v == 'edit') {
+              edit(h);
+            } else if (v == 'wiki') {
+              editWiki(h);
+            } else {
+              remove(h);
+            }
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'connect', child: Text('连接')),
+            PopupMenuItem(
+              value: 'favorite',
+              child: Text(h.favorite ? '取消收藏' : '收藏主机'),
+            ),
+            const PopupMenuItem(value: 'edit', child: Text('编辑')),
+            const PopupMenuItem(value: 'wiki', child: Text('服务器 Wiki')),
+            const PopupMenuItem(value: 'delete', child: Text('删除')),
+          ],
+          child: SizedBox(
+            width: 28,
+            height: 40,
+            child: Icon(
+              Icons.more_vert,
+              size: 16,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     ),
   );
 
@@ -979,7 +1003,9 @@ class HostsPageState extends State<HostsPage> {
           target,
         );
         unawaited(
-          folderIcons.renamePrefix(source, destination).catchError((Object _) {}),
+          folderIcons
+              .renamePrefix(source, destination)
+              .catchError((Object _) {}),
         );
         final nextCollapsed = collapsed
             .map(
@@ -1208,6 +1234,10 @@ class HostsPageState extends State<HostsPage> {
     final visible = _visibleHosts();
     final groups = {...folders, ...hosts.map((h) => h.group)}.toList()..sort();
     final ready = !loading && !saving && error == null;
+    final allFolders = _namedFolderPaths();
+    final allExpanded =
+        allFolders.isNotEmpty &&
+        allFolders.every((path) => !collapsed.contains(path));
     final body = Column(
       children: [
         Padding(
@@ -1220,6 +1250,12 @@ class HostsPageState extends State<HostsPage> {
                   style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
                 ),
               ),
+              if (allFolders.isNotEmpty)
+                _sidebarIcon(
+                  tooltip: allExpanded ? '收起全部文件夹' : '展开全部文件夹',
+                  icon: allExpanded ? Icons.unfold_less : Icons.unfold_more,
+                  onPressed: ready ? _toggleAllFolders : null,
+                ),
               _sidebarIcon(
                 tooltip: '从其他平台导入',
                 icon: Icons.upload_file_outlined,
@@ -1311,7 +1347,8 @@ class HostsPageState extends State<HostsPage> {
                             final byId = {for (final h in hosts) h.id: h};
                             final selected = [
                               for (final id in _visibleHostOrder())
-                                if (selectedIds.contains(id) && byId[id] != null)
+                                if (selectedIds.contains(id) &&
+                                    byId[id] != null)
                                   byId[id]!,
                             ];
                             if (selected.isEmpty) return;
@@ -1409,6 +1446,48 @@ class HostsPageState extends State<HostsPage> {
       child: Scaffold(
         appBar: AppBar(title: const Text('主机管理')),
         body: body,
+      ),
+    );
+  }
+}
+
+class _HostHoverRow extends StatefulWidget {
+  final String hostId;
+  final bool selected;
+  final bool saving;
+  final Widget child;
+  const _HostHoverRow({
+    required this.hostId,
+    required this.selected,
+    required this.saving,
+    required this.child,
+  });
+
+  @override
+  State<_HostHoverRow> createState() => _HostHoverRowState();
+}
+
+class _HostHoverRowState extends State<_HostHoverRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return MouseRegion(
+      onEnter: (_) {
+        if (!_hovered) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered) setState(() => _hovered = false);
+      },
+      child: Material(
+        key: ValueKey('host-row-${widget.hostId}'),
+        color: widget.selected
+            ? scheme.primaryContainer
+            : _hovered && !widget.saving
+            ? scheme.onSurface.withValues(alpha: .08)
+            : Colors.transparent,
+        child: widget.child,
       ),
     );
   }

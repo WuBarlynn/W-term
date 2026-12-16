@@ -7,7 +7,7 @@ import 'package:xterm/src/core/platform.dart';
 import 'package:xterm/src/core/state.dart';
 
 class TerminalMouseEvent {
-  /// The button that is pressed or released.
+  /// The button that is pressed, released, or moved.
   final TerminalMouseButton button;
 
   /// The current state of the button.
@@ -22,12 +22,16 @@ class TerminalMouseEvent {
   /// The platform of the terminal.
   final TerminalTargetPlatform platform;
 
+  /// Modifier bits: 4 shift, 8 alt, 16 control.
+  final int modifiers;
+
   TerminalMouseEvent({
     required this.button,
     required this.buttonState,
     required this.position,
     required this.state,
     required this.platform,
+    this.modifiers = 0,
   });
 }
 
@@ -66,14 +70,15 @@ class ClickMouseHandler implements TerminalMouseHandler {
   String? call(TerminalMouseEvent event) {
     switch (event.state.mouseMode) {
       case MouseMode.clickOnly:
-        // Only clicks and only the first 3 buttons are reported.
+        // Only clicks and wheel events; motion is not reported.
         if (event.buttonState == TerminalMouseButtonState.down &&
-            (event.button.id < 3)) {
+            (event.button.id < 3 || event.button.isWheel)) {
           return MouseReporter.report(
             event.button,
             event.buttonState,
             event.position,
             event.state.mouseReportMode,
+            modifiers: event.modifiers,
           );
         }
         return null;
@@ -98,6 +103,22 @@ class UpDownMouseHandler implements TerminalMouseHandler {
       case MouseMode.upDownScroll:
       case MouseMode.upDownScrollDrag:
       case MouseMode.upDownScrollMove:
+        if (event.buttonState == TerminalMouseButtonState.moved) {
+          if (event.state.mouseMode == MouseMode.upDownScroll) {
+            return null;
+          }
+          if (event.state.mouseMode == MouseMode.upDownScrollDrag &&
+              event.button == TerminalMouseButton.none) {
+            return null;
+          }
+          return MouseReporter.report(
+            event.button,
+            event.buttonState,
+            event.position,
+            event.state.mouseReportMode,
+            modifiers: event.modifiers,
+          );
+        }
         // Up events are never reported for mouse wheel buttons.
         if (event.button.isWheel &&
             event.buttonState == TerminalMouseButtonState.up) {
@@ -108,6 +129,7 @@ class UpDownMouseHandler implements TerminalMouseHandler {
           event.buttonState,
           event.position,
           event.state.mouseReportMode,
+          modifiers: event.modifiers,
         );
     }
   }

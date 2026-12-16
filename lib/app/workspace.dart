@@ -184,13 +184,10 @@ class _WorkspaceState extends State<Workspace>
     }
     _restartAutoSync();
     if (hostStore is FirstRunHost && hostStore is SyncStore) {
-      _syncStatusTimer = Timer.periodic(
-        const Duration(seconds: 30),
-        (_) {
-          unawaited(_refreshSyncStatus());
-          unawaited(_refreshExternalHosts());
-        },
-      );
+      _syncStatusTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        unawaited(_refreshSyncStatus());
+        unawaited(_refreshExternalHosts());
+      });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(_refreshSyncStatus());
       });
@@ -231,9 +228,7 @@ class _WorkspaceState extends State<Workspace>
       );
     }
     if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-      unawaited(
-        windowManager.setPreventClose(true).catchError((Object _) {}),
-      );
+      unawaited(windowManager.setPreventClose(true).catchError((Object _) {}));
       windowManager.addListener(this);
     }
     unawaited(_restoreLayout());
@@ -1473,10 +1468,7 @@ class _WorkspaceState extends State<Workspace>
       } catch (_) {
         // Pending batches take precedence over a conflict review.
       }
-      final status = summarizeSyncStatus(
-        profile,
-        before?.items.length ?? 0,
-      );
+      final status = summarizeSyncStatus(profile, before?.items.length ?? 0);
       if (!status.canAutoSync) {
         unawaited(_refreshSyncStatus());
         return;
@@ -1960,9 +1952,7 @@ class _WorkspaceState extends State<Workspace>
         context: context,
         builder: (context) => AlertDialog(
           title: Text(
-            changedNotice
-                ? '主机清单已变化，请重新确认'
-                : '批量连接 ${shown.length} 台主机？',
+            changedNotice ? '主机清单已变化，请重新确认' : '批量连接 ${shown.length} 台主机？',
           ),
           scrollable: true,
           content: SizedBox(
@@ -2372,7 +2362,11 @@ class _WorkspaceState extends State<Workspace>
       if (panel != null && !panel.saving) await panel.load(silent: true);
     }
     if (!mounted) return;
-    await Future.wait([_loadFavorites(), _loadHomeHosts(), _refreshTrayHosts()]);
+    await Future.wait([
+      _loadFavorites(),
+      _loadHomeHosts(),
+      _refreshTrayHosts(),
+    ]);
     unawaited(_refreshSyncStatus());
   }
 
@@ -2803,9 +2797,7 @@ class _WorkspaceState extends State<Workspace>
         if (session.connected) session.id,
     };
     if (broadcastScope == BroadcastScope.tab) {
-      final tab = tabs
-          .where((tab) => tab.id == _broadcastTabId)
-          .firstOrNull;
+      final tab = tabs.where((tab) => tab.id == _broadcastTabId).firstOrNull;
       if (tab == null) {
         _clearBroadcastState();
         return;
@@ -2826,21 +2818,16 @@ class _WorkspaceState extends State<Workspace>
     if (_broadcastSessions.length < 2) _clearBroadcastState();
   }
 
-  Future<void> _setBroadcastScope(
-    BroadcastScope scope, {
-    String? tabId,
-  }) async {
+  Future<void> _setBroadcastScope(BroadcastScope scope, {String? tabId}) async {
     if (scope == BroadcastScope.off) {
       if (broadcastScope == BroadcastScope.off) return;
       setState(_clearBroadcastState);
       return;
     }
     if (scope == BroadcastScope.tab) {
-      final targetTabId = tabId ??
-          (_activeTabIndex >= 0 ? tabs[selected].id : null);
-      final tab = tabs
-          .where((item) => item.id == targetTabId)
-          .firstOrNull;
+      final targetTabId =
+          tabId ?? (_activeTabIndex >= 0 ? tabs[selected].id : null);
+      final tab = tabs.where((item) => item.id == targetTabId).firstOrNull;
       if (tab == null) return;
       final connected = sessionIdsOrdered(tab.root)
           .where((id) => _sessionById(id)?.connected == true)
@@ -3734,6 +3721,12 @@ class _WorkspaceState extends State<Workspace>
     key: const ValueKey('favorites-menu'),
     tooltip: '收藏连接',
     enabled: !connecting,
+    padding: EdgeInsets.zero,
+    iconSize: 18,
+    style: IconButton.styleFrom(
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+    ),
     icon: const Icon(Icons.star_outline, size: 18),
     onSelected: (id) {
       for (final host in _favoriteHosts) {
@@ -3807,6 +3800,11 @@ class _WorkspaceState extends State<Workspace>
       key: const ValueKey('session-overflow-menu'),
       tooltip: '更多入口',
       padding: EdgeInsets.zero,
+      iconSize: 18,
+      style: IconButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+      ),
       onSelected: (value) {
         if (value == 'sync') {
           unawaited(_openSyncDialog());
@@ -3839,9 +3837,7 @@ class _WorkspaceState extends State<Workspace>
                 Icon(
                   _syncStatusIcon(status),
                   size: 16,
-                  color: syncError
-                      ? Theme.of(context).colorScheme.error
-                      : null,
+                  color: syncError ? Theme.of(context).colorScheme.error : null,
                 ),
                 const SizedBox(width: 8),
                 Flexible(
@@ -4503,7 +4499,8 @@ class _WorkspaceState extends State<Workspace>
     final shownHosts = recentHosts.isNotEmpty ? recentHosts : homeHosts;
     final desktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
     final narrow = MediaQuery.sizeOf(context).width < 760;
-    void temporary() => unawaited(connect(null, null, _ConnectIntent.temporary));
+    void temporary() =>
+        unawaited(connect(null, null, _ConnectIntent.temporary));
     final actions = <Widget>[
       FilledButton.icon(
         onPressed: connecting ? null : connect,
@@ -4633,7 +4630,9 @@ class _WorkspaceState extends State<Workspace>
                               trailing: IconButton(
                                 tooltip: '连接 ${host.name}',
                                 icon: const Icon(Icons.play_arrow_rounded),
-                                onPressed: connecting ? null : () => connect(host),
+                                onPressed: connecting
+                                    ? null
+                                    : () => connect(host),
                               ),
                               onTap: connecting ? null : () => connect(host),
                             ),
@@ -4675,6 +4674,7 @@ class _WorkspaceState extends State<Workspace>
       ),
     );
   }
+
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 760;
@@ -4764,11 +4764,14 @@ class _WorkspaceState extends State<Workspace>
                                       ),
                                 if (focusMode)
                                   Positioned(
-                                    top: 8,
+                                    top: 42,
                                     right: 12,
                                     child: Tooltip(
                                       message: '退出聚焦模式（F11）',
                                       child: Material(
+                                        key: const ValueKey(
+                                          'focus-exit-button',
+                                        ),
                                         color: Colors.black.withValues(
                                           alpha: 0.45,
                                         ),
@@ -5257,9 +5260,7 @@ class _PaneTree extends StatelessWidget {
     final count = sessionIds(tab.root).length;
     final scope = _broadcastScopeFor(session);
     final candidates = scope == BroadcastScope.tab
-        ? sessionIdsOrdered(tab.root)
-              .where(broadcastSessions.contains)
-              .toList()
+        ? sessionIdsOrdered(tab.root).where(broadcastSessions.contains).toList()
         : broadcastSessions.toList();
     final targetIds = broadcastTargetIds(
       sourceId: session.id,

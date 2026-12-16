@@ -161,12 +161,19 @@ void main() {
       expect(find.text('Production'), findsOneWidget);
       expect(
         find.descendant(of: sidebar, matching: find.text('API Server')),
-        findsOneWidget,
+        findsNothing,
       );
-      expect(find.text('API Server'), findsNWidgets(2));
+      expect(find.text('API Server'), findsOneWidget);
       final strip = find.byKey(const ValueKey('session-bar'));
       expect(tester.getSize(strip).height, 36);
       expect(tester.getTopLeft(strip).dx, greaterThanOrEqualTo(256));
+      await tester.tap(find.text('Production'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: sidebar, matching: find.text('API Server')),
+        findsOneWidget,
+      );
+      expect(find.text('API Server'), findsNWidgets(2));
       expect(
         tester
             .getTopLeft(
@@ -357,6 +364,19 @@ void main() {
     await tester.pumpAndSettle();
     final menu = find.byKey(const ValueKey('favorites-menu'));
     expect(menu, findsOneWidget);
+    final star = find.descendant(
+      of: menu,
+      matching: find.byIcon(Icons.star_outline),
+    );
+    expect(star, findsOneWidget);
+    final add = find.descendant(
+      of: find.byTooltip('新建连接'),
+      matching: find.byIcon(Icons.add),
+    );
+    expect(
+      (tester.getCenter(star).dy - tester.getCenter(add).dy).abs(),
+      lessThan(0.6),
+    );
     await tester.tap(menu);
     await tester.pumpAndSettle();
     expect(find.text('Prod Web'), findsWidgets);
@@ -371,12 +391,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final store = KeychainHostStore();
     await store.write([
-      HostProfile(
-        id: 'a',
-        name: 'Alpha',
-        host: 'a.example',
-        username: 'alice',
-      ),
+      HostProfile(id: 'a', name: 'Alpha', host: 'a.example', username: 'alice'),
     ]);
     await tester.pumpWidget(MaterialApp(home: Workspace(hostStore: store)));
     await tester.pumpAndSettle();
@@ -387,6 +402,10 @@ void main() {
     expect(find.byKey(const ValueKey('session-bar')), findsNothing);
     expect(find.byType(HostsPage), findsNothing);
     expect(find.text('退出聚焦模式'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('focus-exit-button'))).dy,
+      greaterThanOrEqualTo(40),
+    );
     expect(find.byTooltip('退出聚焦模式（F11）'), findsOneWidget);
     await tester.tap(find.text('退出聚焦模式'));
     await tester.pumpAndSettle();

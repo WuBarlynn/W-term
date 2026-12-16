@@ -1,8 +1,83 @@
 import LocalAuthentication
 import Carbon
 import Cocoa
+import Darwin
 import FlutterMacOS
 import ImageIO
+
+// Private TSM/AppKit symbols used by input-source switchers to ask the
+// keyboard-focused app to switch input source (like the Input menu does).
+// Returns false when unavailable so callers can fall back to TIS.
+private let tsmRtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+
+private func tsmSymbol<T>(_ name: String, _: T.Type) -> T? {
+  return dlsym(tsmRtldDefault, name).map { unsafeBitCast($0, to: T.self) }
+}
+
+private typealias TSMKeyFocusFn = @convention(c) (
+  UnsafeMutablePointer<ProcessSerialNumber>,
+  UnsafeMutablePointer<DarwinBoolean>
+) -> Int32
+private typealias TSMPSNToPIDFn = @convention(c) (
+  UnsafePointer<ProcessSerialNumber>, UnsafeMutablePointer<pid_t>
+) -> OSStatus
+private typealias TSMRemotePortFn = @convention(c) (
+  CFAllocator?, CFString, pid_t
+) -> Unmanaged<CFMessagePort>?
+private typealias TSMFlattenFn = @convention(c) (
+  TISInputSource, UnsafeMutablePointer<Unmanaged<AnyObject>?>
+) -> DarwinBoolean
+
+private func keyFocusProcessId() -> pid_t? {
+  guard
+    let keyFocus = tsmSymbol("CPSGetKeyFocusProcess", TSMKeyFocusFn.self),
+    let psnToPid = tsmSymbol("GetProcessPID", TSMPSNToPIDFn.self)
+  else { return nil }
+  var psn = ProcessSerialNumber()
+  var ignored: DarwinBoolean = false
+  var pid: pid_t = -1
+  guard keyFocus(&psn, &ignored) == 0,
+        psnToPid(&psn, &pid) == noErr,
+        pid > 0
+  else { return nil }
+  return pid
+}
+
+private func selectInputSourceInFocusedApp(_ source: TISInputSource) -> Bool {
+  guard
+    let remotePort = tsmSymbol("CFMessagePortCreatePerProcessRemote", TSMRemotePortFn.self),
+    let flatten = tsmSymbol("_CreateFlattenedInputSource", TSMFlattenFn.self),
+    let pid = keyFocusProcessId(),
+    pid != getpid()
+  else { return false }
+  var flatRef: Unmanaged<AnyObject>?
+  guard flatten(source, &flatRef).boolValue,
+        let flat = flatRef?.takeRetainedValue()
+  else { return false }
+  let request = ["tsmInputSourceSelectedInpSrcKey": flat] as CFDictionary
+  guard
+    let data = CFPropertyListCreateData(
+      nil, request, .xmlFormat_v1_0, 0, nil
+    )?.takeRetainedValue(),
+    let port = remotePort(
+      nil, "com.apple.tsm.portname" as CFString, pid
+    )?.takeRetainedValue()
+  else { return false }
+  var reply: Unmanaged<CFData>?
+  let status = CFMessagePortSendRequest(
+    port, 7, data, 0.3, 0.3, CFRunLoopMode.defaultMode.rawValue, &reply
+  )
+  guard status == kCFMessagePortSuccess else { return false }
+  if let replyData = reply?.takeRetainedValue(),
+     let dict = CFPropertyListCreateWithData(
+       nil, replyData, 0, nil, nil
+     )?.takeRetainedValue() as? [String: Any],
+     let error = dict["tsmInputModeReplyToServerErrorKey"] as? Int,
+     error != 0 {
+    return false
+  }
+  return true
+}
 
 class MainFlutterWindow: NSWindow {
   override var canBecomeKey: Bool { true }
@@ -29,6 +104,30 @@ class MainFlutterWindow: NSWindow {
   private var windowDragActive = false
   private var windowDragMouseStart = NSPoint.zero
   private var windowDragOrigin = NSPoint.zero
+
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    let changed = super.makeFirstResponder(responder)
+    if changed {
+      hideSystemInsertionIndicators()
+    }
+    return changed
+  }
+
+  private func hideSystemInsertionIndicators() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let content = self.contentView else { return }
+      self.hideSystemInsertionIndicators(in: content)
+    }
+  }
+
+  private func hideSystemInsertionIndicators(in view: NSView) {
+    if #available(macOS 14.0, *), let indicator = view as? NSTextInsertionIndicator {
+      indicator.displayMode = .hidden
+    }
+    for subview in view.subviews {
+      hideSystemInsertionIndicators(in: subview)
+    }
+  }
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -435,6 +534,17 @@ class MainFlutterWindow: NSWindow {
       Unmanaged<CFBoolean>.fromOpaque(raw).takeUnretainedValue())
   }
 
+  private func inputSourceIsInputMethod(_ source: TISInputSource?) -> Bool {
+    guard let source,
+          let raw = TISGetInputSourceProperty(
+            source, kTISPropertyInputSourceType)
+    else { return false }
+    let type = Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    return type == (kTISTypeKeyboardInputMode as String) ||
+      type == (kTISTypeKeyboardInputMethodWithoutModes as String) ||
+      type == (kTISTypeKeyboardInputMethodModeEnabled as String)
+  }
+
   private func cancelPendingInputRestores() {
     inputRestoreGeneration &+= 1
   }
@@ -468,18 +578,30 @@ class MainFlutterWindow: NSWindow {
   private func restorePreviousInputSource() {
     guard let previous = previousInputSource else { return }
     let previousId = inputSourceId(previous)
+    let previousIsInputMethod = inputSourceIsInputMethod(previous)
     let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
     let selected = selectedAsciiInputSource
     let selectedId = inputSourceId(selected)
     // Keep a manual input source change made while the terminal was focused.
     if selected == nil || inputSourceId(current) == selectedId {
-      let status = TISSelectInputSource(previous)
-      // macOS can apply the next app's remembered source right after this
-      // notification; re-assert the restore once that transition settles.
-      if !NSApp.isActive, status == noErr,
+      if !NSApp.isActive, previousIsInputMethod,
          let previousId, let selectedId, previousId != selectedId {
+        // Ask the newly focused app to switch (TSM) once activation settles.
+        // macOS 26 can visually select an input method via TIS while its IMK
+        // controller never activates, leaving raw Latin typing behind.
         scheduleInputRestoreRetries(
-          previous: previous, previousId: previousId, selectedId: selectedId)
+          previous: previous, previousId: previousId, selectedId: selectedId,
+          inputMethod: true)
+      } else {
+        let status = TISSelectInputSource(previous)
+        // macOS can apply the next app's remembered source right after this
+        // notification; re-assert the restore once that transition settles.
+        if !NSApp.isActive, status == noErr,
+           let previousId, let selectedId, previousId != selectedId {
+          scheduleInputRestoreRetries(
+            previous: previous, previousId: previousId, selectedId: selectedId,
+            inputMethod: previousIsInputMethod)
+        }
       }
     }
     previousInputSource = nil
@@ -487,7 +609,8 @@ class MainFlutterWindow: NSWindow {
   }
 
   private func scheduleInputRestoreRetries(
-    previous: TISInputSource, previousId: String, selectedId: String
+    previous: TISInputSource, previousId: String, selectedId: String,
+    inputMethod: Bool
   ) {
     cancelPendingInputRestores()
     let generation = inputRestoreGeneration
@@ -497,6 +620,17 @@ class MainFlutterWindow: NSWindow {
               !NSApp.isActive else { return }
         let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
         let currentId = self.inputSourceId(current)
+        if currentId != selectedId && currentId != previousId { return }
+        if inputMethod {
+          if selectInputSourceInFocusedApp(previous) {
+            self.cancelPendingInputRestores()
+            return
+          }
+          if currentId == previousId { return }
+          guard currentId == selectedId else { return }
+          TISSelectInputSource(previous)
+          return
+        }
         if currentId == previousId { return }
         guard currentId == selectedId else { return }
         TISSelectInputSource(previous)

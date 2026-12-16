@@ -177,7 +177,18 @@ class CtrlInputHandler implements TerminalInputHandler {
       return String.fromCharCode(input);
     }
 
-    return null;
+    switch (key) {
+      case TerminalKey.bracketLeft:
+        return '\x1b';
+      case TerminalKey.backslash:
+        return '\x1c';
+      case TerminalKey.bracketRight:
+        return '\x1d';
+      case TerminalKey.minus:
+        return '\x1f';
+      default:
+        return null;
+    }
   }
 }
 

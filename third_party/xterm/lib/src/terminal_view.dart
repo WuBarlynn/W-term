@@ -256,7 +256,8 @@ class TerminalViewState extends State<TerminalView> {
     child = TerminalScrollGestureHandler(
       terminal: widget.terminal,
       simulateScroll: widget.simulateScroll,
-      getCellOffset: (offset) => renderTerminal.getCellOffset(offset),
+      getCellOffset: (globalOffset) => renderTerminal
+          .getCellOffset(renderTerminal.globalToLocal(globalOffset)),
       getLineHeight: () => renderTerminal.lineHeight,
       child: child,
     );

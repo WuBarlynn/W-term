@@ -192,6 +192,47 @@ void main() {
     expect(store.capturedPassword, 'fixture-password');
     expect(store.hosts.single.toJson().containsKey('password'), isFalse);
   });
+  testWidgets('folders default collapsed and header toggles all', (
+    tester,
+  ) async {
+    final store = MemoryLibrary()
+      ..folders = ['Work', 'Work/Sub', 'Personal']
+      ..hosts = [
+        HostProfile(
+          id: 'a',
+          name: 'Nested',
+          host: 'h',
+          username: 'u',
+          group: 'Work/Sub',
+        ),
+        HostProfile(
+          id: 'b',
+          name: 'Solo',
+          host: 'h',
+          username: 'u',
+          group: 'Personal',
+        ),
+      ];
+    await tester.pumpWidget(MaterialApp(home: HostsPage(store: store)));
+    await tester.pumpAndSettle();
+    expect(find.text('Work'), findsOneWidget);
+    expect(find.text('Personal'), findsOneWidget);
+    expect(find.text('Sub'), findsNothing);
+    expect(find.text('Nested'), findsNothing);
+    expect(find.text('Solo'), findsNothing);
+    await tester.tap(find.byTooltip('展开全部文件夹'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sub'), findsOneWidget);
+    expect(find.text('Nested'), findsOneWidget);
+    expect(find.text('Solo'), findsOneWidget);
+    expect(find.byTooltip('收起全部文件夹'), findsOneWidget);
+    await tester.tap(find.byTooltip('收起全部文件夹'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sub'), findsNothing);
+    expect(find.text('Nested'), findsNothing);
+    expect(find.text('Solo'), findsNothing);
+    expect(find.byTooltip('展开全部文件夹'), findsOneWidget);
+  });
   testWidgets('nested folders collapse recursively and delete keeps hosts', (
     tester,
   ) async {
@@ -207,6 +248,14 @@ void main() {
         ),
       ];
     await tester.pumpWidget(MaterialApp(home: HostsPage(store: store)));
+    await tester.pumpAndSettle();
+    expect(find.text('API'), findsNothing);
+    expect(find.text('Prod'), findsNothing);
+    await tester.tap(find.text('Work'));
+    await tester.pumpAndSettle();
+    expect(find.text('Prod'), findsOneWidget);
+    expect(find.text('API'), findsNothing);
+    await tester.tap(find.text('Prod'));
     await tester.pumpAndSettle();
     expect(
       tester.getTopLeft(find.text('API')).dx,
@@ -288,8 +337,15 @@ void main() {
         ];
       await tester.pumpWidget(MaterialApp(home: HostsPage(store: store)));
       await tester.pumpAndSettle();
+      expect(find.text('Server'), findsNothing);
       await tester.tap(find.text('Work'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Sub'));
+      await tester.pumpAndSettle();
+      expect(find.text('Server'), findsOneWidget);
+      await tester.tap(find.text('Work'));
+      await tester.pumpAndSettle();
+      expect(find.text('Server'), findsNothing);
       await tester.tap(find.byTooltip('文件夹操作：Work'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('重命名'));
