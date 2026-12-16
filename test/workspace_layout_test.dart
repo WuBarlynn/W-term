@@ -362,6 +362,39 @@ void main() {
     expect(find.text('Prod Web'), findsWidgets);
   });
 
+  testWidgets('manual focus mode button enters and exits focus mode', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = KeychainHostStore();
+    await store.write([
+      HostProfile(
+        id: 'a',
+        name: 'Alpha',
+        host: 'a.example',
+        username: 'alice',
+      ),
+    ]);
+    await tester.pumpWidget(MaterialApp(home: Workspace(hostStore: store)));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('进入聚焦模式'), findsOneWidget);
+    expect(find.byType(HostsPage), findsOneWidget);
+    await tester.tap(find.byTooltip('进入聚焦模式'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('session-bar')), findsNothing);
+    expect(find.byType(HostsPage), findsNothing);
+    expect(find.text('退出聚焦模式'), findsOneWidget);
+    expect(find.byTooltip('退出聚焦模式（F11）'), findsOneWidget);
+    await tester.tap(find.text('退出聚焦模式'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('session-bar')), findsOneWidget);
+    expect(find.byTooltip('进入聚焦模式'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('batch connect requires frozen confirmation with endpoints', (
     tester,
   ) async {

@@ -4406,6 +4406,16 @@ class _WorkspaceState extends State<Workspace>
               if (showSync) _syncStatusButton(),
             ],
             IconButton(
+              tooltip: focusMode ? '退出聚焦模式' : '进入聚焦模式',
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                focusMode ? Icons.fullscreen_exit : Icons.fullscreen,
+                size: 19,
+              ),
+              onPressed: () => setState(() => focusMode = !focusMode),
+            ),
+            IconButton(
               tooltip: '新建连接',
               padding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
@@ -4784,7 +4794,7 @@ class _WorkspaceState extends State<Workspace>
                                                 ),
                                                 SizedBox(width: 5),
                                                 Text(
-                                                  '聚焦模式',
+                                                  '退出聚焦模式',
                                                   style: TextStyle(
                                                     fontSize: 11,
                                                     color: Colors.white,
