@@ -1,10 +1,10 @@
 # W Term 交付与继续开发交接文档
 
 更新日期：2026-12-16  
-当前正式版本：**1.1.50 (183)**
-最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.50
+当前正式版本：**1.1.51 (184)**
+最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.51
 
-本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.50.md`。
+本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.51.md`。
 
 ---
 
@@ -24,14 +24,14 @@
 ## 2. 当前交付状态
 
 - 版本常量三处必须同步：
-  - `pubspec.yaml`：`version: 1.1.50+183`
-  - `lib/app/update_checker.dart`：`appVersion = '1.1.50'`、`appBuild = '183'`
+  - `pubspec.yaml`：`version: 1.1.51+184`
+  - `lib/app/update_checker.dart`：`appVersion = '1.1.51'`、`appBuild = '184'`
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
-  - GitHub Actions 标签工作流 `49768224328` 全绿（validate、windows、android、apple-release、publish）。
+  - GitHub Actions 标签工作流 `49780983594` 全绿（validate、windows、android、apple-release、publish）。
   - Release 附件共 7 个条目：macOS arm64 DMG、macOS Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、SHA256SUMS.txt。
-  - IPA/APK 已核对为 1.1.50 (183)；APK 在工作流内由 `apksigner` 核对固定签名指纹。
-  - Flutter 全量 **444 项测试**通过，`flutter analyze` 无问题；Rust 全量 **128 passed / 20 ignored**，`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 通过。
+  - IPA/APK 已核对为 1.1.51 (184)；APK 在工作流内由 `apksigner` 核对固定签名指纹。
+  - Flutter 全量 **445 项测试**通过，`flutter analyze` 无问题；Rust 全量 **128 passed / 20 ignored**，`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 通过。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
 
 ---

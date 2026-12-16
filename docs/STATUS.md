@@ -6,7 +6,7 @@
 
 - 终端断线（`ended`）且提供重连动作时，终端获得焦点后按 `Enter` 或小键盘 `Enter` 直接触发重新连接；带 Cmd/Ctrl/Alt/Shift 修饰键的组合不触发，避免误触。原工具栏刷新按钮和窗格菜单入口保留，提示更新为“重新连接（回车）”；本地终端与临时连接仍沿用既有提示。
 - 验证：Flutter 全量 **445 项**、`flutter analyze` 通过（含断线终端 Enter/小键盘 Enter/Shift+Enter 测试）；Rust 库测试 **128 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
-- 发布：待记录。
+- 发布：[v1.1.51](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.51) 完成。主分支 CI [49776442487](https://github.com/WuBarlynn/W-term/actions/runs/49776442487) 全绿；标签工作流 [49780983594](https://github.com/WuBarlynn/W-term/actions/runs/49780983594) 首次 Android 遇 Maven 429、apple-release 被容量取消，重跑后 validate、windows、android、apple-release、publish 全部成功。Release 含 6 个安装包与 `SHA256SUMS.txt` 共 7 个附件；下载后 SHA-256 全部校验通过，`scripts/verify-release-artifacts.sh 1.1.51 184` 通过，IPA 版本为 1.1.51 (184)，APK 含 classes.dex 与 arm64/armeabi-v7a/x86_64 的 libwterm_core.so。
 
 ## 1.1.50 tmux 适配、输入法激活与侧栏交互修复（2026-12-16）
 
