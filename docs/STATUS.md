@@ -7,7 +7,7 @@
 - macOS 输入法：复现确认 `TISSelectInputSource` 在 `NSWindowDidResignKey` 时调用返回成功，但目标应用激活后系统会再次套用其记住的输入源覆盖恢复结果；现在恢复后由原生层在 0.05/0.15/0.35 秒复核（仅当应用仍未激活且当前仍为本次自动选中的 ASCII 输入源时重新选择原输入法），并取消过期的重试；若原输入法本身已是 ASCII 则不切换。手动切换输入法的保护保持。
 - Windows 输入法：`dev.wterm/biometrics` 通道新增原生 `setAsciiInput` 处理，聚焦终端时通过 Win32 `ActivateKeyboardLayout` 切换到已安装的英文布局（无英文布局时临时加载美式英语 00000409，恢复后卸载）；终端失焦、窗口失去激活或销毁时恢复原布局；手动切换布局时失焦恢复不会覆盖；设置页“终端自动切英文输入”在 macOS 与 Windows 均显示，Windows 说明为英文键盘布局。真机 Windows 输入法切换仍需实体设备确认。
 - 验证：Flutter 全量 **439 项**、`flutter analyze` 通过；Rust 库测试 **128 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过；macOS 本地 debug 构建与主分支 Windows 构建验证原生代码。
-- 发布：待记录。
+- 发布：[v1.1.49](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.49) 完成。主分支 CI [49720424672](https://github.com/WuBarlynn/W-term/actions/runs/49720424672) 全绿；标签工作流 [49725449348](https://github.com/WuBarlynn/W-term/actions/runs/49725449348) 的 validate、windows、android、apple-release、publish 全部成功。Release 含 6 个安装包与 `SHA256SUMS.txt` 共 7 个附件；下载后 SHA-256 全部校验通过，`scripts/verify-release-artifacts.sh 1.1.49 182` 通过，IPA 版本为 1.1.49 (182)，APK 含 classes.dex、arm64/armeabi-v7a/x86_64 与 libwterm_core.so。
 
 ## 1.1.48 顶部手动聚焦模式按钮、输入法恢复与平台独立设置（2026-12-16）
 
