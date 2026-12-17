@@ -8,7 +8,7 @@
 - 软换行复制修复：xterm `Buffer.eraseLineFromCursor / eraseLineToCursor / eraseLine` 不再清除 `isWrapped`，避免 shell/readline 重绘（`\r\x1b[K` 等）后把同一条命令的续行误判为独立行；复制软换行命令不再在中间插入换行或被截断；新增跨分屏宽度 reflow 与 shell 重绘回归测试。
 - 移除本地终端入口：删除主页“本地终端”按钮、设置页入口、托盘菜单项、`local-terminal` 快捷键及默认绑定与相关关键字/请求监听；保留内部 `TerminalSession.local` 代码以兼容既有布局数据。
 - 验证：Flutter 全量 **449 项**、`flutter analyze` 通过；Rust 库测试 **128 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
-- 发布：待记录。
+- 发布：[v1.1.53](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.53) 完成。主分支 CI [50030279509](https://github.com/WuBarlynn/W-term/actions/runs/50030279509) 全绿（validate 因 runner 容量两次取消后重跑通过）；标签工作流 [50039768939](https://github.com/WuBarlynn/W-term/actions/runs/50039768939) 的 validate、windows、android、apple-release、publish 全部成功。Release 含 6 个安装包与 `SHA256SUMS.txt` 共 7 个附件；下载后 SHA-256 全部校验通过，`scripts/verify-release-artifacts.sh 1.1.53 186` 通过，IPA 版本为 1.1.53 (186)，APK 含 classes.dex 与 arm64/armeabi-v7a/x86_64 的 libwterm_core.so。
 
 ## 1.1.52 Windows 回车重连/版本号与 macOS TSM 沙盒修复（2026-12-16）
 
