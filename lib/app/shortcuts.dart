@@ -21,7 +21,6 @@ const shortcutActions = <ShortcutAction>[
   ShortcutAction('snippets', '显示/隐藏片段栏'),
   ShortcutAction('history', '打开命令历史'),
   ShortcutAction('settings', '打开设置'),
-  ShortcutAction('local-terminal', '新建本地终端'),
   ShortcutAction('clear', '清空终端'),
   ShortcutAction('zoom-in', '放大终端字号'),
   ShortcutAction('zoom-out', '缩小终端字号'),
@@ -243,12 +242,6 @@ class ShortcutSettings extends ChangeNotifier {
     ),
     'settings': ShortcutKey(
       keyId: LogicalKeyboardKey.comma.keyId,
-      meta: apple,
-      control: !apple,
-      shift: !apple,
-    ),
-    'local-terminal': ShortcutKey(
-      keyId: LogicalKeyboardKey.keyN.keyId,
       meta: apple,
       control: !apple,
       shift: !apple,

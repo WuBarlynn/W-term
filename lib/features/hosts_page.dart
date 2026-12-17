@@ -18,9 +18,15 @@ import 'host_editor.dart';
 import 'openssh_import_dialog.dart';
 import 'host_csv_import_dialog.dart';
 
+class FolderExpansionState {
+  final Set<String> collapsed = <String>{};
+  bool initialized = false;
+}
+
 class HostsPage extends StatefulWidget {
   final HostStore store;
   final bool embedded;
+  final FolderExpansionState? expansion;
   final ValueChanged<HostProfile>? onConnect;
   final ValueChanged<List<HostProfile>>? onBatchConnect;
   final VoidCallback? onChanged;
@@ -28,6 +34,7 @@ class HostsPage extends StatefulWidget {
     super.key,
     required this.store,
     this.embedded = false,
+    this.expansion,
     this.onConnect,
     this.onBatchConnect,
     this.onChanged,
@@ -41,8 +48,11 @@ class HostsPageState extends State<HostsPage> {
   bool loading = true, saving = false, favorites = false;
   String query = '';
   List<String> folders = [];
-  final collapsed = <String>{};
-  bool _foldersInitialized = false;
+  late final FolderExpansionState _expansionState =
+      widget.expansion ?? FolderExpansionState();
+  Set<String> get collapsed => _expansionState.collapsed;
+  bool get _foldersInitialized => _expansionState.initialized;
+  set _foldersInitialized(bool value) => _expansionState.initialized = value;
   String? error;
   String? selectedHostId, anchorHostId;
   String? _lastHostTapId;

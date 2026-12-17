@@ -9,7 +9,6 @@ import 'host_store.dart';
 /// Requests a new connection after the tray menu asks the workspace to focus.
 final trayConnectRequests = ValueNotifier<int>(0);
 final trayHostConnectRequests = ValueNotifier<String>('');
-final trayLocalTerminalRequests = ValueNotifier<int>(0);
 final traySettingsRequests = ValueNotifier<int>(0);
 final traySyncRequests = ValueNotifier<int>(0);
 
@@ -75,11 +74,6 @@ class DesktopTray with TrayListener {
                       ],
               ),
             ),
-            MenuItem(
-              key: 'local-terminal',
-              label: '本地终端',
-              onClick: _clicked,
-            ),
             MenuItem(key: 'settings', label: '设置', onClick: _clicked),
             MenuItem(key: 'sync', label: 'GitHub 同步', onClick: _clicked),
             if (Platform.isMacOS || Platform.isWindows)
@@ -122,9 +116,6 @@ class DesktopTray with TrayListener {
       case 'new':
         showWindow();
         trayConnectRequests.value++;
-      case 'local-terminal':
-        showWindow();
-        trayLocalTerminalRequests.value++;
       case 'settings':
         showWindow();
         traySettingsRequests.value++;

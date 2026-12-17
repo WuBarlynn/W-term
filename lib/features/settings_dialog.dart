@@ -12,7 +12,6 @@ const Map<String, String> settingsSearchKeywords = {
   'known': '服务器指纹 主机密钥 verified host',
   'snippets': '命令片段 片段 代码',
   'temporary': '临时连接 临时终端',
-  'local-terminal': '本地终端 shell',
   'sync': 'github 同步 仓库 恢复码 冲突',
   'auto-sync': '自动同步 同步',
   'vault': '备份 保险箱 保险库 主密码 密码 导出 恢复',
@@ -379,7 +378,9 @@ class _SettingsList extends StatelessWidget {
               for (var index = 0; index < section.entries.length; index++) ...[
                 if (index > 0) const Divider(height: 1),
                 ListTile(
-                  key: ValueKey('settings-entry-${section.entries[index].action}'),
+                  key: ValueKey(
+                    'settings-entry-${section.entries[index].action}',
+                  ),
                   leading: Icon(section.entries[index].icon),
                   title: Text(section.entries[index].title),
                   subtitle: section.entries[index].subtitle.isEmpty

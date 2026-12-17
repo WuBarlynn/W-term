@@ -339,6 +339,51 @@ void main() {
     expect(find.text('API Server'), findsNWidgets(2));
   });
 
+  testWidgets('collapsing the sidebar keeps folder expansion state', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = KeychainHostStore();
+    await store.write([
+      HostProfile(
+        id: 'a',
+        name: 'Expanded Host',
+        host: 'example.com',
+        username: 'alice',
+        group: 'Prod',
+      ),
+    ]);
+    await tester.pumpWidget(MaterialApp(home: Workspace(hostStore: store)));
+    await tester.pumpAndSettle();
+    final sidebar = find.byType(HostsPage);
+    expect(
+      find.descendant(of: sidebar, matching: find.text('Expanded Host')),
+      findsNothing,
+    );
+    await tester.tap(find.text('Prod'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: sidebar, matching: find.text('Expanded Host')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('收起主机列表'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostsPage), findsNothing);
+    await tester.tap(find.byTooltip('展开主机列表'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(HostsPage),
+        matching: find.text('Expanded Host'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('favorite hosts appear in the session bar menu', (tester) async {
     tester.view.physicalSize = const Size(1000, 700);
     tester.view.devicePixelRatio = 1;

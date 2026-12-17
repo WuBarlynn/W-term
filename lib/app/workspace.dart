@@ -134,6 +134,7 @@ class _WorkspaceState extends State<Workspace>
   late final RecentHosts recentHosts = widget.recentHosts ?? RecentHosts();
   final scaffoldKey = GlobalKey<ScaffoldState>();
   final hostPanelKey = GlobalKey<HostsPageState>();
+  final FolderExpansionState _folderExpansion = FolderExpansionState();
   bool showIdentities = false, sidebarCollapsed = false, focusMode = false;
   double sidebarWidth = 256;
   int identitiesEpoch = 0;
@@ -213,7 +214,6 @@ class _WorkspaceState extends State<Workspace>
     taskMonitor.addListener(_taskCompleted);
     trayConnectRequests.addListener(_trayConnectRequested);
     trayHostConnectRequests.addListener(_trayHostRequested);
-    trayLocalTerminalRequests.addListener(_trayLocalTerminalRequested);
     traySettingsRequests.addListener(_traySettingsRequested);
     traySyncRequests.addListener(_traySyncRequested);
     pendingDeepLink.addListener(_deepLinkReceived);
@@ -256,7 +256,6 @@ class _WorkspaceState extends State<Workspace>
     taskMonitor.cancelAll();
     trayConnectRequests.removeListener(_trayConnectRequested);
     trayHostConnectRequests.removeListener(_trayHostRequested);
-    trayLocalTerminalRequests.removeListener(_trayLocalTerminalRequested);
     traySettingsRequests.removeListener(_traySettingsRequested);
     traySyncRequests.removeListener(_traySyncRequested);
     _trayHostTimer?.cancel();
@@ -499,60 +498,6 @@ class _WorkspaceState extends State<Workspace>
       request.clearSecrets();
       rethrow;
     }
-  }
-
-  Future<void> openLocalTerminal() async {
-    if (!(Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
-      message('本地终端仅支持桌面平台。');
-      return;
-    }
-    final username = Platform.isWindows
-        ? (Platform.environment['USERNAME'] ?? 'local')
-        : (Platform.environment['USER'] ?? 'local');
-    late final TerminalSession terminal;
-    terminal = TerminalSession.local(
-      host: 'localhost',
-      username: username,
-      onEnded: () => _terminalEnded(terminal.connectionId),
-      onActivity: () => taskMonitor.activity(terminal.connectionId),
-      onCommandFinished: (exitCode) => taskMonitor.commandFinished(
-        terminal.connectionId,
-        exitCode: exitCode,
-      ),
-      onCommand: (command) {
-        unawaited(
-          commandHistory.record(
-            command: command,
-            host: 'localhost',
-            username: username,
-          ),
-        );
-        taskMonitor.commandSubmitted(
-          terminal.connectionId,
-          command,
-          title: '$username@localhost',
-        );
-      },
-    );
-    final session = _Session(
-      terminal.connectionId,
-      'localhost',
-      username,
-      '',
-      terminal,
-    );
-    _bindInputRouting(session);
-    setState(() {
-      sessions.add(session);
-      tabs.add(
-        WorkspaceTab(
-          id: HostProfile.newId(),
-          root: SessionPane(session.id),
-          activeSessionId: session.id,
-        ),
-      );
-      selected = tabs.length - 1;
-    });
   }
 
   Future<void> connect([
@@ -1205,10 +1150,6 @@ class _WorkspaceState extends State<Workspace>
           .firstOrNull;
       if (host != null && mounted) await connect(host);
     } catch (_) {}
-  }
-
-  void _trayLocalTerminalRequested() {
-    if (mounted) unawaited(openLocalTerminal());
   }
 
   void _traySettingsRequested() {
@@ -2394,7 +2335,6 @@ class _WorkspaceState extends State<Workspace>
       'sessions',
       'history',
       'settings',
-      'local-terminal',
     };
     for (final action in shortcutActions) {
       if (!globalActions.contains(action.id)) continue;
@@ -2450,8 +2390,6 @@ class _WorkspaceState extends State<Workspace>
       unawaited(sidebarAction('history', false));
     } else if (action == 'settings') {
       unawaited(_openSettings(false));
-    } else if (action == 'local-terminal') {
-      unawaited(openLocalTerminal());
     }
   }
 
@@ -3509,8 +3447,6 @@ class _WorkspaceState extends State<Workspace>
         await _checkUpdates();
       case 'temporary':
         await connect(null, null, _ConnectIntent.temporary);
-      case 'local-terminal':
-        await openLocalTerminal();
       case 'lock':
         widget.onLock?.call();
       case 'focus':
@@ -3603,12 +3539,6 @@ class _WorkspaceState extends State<Workspace>
         if (hostStore is SnippetStore)
           SettingsEntry(action: 'snippets', title: '命令片段', icon: Icons.code),
         SettingsEntry(action: 'temporary', title: '临时终端', icon: Icons.bolt),
-        if (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
-          SettingsEntry(
-            action: 'local-terminal',
-            title: '本地终端',
-            icon: Icons.computer,
-          ),
       ],
     ),
     if (hostStore is SyncStore)
@@ -3982,6 +3912,7 @@ class _WorkspaceState extends State<Workspace>
                     )
                   : HostsPage(
                       key: hostPanelKey,
+                      expansion: _folderExpansion,
                       onChanged: _refreshHostSummaries,
                       store: hostStore,
                       embedded: true,
@@ -4497,7 +4428,6 @@ class _WorkspaceState extends State<Workspace>
         if (byId[entry.hostId] != null) byId[entry.hostId]!,
     ].take(5).toList();
     final shownHosts = recentHosts.isNotEmpty ? recentHosts : homeHosts;
-    final desktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
     final narrow = MediaQuery.sizeOf(context).width < 760;
     void temporary() =>
         unawaited(connect(null, null, _ConnectIntent.temporary));
@@ -4520,12 +4450,6 @@ class _WorkspaceState extends State<Workspace>
         icon: const Icon(Icons.bolt),
         label: const Text('临时连接'),
       ),
-      if (desktop)
-        OutlinedButton.icon(
-          onPressed: connecting ? null : openLocalTerminal,
-          icon: const Icon(Icons.computer),
-          label: const Text('本地终端'),
-        ),
     ];
     return Center(
       child: SingleChildScrollView(
