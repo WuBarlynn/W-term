@@ -89,9 +89,10 @@ jobs:
           build="${raw##*+}"
           tarball="build/linux/dist/wterm-linux-$version-$build-${{ matrix.arch }}.tar.gz"
           test -s "$tarball"
-          tar -tzf "$tarball" | grep -Eq '^[^/]+/wterm$'
-          tar -tzf "$tarball" | grep -Eq '^[^/]+/lib/libwterm_core\.so$'
-          tar -tzf "$tarball" | grep -Eq '^[^/]+/lib/libapp\.so$'
+          tar -tzf "$tarball" > "$RUNNER_TEMP/linux-package-files.txt"
+          grep -Eq '^[^/]+/wterm$' "$RUNNER_TEMP/linux-package-files.txt"
+          grep -Eq '^[^/]+/lib/libwterm_core\.so$' "$RUNNER_TEMP/linux-package-files.txt"
+          grep -Eq '^[^/]+/lib/libapp\.so$' "$RUNNER_TEMP/linux-package-files.txt"
       - name: Upload native asset logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -161,6 +162,6 @@ jobs:
           gh release download "$TAG" --dir verify --clobber
           test -s "verify/wterm-linux-$version-$build-x64.tar.gz"
           test -s "verify/wterm-linux-$version-$build-arm64.tar.gz"
-          (cd verify && shasum -a 256 -c SHA256SUMS.txt)
+          (cd verify && { sha256sum -c SHA256SUMS.txt 2>/dev/null || shasum -a 256 -c SHA256SUMS.txt; })
           gh release view "$TAG" --json url,assets \
             --template '{{.url}}{{"\n"}}{{range .assets}}{{.name}} {{.size}}{{"\n"}}{{end}}'

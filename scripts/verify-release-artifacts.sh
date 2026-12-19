@@ -58,7 +58,7 @@ if [[ -e "$linux_x64" || -e "$linux_arm64" ]]; then
     fi
     for elf in wterm lib/libapp.so lib/libwterm_core.so; do
       info="$(file -b "$bundle/$elf")"
-      if ! printf '%s' "$info" | grep -Eiq "$pattern"; then
+      if ! grep -Eiq "$pattern" <<< "$info"; then
         rm -rf "$tmp"
         printf 'Linux architecture mismatch in %s (%s): %s\n' "$tarball" "$elf" "$info" >&2
         exit 1
@@ -137,6 +137,10 @@ if [[ "$linux_present" == "1" ]]; then
 fi
 (
   cd "$root"
-  shasum -a 256 "${checksum_files[@]}" > SHA256SUMS.txt
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${checksum_files[@]}" > SHA256SUMS.txt
+  else
+    sha256sum "${checksum_files[@]}" > SHA256SUMS.txt
+  fi
 )
 printf 'Release artifacts verified: %s (%s)\n' "$version" "$build"
