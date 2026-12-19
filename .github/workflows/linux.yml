@@ -4,6 +4,7 @@ on:
   workflow_call:
     inputs:
       release_tag:
+        description: 'Existing release tag to attach Linux packages to.'
         type: string
         required: false
         default: ''
