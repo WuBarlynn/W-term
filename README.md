@@ -1,6 +1,6 @@
 # W Term
 
-W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持 macOS、iOS / iPadOS、Windows 与 Android。界面使用 Flutter，连接、认证、终端流、传输与本地保险库由 Rust 核心处理。
+W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持 macOS、iOS / iPadOS、Windows、Android 与 Ubuntu Linux（x64 / arm64）。界面使用 Flutter，连接、认证、终端流、传输与本地保险库由 Rust 核心处理。
 
 当前版本：**1.1.53 (186)**。
 
@@ -32,7 +32,7 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - tmux 管理、系统监控、进程与端口查看。
 - 命令补全、命令历史、固定命令条与宽屏右侧 Dock。
 - 本地 PTY 终端。
-- macOS / Windows 独立终端窗口与收回。
+- macOS / Windows / Linux 独立终端窗口与收回。
 
 ### 文件与传输
 
@@ -62,17 +62,17 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - 工作区可显示底部撰写栏，编辑多行命令并发送到当前输入目标；可开启会话信息（用户名、主机、连接时长）与机器信息（远端系统、内核、主机名）行。
 - 上传/下载队列显示字节级进度与百分比；上传失败项可在同一主机的其他会话中重试。
 - 终端路径悬停显示下划线；选中文本后自动显示划词快捷菜单（复制、固定、片段、分享，按选区显示 JSON/IP），可单独关闭或在插件设置中裁剪按钮。
-- 分享图片可复制到系统剪贴板，使用自建原生通道与 Windows 系统接口。
+- 分享图片可复制到系统剪贴板，使用自建原生通道、Windows 系统接口，Linux 通过 `wl-copy` / `xclip`。
 - 图片预览支持 PNG/JPEG/GIF/WebP/BMP/SVG，macOS/iOS/Android 另支持通过系统解码器内嵌 AVIF/HEIC/HEIF（转换为 PNG 预览，50 MB 上限）；解码不可用的平台（如 Windows/Linux 或旧 Android）自动交给系统应用/分享打开；SVG 上限 10 MB；任务通知阈值可在 3–3600 秒间设置。
 - 关键字高亮支持按主机标签匹配的正则规则，并随加密设置同步。
 - 在线字体库安装开源编程字体；上传队列跨标签保留。
-- 终端字体默认 Menlo，Windows 默认启用硬件键盘输入。
+- 终端字体默认 Menlo（Linux 默认 JetBrains Mono），Windows 默认启用硬件键盘输入。
 - 命令完成通知，支持 OSC 133 精确完成标记与系统通知。
 - 8 套内置矢量背景皮肤、半透明毛玻璃界面与深色/浅色/浅色界面+深色终端三组预设，支持上传背景图创建自定义皮肤。
 - 外观设置：内置配色、自定义终端 16 色主题、字号、行高、字重、界面 / 终端 / CJK 字体；支持上传背景图创建自定义皮肤（底色、主色、色罩、终端主题），随 GitHub 设置同步。
 - 内置 JetBrains Mono、Noto Sans SC，支持系统字体枚举、本地字体导入与 URL 安装。
 - 插件开关：JSON 格式化（按选区自动识别，可复制缩进或单行压缩结果）、IP 归属查询（ASN/经纬度、内网本地判定、24 小时缓存与断网回退）、文件预览、命令补全、任务通知；可选远端动态补全（默认关闭），在 git 分支操作与 docker 容器操作中通过固定只读查询提示远端分支/容器名，缓存 30 秒。
-- `wterm://connect` 深链接、桌面托盘（保存连接、设置与同步入口）、全局显示快捷键；Windows/Linux 关闭时询问是否保留布局。
+- `wterm://connect` 深链接（Linux 作为启动参数）、桌面托盘（保存连接、设置与同步入口）、全局显示快捷键（macOS / Windows）；Windows/Linux 关闭时询问是否保留布局。
 
 ### 安全与同步
 
@@ -90,19 +90,21 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - iOS / iPadOS：未签名 IPA。
 - Windows：Inno Setup 安装程序与便携包，静默安装 / 卸载。
 - Android：固定 release 签名的通用 APK；应用内下载更新，沿用 SHA256 校验并交给系统安装器；1.1.21 起签名保持一致。
-- macOS / Windows / Android 的 GitHub Release 更新检查；macOS 按运行架构选择 ARM64/Intel 包。
-- Release 门禁校验同一提交的四端产物、版本、DMG 架构、附件结构、APK 签名指纹与 SHA256。
+- macOS / Windows / Linux / Android 的 GitHub Release 更新检查；macOS 与 Linux 按运行架构选择包。
+- Linux（Ubuntu 24.04）：x64 与 arm64 tar.gz 桌面包，保留系统标题栏，使用系统输入法；支持托盘、独立窗口、系统通知与 `xdg-open`；不提供自动切英文与全局显示快捷键。
+- Release 门禁校验同一提交的各端产物、版本、DMG / Linux 架构、附件结构、APK 签名指纹与 SHA256；Linux 包作为同一 Release 的附加产物。
 - Windows 界面使用微软雅黑，终端与代码区域使用等宽字体回退链。
 - MIT License。
 
 ## 下载
 
-最新四端安装包与校验文件位于 GitHub Releases：
+最新各端安装包与校验文件位于 GitHub Releases：
 
 - macOS：`wterm-macos-<version>-arm64.dmg`（Apple Silicon）、`wterm-macos-<version>-intel.dmg`（Intel）
 - iOS：`wterm-ios-<version>-unsigned.ipa`
 - Windows：`wterm-windows-<version>-setup.exe`、`wterm-windows-<version>-portable.zip`
 - Android：`wterm-android-<version>-<build>.apk`（固定签名；1.1.21 及以后可直接覆盖安装）
+- Linux（Ubuntu 24.04）：`wterm-linux-<version>-<build>-x64.tar.gz`、`wterm-linux-<version>-<build>-arm64.tar.gz`
 - 每个 Release 同时提供 `SHA256SUMS`。
 
 ## 构建
@@ -134,12 +136,14 @@ scripts/package-ios-unsigned.sh
 
 Windows 通过 GitHub Actions 构建，安装程序配置位于 `installer/wterm.iss`。
 
+Linux（Ubuntu 24.04 x64 / arm64）通过 `.github/workflows/linux.yml` 构建与打包（`scripts/package-linux.sh`）。arm64 由 Ubuntu 24.04 arm64 runner 原生构建，首次会从 Flutter 3.47.4 源码引导 Linux arm64 SDK（官方未提供 Linux arm64 SDK 压缩包）。Linux 主分支验证/标签发布由 `.github/workflows/build.yml` 调用同一工作流。
+
 ## 架构
 
 - `lib/`：Flutter UI、工作区、终端视图、文件面板、设置与同步界面。
 - `rust/src/api/`：SSH、SFTP、转发、认证、保险库与同步接口。
 - `lib/src/rust/`：flutter_rust_bridge 生成绑定。
-- `macos/`、`ios/`、`windows/`：平台工程与原生通道。
+- `macos/`、`ios/`、`windows/`、`linux/`：平台工程与原生通道。
 - `docs/`：功能审计、状态、专题文档与交接记录。
 
 修改 `rust/src/api/` 后重新生成绑定：

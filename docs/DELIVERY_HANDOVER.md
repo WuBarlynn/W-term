@@ -1,7 +1,7 @@
 # W Term 交付与继续开发交接文档
 
-更新日期：2026-12-16  
-当前正式版本：**1.1.53 (186)**
+更新日期：2026-12-19  
+当前正式版本：**1.1.53 (186)**（含 Ubuntu Linux x64 / arm64 追加版本）
 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.53
 
 本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.53.md`。
@@ -10,7 +10,7 @@
 
 ## 1. 项目概览
 
-- **定位**：基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持 macOS（Apple Silicon / Intel）、iOS / iPadOS、Windows x64、Android。
+- **定位**：基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持 macOS（Apple Silicon / Intel）、iOS / iPadOS、Windows x64、Android 与 Ubuntu Linux（x64 / arm64）。
 - **界面**：Flutter（`lib/`），终端使用 `xterm`，文件/终端/设置/同步/插件界面均在 Flutter 层。
 - **核心**：Rust 1.98.1（`rust/`），通过 flutter_rust_bridge 2.13.0 生成绑定（`lib/src/rust/`）处理 SSH 连接、认证、终端流、SFTP、端口转发、本地加密保险库、同步和传输取消。
 - **同步范围**：**仅保留 GitHub 私有仓库端到端加密同步**。云端账号、团队/组织共享、Gist/S3、Web 端已被用户明确延期，不要自行扩展。
@@ -29,9 +29,9 @@
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
   - GitHub Actions 标签工作流 `50039768939` 全绿（validate、windows、android、apple-release、publish）。
-  - Release 附件共 7 个条目：macOS arm64 DMG、macOS Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、SHA256SUMS.txt。
+  - Release 附件现共 9 个条目：macOS arm64 DMG、macOS Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 tar.gz、Linux arm64 tar.gz、SHA256SUMS.txt。Linux 包于 2026-12-19 通过 Linux 专用工作流 `50469253040` 追加到同一 `v1.1.53` Release，原有六项安装包未重建且校验值不变。
   - IPA/APK 已核对为 1.1.53 (186)；APK 在工作流内由 `apksigner` 核对固定签名指纹。
-  - Flutter 全量 **449 项测试**通过，`flutter analyze` 无问题；Rust 全量 **128 passed / 20 ignored**，`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 通过。
+  - Flutter 全量 **451 项测试**通过（新增 Linux 更新包选择与深链接启动参数测试），`flutter analyze` 无问题；Rust 全量 **128 passed / 20 ignored**，`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 通过。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建，main CI `50468290308` 的 Windows / Android / Linux 任务成功。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
 
 ---
@@ -58,9 +58,12 @@
 | `ios/Runner/AppDelegate.swift` | iOS 原生通道（文件夹、剪贴板、字体、生物识别、图像解码、Scene 多窗口） |
 | `macos/Runner/MainFlutterWindow.swift` | macOS 原生窗口、拖动、剪贴板、字体、生物识别、图像解码 |
 | `windows/runner/` | Windows Runner；隐藏标题栏由 Dart 的 `window_manager` 设置 |
-| `.github/workflows/build.yml` | 唯一 Build 工作流（分支验证 + 标签发布） |
-| `scripts/verify-release-artifacts.sh` | 发布附件结构与 SHA256 校验 |
-| `test/` | 413 项 Flutter 测试 |
+| `linux/` | Ubuntu Flutter GTK Runner（`my_application.cc` 标题、版本通道、多窗口回调）与 CMake 工程 |
+| `.github/workflows/build.yml` | 统一 Build 工作流（分支验证 + 标签发布，含调用 Linux 工作流） |
+| `.github/workflows/linux.yml` | Linux 专用可复用/手动工作流（Ubuntu x64 / arm64 构建、打包、可选附加到已有 Release） |
+| `scripts/package-linux.sh` | 打包 Linux tar.gz（ELF 架构、版本字符串与 bundle 结构检查） |
+| `scripts/verify-release-artifacts.sh` | 发布附件结构与 SHA256 校验（存在 Linux 包时一并校验 7/9 项） |
+| `test/` | 451 项 Flutter 测试 |
 | `docs/` | STATUS、功能审计、路线图、发布说明与专题文档 |
 
 ---
@@ -95,13 +98,14 @@ flutter build ios --debug --simulator --no-codesign
 ### 5.1 单一 Build 工作流
 
 - 分支推送：`validate`（Flutter analyze/test、Rust fmt/clippy/test、Python 测试、vault bridge、macOS/iOS 模拟器构建）、`windows`、`android` 执行；`apple-release` 与 `publish` 因 `if: startsWith(github.ref, 'refs/tags/v')` 显示 skipped，这是正常设计。
-- 标签推送：两任务真正执行，生成 DMG（arm64/Intel）、未签名 IPA、Windows 安装包/便携 ZIP、Android APK，`publish` 校验后创建并公开 Release。
+- 标签推送：`validate`、`windows`、`android`、`linux`（调用 `linux.yml`，x64 + arm64）、`apple-release` 执行，生成 DMG（arm64/Intel）、未签名 IPA、Windows 安装包/便携 ZIP、Android APK、Linux x64/arm64 tar.gz，`publish` 校验后创建并公开 Release。
+- Linux 专用工作流 `.github/workflows/linux.yml`：`workflow_dispatch` 可填写 `release_tag`（如 `v1.1.53`）只构建 Linux 并通过 `gh release download/upload` 把 Linux 包与更新后的 `SHA256SUMS.txt` 追加到已有 Release（不重建/覆盖原平台附件）；`workflow_call` 供 `build.yml` 复用。arm64 因上游未发布 Linux arm64 Flutter SDK 压缩包，首次从 Flutter `3.47.4` 源码引导（缓存 `~/flutter`）；运行时依赖见 Linux 包内 `README-linux.txt`。
 - 发布前必须先让 main 分支构建全绿，再打 `v<version>` 标签（用户明确要求）。
 - 版本号、构建号、`pubspec.yaml`、`update_checker.dart`、README、STATUS、审计、路线图、Release Notes 必须在同一次提交/标签内同步。
 
 ### 5.2 发布产物与校验
 
-- `scripts/verify-release-artifacts.sh 1.1.x <build> <release-dir>` 校验六个二进制名称、非空、macOS DMG 版本/架构、IPA Payload、Windows `wterm.exe`、APK `classes.dex` 和 `lib/*/libwterm_core.so`，并生成 `SHA256SUMS.txt`。
+- `scripts/verify-release-artifacts.sh 1.1.x <build> <release-dir>` 校验六个二进制名称、非空、macOS DMG 版本/架构、IPA Payload、Windows `wterm.exe`、APK `classes.dex` 和 `lib/*/libwterm_core.so`；若目录存在 `wterm-linux-<version>-<build>-x64/arm64.tar.gz`，同时校验两架构 ELF、bundle 结构与版本字符串，并生成包含 Linux 行的 `SHA256SUMS.txt`。
 - 下载 Release 附件后应 `shasum -a 256 -c SHA256SUMS.txt`，核对 IPA `CFBundleShortVersionString`/`CFBundleVersion`，APK 版本字符串和 ABI 库（`lib/arm64-v8a/libapp.so`、`armeabi-v7a`、`x86_64`）。
 - **macOS runner 容量问题**：GitHub 托管 macOS runner 有时会在排队中取消 `validate`/`apple-release`/`publish`（曾多次出现在标签构建）。处理顺序：
   1. `gh run rerun <run-id> --failed` 重跑被取消的任务；
@@ -157,7 +161,7 @@ flutter build ios --debug --simulator --no-codesign
 - 提示符目录解析只覆盖常见含路径的提示符；不包含路径的 PS1、特殊框架/全屏程序内无法推断，此时文件面板保持上一目录/主目录。**不要重新引入自动向终端发送探测/钩子命令**（用户明确反对终端出现这些命令回显和自动提示）。
 - Windows/Linux 无内置 AVIF/HEIC 解码器时回退系统应用/分享；Windows 依赖系统 HEIF/AVIF 扩展是否安装。
 - 命令历史只记录主机与用户，不含远端机器 IP/来源字段；旧版快捷键同步载荷仅迁移未自定义的默认组合。
-- Linux 没有当前交付的 Flutter 窗口工程；不要声称 Linux 已构建/验收。
+- Linux：已交付 Ubuntu 24.04 x64 / arm64 tar.gz（同一 1.1.53 Release），保留系统标题栏与系统输入法，不支持自动切英文与全局显示快捷键；构建/打包/CI 与 arm64 Xvfb 启动冒烟已验证，但尚未进行 Ubuntu 桌面实机交互验收（输入法、托盘、窗口管理器、通知、独立窗口、更新包替换等）；不得声称 Linux 已通过真机验收。
 
 **需要真机/真实环境验收（自动化/CI 不能替代）**
 - Android：真实 SAF 目录（本地/云盘）复制速度、4 GB/2000 项限制提示、取消/缓存清理、ZIP 分享落地、指纹/面部/虹膜解锁、应用内 APK 安装/覆盖升级、隐私遮罩、分享面板保存、原生抽屉动画/边缘滑动。
@@ -173,7 +177,7 @@ flutter build ios --debug --simulator --no-codesign
 1. **多轮本地开发再触发 Action**：用户明确希望先累积多轮改动与测试，避免每改一行就构建/等待。建议本地一次完成 2–5 个相关改动，跑 `flutter analyze` + `flutter test`（必要时本地 macOS/iOS 编译），再统一提交到 main 触发一次分支构建。
 2. **分支构建全绿后再打标签**：`git tag -a v<version> -b?` 实际命令为 `git tag -a v<version> -m "W Term <version>" && git push origin v<version>`。标签构建才会执行 `apple-release` 与 `publish`。
 3. **版本同步清单**：`pubspec.yaml`、`lib/app/update_checker.dart`、`README.md`、`docs/STATUS.md`、`docs/CLOUDTERM_FEATURE_AUDIT.md`、`docs/DEVELOPMENT_ROADMAP_1.1.md`、新建 `docs/RELEASE_NOTES_<version>.md`。发布后把 Release 证据和验证结果写入 STATUS，并修正审计/路线图中过时描述。
-4. **发布后复核**：下载六项附件 + SHA256SUMS，核对 IPA/APK 版本与 APK ABI/dex，确认 APK 固定签名指纹；在 STATUS 记录 Release 链接与验证结果。
+4. **发布后复核**：下载全部附件 + SHA256SUMS（当前 9 项，含 Linux x64/arm64），核对 IPA/APK 版本与 APK ABI/dex，确认 APK 固定签名指纹与 Linux ELF 架构/版本字符串；在 STATUS 记录 Release 链接与验证结果。
 5. **避免破坏已有体验的约束**：
    - 不要向终端自动输入任何 shell 命令/钩子（用户明确要求）；
    - 保留原生控件与手势（macOS AppKit 红绿灯与原生窗口拖动、原生 `Scaffold.drawer`、系统分享面板）；

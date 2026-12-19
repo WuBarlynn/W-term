@@ -1,6 +1,15 @@
 # 开发与验证记录
 
-更新日期：2026-12-16。当前版本：1.1.53 (186) 四端开发预览。折叠侧栏再展开保留文件夹展开状态；修复分屏/重绘后软换行复制被插入换行的问题；移除无法连接的本地终端入口。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-19。当前版本：1.1.53 (186) 开发预览（含 2026-12-19 追加的 Ubuntu Linux x64 / arm64 版本）。折叠侧栏再展开保留文件夹展开状态；修复分屏/重绘后软换行复制被插入换行的问题；移除无法连接的本地终端入口。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.53 Ubuntu Linux x64 / arm64 补充发布（2026-12-19）
+
+- 新增 `linux/` Flutter GTK 桌面工程（Ubuntu 24.04）：标题栏使用系统/GTK 标题，原生 `dev.wterm/biometrics` 通道返回 `buildVersion`（源自 `pubspec.yaml`），注册 `desktop_multi_window` 新窗口插件回调；`linux/CMakeLists.txt` 安装捆绑原生资产与 AOT 库。
+- Linux 功能对齐：`window_manager` 初始化与 Linux 独立终端窗口（创建、关闭、收回主窗口）、托盘与通知、`xdg-open` 打开本地文件/更新包、Linux 更新包按架构选择（`wterm-linux-<version>-<build>-x64/arm64.tar.gz`）、`wl-copy`/`xclip` 图片剪贴板、JetBrains Mono 终端字体回退、`wterm://connect` 启动参数；Linux 保留系统输入法（无自动切英文）与系统标题栏；全局显示快捷键仍不支持。新增 `deepLinkFromArguments` 与 Linux 资产选择测试，Flutter 全量 **451 项**通过。
+- 构建与发布：新增 `.github/workflows/linux.yml`（可复用 `workflow_call` + 手动 `workflow_dispatch`，可选 `release_tag` 仅构建 Linux 并附加到已有 Release）；`build.yml` 增加 `linux` 调用并让 `publish` 校验/发布 Linux 包；新增 `scripts/package-linux.sh`，`scripts/verify-release-artifacts.sh` 在存在 Linux 包时校验 ELF 架构、版本字符串、bundle 结构并写入完整 `SHA256SUMS.txt`；`rust/rust-toolchain.toml` 增加 `x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`。
+- 主分支 CI [50468290308](https://github.com/WuBarlynn/W-term/actions/runs/50468290308) 全绿：validate（analyze、Rust、测试、macOS 与 iOS 模拟器预览）、Windows、Android、Linux x64、Linux arm64 全部成功。
+- Linux 专用工作流 [50469253040](https://github.com/WuBarlynn/W-term/actions/runs/50469253040)（main 提交 `ee5c680`）：`Linux x64`、`Linux arm64`、`publish` 全部成功；仅下载已有 `v1.1.53` Release 附件，追加 `wterm-linux-1.1.53-186-x64.tar.gz`（30,972,620 bytes）与 `wterm-linux-1.1.53-186-arm64.tar.gz`（30,619,180 bytes）并更新 `SHA256SUMS.txt`，未重建或覆盖原有六项安装包。Release 现共 9 项附件；重新下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，原有六项校验值保持不变。
+- Linux 运行时冒烟：arm64 包在 Ubuntu 24.04 arm64 Docker 容器（Xvfb + D-Bus）中 `ldd` 无缺失并保持运行 12 秒（Impeller OpenGL 初始化成功）；x64 包同结构与 `1.1.53 (186)` 版本字符串经 `file`/`grep` 校验。Ubuntu 实机交互（输入法、托盘、窗口管理器、通知）仍待验收。
 
 ## 1.1.53 侧栏展开状态、软换行复制与移除本地终端入口（2026-12-16）
 

@@ -225,8 +225,8 @@
 - [x] Windows 安装包已加入 CI（Inno Setup）；macOS DMG 已加入脚本
 - [~] GitHub Release 检查；SHA256SUMS 校验；Windows 静默安装/重启；macOS 下载并打开 DMG；Android 应用内下载 APK、校验后交给系统安装器，首次需允许未知来源；iOS 无自动安装
 - [ ] Web 端
-- [x] macOS Apple Silicon 与 Intel 双架构 DMG；Windows 仍为 x64
-- [x] 桌面托盘/菜单栏（保存连接子菜单、设置、GitHub 同步）、`wterm://connect` 深链接、固定全局快捷键、Windows/Linux 关闭确认；本地终端入口已于 1.1.53 移除；输入法自动切英文在 macOS 与 Windows 实现，Windows 另有默认启用的硬件键盘兼容模式
+- [x] macOS Apple Silicon 与 Intel 双架构 DMG；Windows 为 x64；Ubuntu 24.04 Linux 为 x64 / arm64 tar.gz（1.1.53 补充，同一 Release）
+- [x] 桌面托盘/菜单栏（保存连接子菜单、设置、GitHub 同步）、`wterm://connect` 深链接、固定全局快捷键、Windows/Linux 关闭确认；本地终端入口已于 1.1.53 移除；输入法自动切英文在 macOS 与 Windows 实现，Windows 另有默认启用的硬件键盘兼容模式；Linux 1.1.53 桌面版保留系统输入法、系统标题栏，`wterm://connect` 作为启动参数，全局显示快捷键暂不支持
 
 ## 同步、账号与协作
 
