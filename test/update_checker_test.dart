@@ -56,6 +56,49 @@ void main() {
     expect(missing.assetFor('macos', arch: 'x64'), isNull);
   });
 
+  test('Linux update tarballs are selected by architecture', () {
+    const info = UpdateInfo(
+      version: 'v1.1.53',
+      url: 'https://example.com',
+      notes: '',
+      assets: [
+        UpdateAsset(
+          'wterm-linux-1.1.53-186-x64.tar.gz',
+          'https://example.com/x64.tar.gz',
+        ),
+        UpdateAsset(
+          'wterm-linux-1.1.53-186-arm64.tar.gz',
+          'https://example.com/arm64.tar.gz',
+        ),
+        UpdateAsset(
+          'wterm-macos-1.1.53-186-arm64.dmg',
+          'https://example.com/arm64.dmg',
+        ),
+      ],
+    );
+    expect(
+      info.assetFor('linux', arch: 'x64')?.name,
+      'wterm-linux-1.1.53-186-x64.tar.gz',
+    );
+    expect(
+      info.assetFor('linux', arch: 'arm64')?.name,
+      'wterm-linux-1.1.53-186-arm64.tar.gz',
+    );
+    expect(info.assetFor('linux', arch: 'riscv64'), isNull);
+    const missing = UpdateInfo(
+      version: 'v1.1.53',
+      url: 'https://example.com',
+      notes: '',
+      assets: [
+        UpdateAsset(
+          'wterm-linux-1.1.53-186-x64.tar.gz',
+          'https://example.com/x64.tar.gz',
+        ),
+      ],
+    );
+    expect(missing.assetFor('linux', arch: 'arm64'), isNull);
+  });
+
   test('release JSON exposes downloadable desktop assets', () {
     final info = parseUpdateRelease({
       'tag_name': 'v9.9.9',

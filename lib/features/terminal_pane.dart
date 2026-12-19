@@ -1507,7 +1507,14 @@ class _TerminalPaneState extends State<TerminalPane> {
         ),
       );
     } else if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-      await Process.run(Platform.isWindows ? 'explorer' : 'open', [file.path]);
+      await Process.run(
+        Platform.isWindows
+            ? 'explorer'
+            : Platform.isLinux
+            ? 'xdg-open'
+            : 'open',
+        [file.path],
+      );
     }
   }
 

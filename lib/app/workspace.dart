@@ -219,7 +219,7 @@ class _WorkspaceState extends State<Workspace>
     pendingDeepLink.addListener(_deepLinkReceived);
     const MethodChannel('dev.wterm/biometrics')
         .setMethodCallHandler(_handleNativeMethod);
-    if (Platform.isWindows) {
+    if (Platform.isWindows || Platform.isLinux) {
       unawaited(
         const WindowMethodChannel(
           'dev.wterm/window-recall',
@@ -261,7 +261,7 @@ class _WorkspaceState extends State<Workspace>
     _trayHostTimer?.cancel();
     pendingDeepLink.removeListener(_deepLinkReceived);
     const MethodChannel('dev.wterm/biometrics').setMethodCallHandler(null);
-    if (Platform.isWindows) {
+    if (Platform.isWindows || Platform.isLinux) {
       unawaited(
         const WindowMethodChannel(
           'dev.wterm/window-recall',
@@ -1175,7 +1175,7 @@ class _WorkspaceState extends State<Workspace>
     final raw = call.arguments;
     if (raw is! String) return false;
     final accepted = await _attachReturnedTerminal(raw);
-    if (accepted && mounted && Platform.isWindows) {
+    if (accepted && mounted && (Platform.isWindows || Platform.isLinux)) {
       unawaited(windowManager.show().catchError((Object _) {}));
       unawaited(windowManager.focus().catchError((Object _) {}));
     }
@@ -1962,8 +1962,8 @@ class _WorkspaceState extends State<Workspace>
   }
 
   Future<void> _detachToWindow(String id) async {
-    if (!Platform.isMacOS && !Platform.isWindows) {
-      message('独立终端窗口目前仅支持 macOS 和 Windows。');
+    if (!Platform.isMacOS && !Platform.isWindows && !Platform.isLinux) {
+      message('独立终端窗口目前仅支持 macOS、Windows 和 Linux。');
       return;
     }
     final session = _sessionById(id);
@@ -1993,7 +1993,7 @@ class _WorkspaceState extends State<Workspace>
     });
     var opened = false;
     try {
-      if (Platform.isWindows) {
+      if (Platform.isWindows || Platform.isLinux) {
         await WindowController.create(
           WindowConfiguration(arguments: payload, hiddenAtLaunch: false),
         );
@@ -2442,6 +2442,8 @@ class _WorkspaceState extends State<Workspace>
         ? 'windows'
         : Platform.isMacOS
         ? 'macos'
+        : Platform.isLinux
+        ? 'linux'
         : Platform.isAndroid
         ? 'android'
         : null;
@@ -2449,7 +2451,11 @@ class _WorkspaceState extends State<Workspace>
         ? null
         : info.assetFor(
             platform,
-            arch: platform == 'macos' ? currentMacArchitecture : '',
+            arch: platform == 'macos'
+                ? currentMacArchitecture
+                : platform == 'linux'
+                ? currentLinuxArchitecture
+                : '',
           );
     final choice = await showDialog<String>(
       context: context,
@@ -2485,7 +2491,9 @@ class _WorkspaceState extends State<Workspace>
           if (asset != null)
             FilledButton(
               onPressed: () => Navigator.pop(context, 'download'),
-              child: Text(Platform.isMacOS ? '下载并打开' : '下载并安装'),
+              child: Text(
+                Platform.isMacOS || Platform.isLinux ? '下载并打开' : '下载并安装',
+              ),
             ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'open'),
@@ -2553,6 +2561,9 @@ class _WorkspaceState extends State<Workspace>
         if (Platform.isMacOS) {
           await Process.run('open', [file.path]);
           message('安装包已下载并打开：${file.path}');
+        } else if (Platform.isLinux) {
+          await Process.run('xdg-open', [file.parent.path]);
+          message('更新包已下载：${file.path}');
         } else if (Platform.isAndroid) {
           await const MethodChannel('dev.wterm/updater')
               .invokeMethod<bool>('installApk', {'path': file.path});
@@ -3049,7 +3060,7 @@ class _WorkspaceState extends State<Workspace>
           value: 'locate',
           child: _menuRow(Icons.my_location, '定位当前连接'),
         ),
-        if (Platform.isMacOS || Platform.isWindows)
+        if (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
           PopupMenuItem(
             value: 'detach',
             child: _menuRow(Icons.open_in_new, '在新窗口打开'),

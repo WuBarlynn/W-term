@@ -87,7 +87,9 @@ String platformDefaultUiFont() {
   return 'Noto Sans SC';
 }
 
-String platformDefaultTerminalFont() => 'Menlo';
+String platformDefaultTerminalFont() => defaultTargetPlatform == TargetPlatform.linux
+    ? 'JetBrains Mono'
+    : 'Menlo';
 
 /// Enumerates installed font families through the native runner. Falls back to
 /// a curated list when the platform channel is unavailable (for example in a

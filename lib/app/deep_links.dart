@@ -38,6 +38,17 @@ HostProfile? hostProfileFromDeepLink(Uri uri) {
   );
 }
 
+/// Linux launches the app with the URL as a command-line argument when a
+/// desktop entry is registered with `MimeType=x-scheme-handler/wterm;`.
+Uri? deepLinkFromArguments(List<String> args) {
+  for (final arg in args) {
+    if (!arg.toLowerCase().startsWith('wterm://')) continue;
+    final uri = Uri.tryParse(arg);
+    if (uri != null && hostProfileFromDeepLink(uri) != null) return uri;
+  }
+  return null;
+}
+
 class DeepLinkService {
   Future<void> start() async {
     if (!(kIsWeb ||

@@ -54,9 +54,21 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
   @override
   void initState() {
     super.initState();
-    if (Platform.isWindows) {
+    if (Platform.isWindows || Platform.isLinux) {
       windowManager.addListener(this);
-      unawaited(_syncMaximized());
+      if (Platform.isLinux) {
+        unawaited(
+          windowManager.setPreventClose(true).catchError((Object _) {}),
+        );
+        final title = widget.payload['title'] ?? 'W Term';
+        unawaited(
+          windowManager
+              .setTitle('$title - W Term')
+              .catchError((Object _) {}),
+        );
+      } else {
+        unawaited(_syncMaximized());
+      }
     }
     session = TerminalSession.attach(
       connectionId: widget.payload['connectionId']!,
@@ -72,13 +84,19 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
 
   @override
   void dispose() {
-    if (Platform.isWindows) windowManager.removeListener(this);
+    if (Platform.isWindows || Platform.isLinux) {
+      windowManager.removeListener(this);
+    }
     session.dispose();
     super.dispose();
   }
 
   @override
   void onWindowClose() {
+    if (Platform.isLinux) {
+      unawaited(close());
+      return;
+    }
     unawaited(session.close());
   }
 
@@ -134,14 +152,20 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
   Future<void> close() async {
     if (closing) return;
     setState(() => closing = true);
-    if (Platform.isWindows) {
-      try {
-        await windowManager.hide();
-      } catch (_) {
-        // Closing still proceeds if hiding is unavailable.
+    if (Platform.isWindows || Platform.isLinux) {
+      if (Platform.isWindows) {
+        try {
+          await windowManager.hide();
+        } catch (_) {
+          // Closing still proceeds if hiding is unavailable.
+        }
       }
       await session.close();
-      await windowManager.close();
+      if (Platform.isLinux) {
+        await windowManager.destroy();
+      } else {
+        await windowManager.close();
+      }
       return;
     }
     await session.close();
@@ -178,7 +202,7 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
     );
     var accepted = false;
     try {
-      if (Platform.isWindows) {
+      if (Platform.isWindows || Platform.isLinux) {
         accepted =
             await const WindowMethodChannel(
               'dev.wterm/window-recall',
@@ -198,7 +222,11 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
     if (!mounted) return;
     if (accepted) {
       session.dispose();
-      if (Platform.isWindows) unawaited(windowManager.close());
+      if (Platform.isLinux) {
+        unawaited(windowManager.destroy());
+      } else if (Platform.isWindows) {
+        unawaited(windowManager.close());
+      }
       return;
     }
     session.dispose();

@@ -1,0 +1,142 @@
+name: Linux
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: false
+        default: ''
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing release tag to attach Linux packages and updated SHA256SUMS.txt to (e.g. v1.1.53). Leave empty to only build artifacts.'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.98.1'
+      - name: Install Ubuntu build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libsecret-1-dev libayatana-appindicator3-dev libssl-dev file
+      - run: flutter pub get --enforce-lockfile
+      - name: Build Linux release
+        run: flutter build linux --release --verbose
+      - name: Package Linux release
+        run: |
+          set -euo pipefail
+          raw="$(grep '^version:' pubspec.yaml | awk '{print $2}')"
+          version="${raw%%+*}"
+          build="${raw##*+}"
+          bash scripts/package-linux.sh "$version" "$build" "${{ matrix.arch }}"
+      - name: Verify Linux package
+        run: |
+          set -euo pipefail
+          raw="$(grep '^version:' pubspec.yaml | awk '{print $2}')"
+          version="${raw%%+*}"
+          build="${raw##*+}"
+          tarball="build/linux/dist/wterm-linux-$version-$build-${{ matrix.arch }}.tar.gz"
+          test -s "$tarball"
+          tar -tzf "$tarball" | grep -Eq '^[^/]+/wterm$'
+          tar -tzf "$tarball" | grep -Eq '^[^/]+/lib/libwterm_core\.so$'
+          tar -tzf "$tarball" | grep -Eq '^[^/]+/lib/libapp\.so$'
+      - name: Upload native asset logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}-native-assets-logs
+          path: |
+            .dart_tool/hooks_runner/**/stdout.txt
+            .dart_tool/hooks_runner/**/stderr.txt
+            build/native_assets/**
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wterm-linux-${{ matrix.arch }}
+          path: build/linux/dist/*.tar.gz
+
+  publish:
+    if: ${{ inputs.release_tag != '' }}
+    needs: [linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install verification tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends file unzip
+      - uses: actions/download-artifact@v4
+        with:
+          name: wterm-linux-x64
+          path: stage/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: wterm-linux-arm64
+          path: stage/linux
+      - name: Verify and attach Linux packages to existing release
+        run: |
+          set -euo pipefail
+          raw="$(grep '^version:' pubspec.yaml | awk '{print $2}')"
+          version="${raw%%+*}"
+          build="${raw##*+}"
+          if [[ "v$version" != "$TAG" ]]; then
+            printf 'Tag %s does not match pubspec %s\n' "$TAG" "$version" >&2
+            exit 1
+          fi
+          gh release view "$TAG" >/dev/null
+          mkdir -p release
+          gh release download "$TAG" --dir release --clobber
+          cp stage/linux/wterm-linux-*.tar.gz release/
+          bash scripts/verify-release-artifacts.sh "$version" "$build" release
+          gh release upload "$TAG" \
+            "release/wterm-linux-$version-$build-x64.tar.gz" \
+            "release/wterm-linux-$version-$build-arm64.tar.gz" \
+            release/SHA256SUMS.txt --clobber
+      - name: Re-download and verify updated release
+        run: |
+          set -euo pipefail
+          raw="$(grep '^version:' pubspec.yaml | awk '{print $2}')"
+          version="${raw%%+*}"
+          build="${raw##*+}"
+          rm -rf verify
+          mkdir -p verify
+          gh release download "$TAG" --dir verify --clobber
+          test -s "verify/wterm-linux-$version-$build-x64.tar.gz"
+          test -s "verify/wterm-linux-$version-$build-arm64.tar.gz"
+          (cd verify && shasum -a 256 -c SHA256SUMS.txt)
+          gh release view "$TAG" --json url,assets \
+            --template '{{.url}}{{"\n"}}{{range .assets}}{{.name}} {{.size}}{{"\n"}}{{end}}'

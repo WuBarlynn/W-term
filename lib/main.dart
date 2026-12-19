@@ -42,7 +42,7 @@ Map<String, String>? detachedPayload(List<String> args) {
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   Map<String, String>? detached = detachedPayload(args);
-  if (Platform.isWindows || Platform.isMacOS) {
+  if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
     try {
       await windowManager.ensureInitialized();
     } catch (_) {
@@ -74,7 +74,7 @@ Future<void> main(List<String> args) async {
       return null;
     });
   }
-  if (Platform.isWindows) {
+  if (Platform.isWindows || Platform.isLinux) {
     try {
       final controller = await WindowController.fromCurrentEngine();
       if (controller.arguments.isNotEmpty) {
@@ -105,6 +105,14 @@ Future<void> main(List<String> args) async {
           : DetachedTerminalApp(payload: detached),
     );
     if (detached == null) {
+      if (Platform.isLinux) {
+        final link = deepLinkFromArguments(args);
+        if (link != null) {
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => pendingDeepLink.value = link,
+          );
+        }
+      }
       unawaited(deepLinkService.start());
       if (pluginSettings.taskNotifications) {
         unawaited(systemNotifications.setup());

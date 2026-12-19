@@ -36,6 +36,9 @@ class UpdateInfo {
       if (lower == 'windows') return name.endsWith('.exe');
       if (lower == 'macos') return name.endsWith('.dmg');
       if (lower == 'android') return name.endsWith('.apk');
+      if (lower == 'linux') {
+        return name.endsWith('.tar.gz') && name.contains('linux');
+      }
       return false;
     }).toList();
     if (matches.isEmpty) return null;
@@ -50,6 +53,38 @@ class UpdateInfo {
             return asset.name.toLowerCase().contains('setup');
           }).firstOrNull ??
           (matches.length == 1 ? matches.single : null);
+    }
+    if (lower == 'linux') {
+      final wantArm =
+          arch.toLowerCase().contains('arm') ||
+          arch.toLowerCase().contains('aarch64');
+      final wantX64 =
+          arch.toLowerCase().contains('x64') ||
+          arch.toLowerCase().contains('x86_64') ||
+          arch.toLowerCase().contains('amd64');
+      final genericOnly =
+          matches.length == 1 &&
+          !RegExp(
+            r'arm64|aarch64|x64|x86_64|amd64',
+            caseSensitive: false,
+          ).hasMatch(matches.single.name);
+      if (wantArm) {
+        return matches.where((asset) {
+              final name = asset.name.toLowerCase();
+              return name.contains('arm64') || name.contains('aarch64');
+            }).firstOrNull ??
+            (genericOnly ? matches.single : null);
+      }
+      if (wantX64) {
+        return matches.where((asset) {
+              final name = asset.name.toLowerCase();
+              return name.contains('x64') ||
+                  name.contains('x86_64') ||
+                  name.contains('amd64');
+            }).firstOrNull ??
+            (genericOnly ? matches.single : null);
+      }
+      return matches.length == 1 ? matches.single : null;
     }
     if (lower == 'macos') {
       final wantArm =
@@ -101,6 +136,17 @@ bool isNewerVersion(String candidate, String current) {
     if (left != right) return left > right;
   }
   return false;
+}
+
+String get currentLinuxArchitecture {
+  try {
+    final abi = Abi.current();
+    if (abi == Abi.linuxArm64) return 'arm64';
+    if (abi == Abi.linuxX64) return 'x64';
+  } catch (_) {
+    // Fall through to an empty value; the caller will require manual choice.
+  }
+  return '';
 }
 
 String get currentMacArchitecture {

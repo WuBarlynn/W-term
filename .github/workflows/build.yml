@@ -217,6 +217,9 @@ jobs:
           name: wterm-android-release
           path: build/app/outputs/flutter-apk/app-release.apk
 
+  linux:
+    uses: ./.github/workflows/linux.yml
+
   apple-release:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-15
@@ -284,7 +287,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, windows, android, apple-release]
+    needs: [validate, windows, android, linux, apple-release]
     runs-on: macos-15
     permissions:
       contents: write
@@ -308,6 +311,14 @@ jobs:
         with:
           name: wterm-android-release
           path: stage/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: wterm-linux-x64
+          path: stage/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: wterm-linux-arm64
+          path: stage/linux
       - name: Assemble, verify and checksum
         id: assemble
         shell: bash
@@ -328,6 +339,9 @@ jobs:
           while IFS= read -r -d '' file; do
             cp "$file" "$release/"
           done < <(find stage/windows -type f -path '*/installer/*.exe' -print0)
+          while IFS= read -r -d '' file; do
+            cp "$file" "$release/"
+          done < <(find stage/linux -type f -name 'wterm-linux-*.tar.gz' -print0)
           apk="$(find stage/android -type f -name 'app-release.apk' -print -quit)"
           if [[ -z "$apk" || ! -s "$apk" ]]; then
             printf 'Android APK not found.\n' >&2

@@ -41,6 +41,30 @@ class ClipboardImage {
       }
       return;
     }
+    if (Platform.isLinux) {
+      final candidates = <(String, List<String>)>[
+        ('wl-copy', ['--type', 'image/png']),
+        ('xclip', ['-selection', 'clipboard', '-t', 'image/png', '-i']),
+      ];
+      for (final (tool, args) in candidates) {
+        try {
+          final process = await Process.start(tool, args);
+          process.stdin.add(bytes);
+          await process.stdin.close();
+          final code = await process.exitCode.timeout(
+            const Duration(seconds: 3),
+            onTimeout: () {
+              process.kill();
+              return -1;
+            },
+          );
+          if (code == 0) return;
+        } on ProcessException {
+          continue;
+        }
+      }
+      throw UnsupportedError('未找到 wl-copy 或 xclip，无法写入系统剪贴板');
+    }
     throw UnsupportedError('当前平台不支持复制图片');
   }
 }

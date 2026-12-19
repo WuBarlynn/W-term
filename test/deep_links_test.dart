@@ -30,6 +30,21 @@ void main() {
     );
   });
 
+  test('Linux launch arguments accept only valid connect URLs', () {
+    final uri = deepLinkFromArguments([
+      '/opt/wterm/wterm',
+      '--flag',
+      'wterm://connect?host=example.com&port=2200&username=deploy',
+    ]);
+    expect(uri?.host, 'connect');
+    expect(uri?.queryParameters['host'], 'example.com');
+    expect(
+      deepLinkFromArguments(['wterm://other?host=example.com']),
+      isNull,
+    );
+    expect(deepLinkFromArguments(['/opt/wterm/wterm']), isNull);
+  });
+
   test('credentials in a deep link are ignored', () {
     final profile = hostProfileFromDeepLink(
       Uri.parse(

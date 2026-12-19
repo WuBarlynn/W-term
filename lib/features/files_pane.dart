@@ -1809,7 +1809,14 @@ class FilesPaneState extends State<FilesPane> {
           );
           keepForSystem = result.status != ShareResultStatus.dismissed;
         } else if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-          await Process.run(Platform.isWindows ? 'explorer' : 'open', [local]);
+          await Process.run(
+            Platform.isWindows
+                ? 'explorer'
+                : Platform.isLinux
+                ? 'xdg-open'
+                : 'open',
+            [local],
+          );
           keepForSystem = true;
         } else {
           throw StateError('当前设备无法解码该图片，请先下载到本地再打开');
@@ -2667,7 +2674,11 @@ class _FilePreviewDialogState extends State<_FilePreviewDialog> {
             (Platform.isMacOS || Platform.isWindows || Platform.isLinux))
           TextButton.icon(
             onPressed: () => Process.run(
-              Platform.isWindows ? 'explorer' : 'open',
+              Platform.isWindows
+                  ? 'explorer'
+                  : Platform.isLinux
+                  ? 'xdg-open'
+                  : 'open',
               [widget.openPath!],
             ),
             icon: const Icon(Icons.open_in_new, size: 18),
