@@ -8,7 +8,8 @@
 - 后台同步：新增共享 `SyncRunState` / `_syncRunState` 与 `_watchSyncTask`；浮窗与设置不再阻塞关闭。点击立即同步/恢复后任务在 Workspace 后台执行，浮窗关闭后继续；同步中左下角同步按钮显示圆形进度与“正在后台同步…”提示，重新打开浮窗可查看进度、取消与上次结果。
 - 结果反馈：后台同步完成或失败且浮窗与设置均未打开时显示简短 SnackBar，并提供“查看”按钮重新打开浮窗；设置内同步按钮显示“正在后台同步…”且关闭可用；`SyncDialog` 保留独立测试时的本地状态回退，并由 Workspace 注入后台任务与共享状态。
 - 逻辑保持：同步期间仍在 finally 刷新主机/文件夹列表与状态；取消、冲突/待处理判断、自动同步单任务与窗口聚焦/恢复刷新保持 1.1.54 行为。
-- 验证：Flutter 全量 **462 项**测试与 `flutter analyze` 通过（新增浮窗锚定坐标、关闭浮窗后台完成、关闭设置后台完成、后台取消与状态恢复测试）；Rust 核心未改动。
+- 验证：Flutter 全量 **462 项**测试与 `flutter analyze` 通过（新增浮窗锚定坐标、关闭浮窗后台完成、关闭设置后台完成、后台取消与状态恢复测试）；Rust 核心未改动，CI 的 Rust 测试/fmt/clippy 通过。
+- 发布：[v1.1.55](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.55) 完成。主分支 CI [50645876114](https://github.com/WuBarlynn/W-term/actions/runs/50645876114) 全绿；标签工作流 [50648400558](https://github.com/WuBarlynn/W-term/actions/runs/50648400558) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功。Release 共 9 个附件（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64/arm64 tar.gz 与 `SHA256SUMS.txt`）；下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，`scripts/verify-release-artifacts.sh 1.1.55 188` 通过，IPA 版本 1.1.55 (188)，APK 含 classes.dex 与三 ABI `libwterm_core.so`。
 
 ## 1.1.54 GitHub 同步状态浮窗、设置收拢与单任务同步（2026-12-20）
 
