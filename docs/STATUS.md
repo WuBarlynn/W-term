@@ -8,7 +8,8 @@
 - 浮动状态小弹窗：新增 `SyncStatusPopover`（`lib/features/sync_status_popover.dart`）：圆角渐变状态头部、状态图标/文案、仓库所有者/名称、分支、短版本、自动/手动同步标识、状态说明、操作结果与更新时间；按状态提供主操作（立即同步 / 恢复并完成同步 / 审阅冲突 / 打开同步设置）及次级操作（同步设置 / 版本历史）；同步中显示进度、阻止误关闭并支持取消；未配置 / 缺令牌 / 未初始化 / 未核验恢复码时引导到设置；点击弹窗外可关闭。
 - 设置收拢：`设置 → 同步` 保留“GitHub 同步设置”与“自动同步”开关；`AppSettingsDialog` 新增 `initialSection`，浮窗可直接定位到同步分区；`SyncDialog` 重构为状态横幅与分区卡片（仓库与令牌 / 连接 / 同步空间 / 安全与维护 / 同步操作），保留全部恢复码、轮换、换钥、仅本机范围、冲突与历史操作；引导文案与同步搜索关键词同步更新。
 - 同步逻辑：自动同步与手动同步共用 `_syncTask` 单飞任务，重复触发复用同一次结果；同步完成或发布失败留下待处理批次时都在 finally 刷新主机/文件夹列表与同步状态；窗口聚焦与应用恢复立即刷新同步状态；仅在已初始化且无待处理批次时读取冲突列表；浮窗状态与工作区徽标双向同步。
-- 验证：Flutter 全量 **459 项**测试与 `flutter analyze` 通过（新增 `test/sync_status_popover_test.dart` 7 项与工作区同步按钮/弹窗/设置定位/折叠侧栏测试）；Rust 本轮未改动。真实 GitHub 双设备与各平台弹窗手感仍待真机验收。
+- 验证：Flutter 全量 **459 项**测试与 `flutter analyze` 通过（新增 `test/sync_status_popover_test.dart` 7 项与工作区同步按钮/弹窗/设置定位/折叠侧栏测试）；Rust 核心未改动，CI 的 Rust 测试/fmt/clippy 通过。真实 GitHub 双设备与各平台弹窗手感仍待真机验收。
+- 发布：[v1.1.54](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.54) 完成。主分支 CI [50636272446](https://github.com/WuBarlynn/W-term/actions/runs/50636272446) 全绿（validate 含 macOS/iOS 模拟器预览、Windows、Android、Linux x64/arm64）；标签工作流 [50638762552](https://github.com/WuBarlynn/W-term/actions/runs/50638762552) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功，为首次在常规标签发布中包含 Linux 包。Release 共 9 个附件：macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64/arm64 tar.gz 与 `SHA256SUMS.txt`；重新下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，`scripts/verify-release-artifacts.sh 1.1.54 187` 通过，IPA 版本 1.1.54 (187)，APK 含 classes.dex 与 arm64/armeabi-v7a/x86_64 的 libwterm_core.so，Linux 两架构 ELF 与 `1.1.54 (187)` 版本字符串核对通过。
 
 ## 1.1.53 Ubuntu Linux x64 / arm64 补充发布（2026-12-19）
 

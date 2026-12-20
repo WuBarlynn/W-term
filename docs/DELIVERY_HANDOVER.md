@@ -28,8 +28,9 @@
   - `lib/app/update_checker.dart`：`appVersion = '1.1.54'`、`appBuild = '187'`
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
-  - 1.1.54 的主分支/标签工作流与 9 项附件校验结果见 `docs/STATUS.md` 顶部记录；发布附件为 macOS arm64 DMG、macOS Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 tar.gz、Linux arm64 tar.gz、SHA256SUMS.txt。
-  - Flutter 全量 **459 项测试**通过（新增同步浮窗、设置定位、入口位置与单任务/取消/窄屏/历史测试），`flutter analyze` 无问题；Rust 未改动时由 CI 继续运行 **128 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
+  - 主分支 CI [50636272446](https://github.com/WuBarlynn/W-term/actions/runs/50636272446) 全绿；标签工作流 [50638762552](https://github.com/WuBarlynn/W-term/actions/runs/50638762552) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功。
+  - Release 共 9 个条目：macOS arm64 DMG、macOS Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 tar.gz、Linux arm64 tar.gz、SHA256SUMS.txt；下载后 SHA-256 全部通过，`scripts/verify-release-artifacts.sh 1.1.54 187` 通过，IPA 版本为 1.1.54 (187)，APK 由 `apksigner` 核对固定签名指纹且含 classes.dex 与三 ABI `libwterm_core.so`，Linux 两架构 ELF/版本字符串核对通过。
+  - Flutter 全量 **459 项测试**通过（新增同步浮窗、设置定位、入口位置与单任务/取消/窄屏/历史测试），`flutter analyze` 无问题；Rust 核心未改动，CI 继续运行 **128 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
 
 ---
