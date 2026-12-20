@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app/errors.dart';
@@ -11,7 +14,14 @@ import 'sync_history_dialog.dart';
 
 class SyncDialog extends StatefulWidget {
   final SyncStore store;
-  const SyncDialog({super.key, required this.store});
+  final Future<String> Function()? onRunSync;
+  final ValueListenable<SyncRunState>? runState;
+  const SyncDialog({
+    super.key,
+    required this.store,
+    this.onRunSync,
+    this.runState,
+  });
   @override
   State<SyncDialog> createState() => _SyncDialogState();
 }
@@ -31,11 +41,89 @@ class _SyncDialogState extends State<SyncDialog> {
   String mode = 'create', message = '', recoveryCode = '';
   bool settingsDirty = false;
   bool busy = true, consent = false, savedRecovery = false, cancelling = false;
+  ValueNotifier<SyncRunState>? _localRunState;
+  bool _syncRunning = false, _wasSyncRunning = false, _disposed = false;
+
+  ValueListenable<SyncRunState> get _runState =>
+      widget.runState ?? _localRunState!;
 
   @override
   void initState() {
     super.initState();
+    if (widget.runState == null) {
+      _localRunState = ValueNotifier(const SyncRunState());
+    }
+    _wasSyncRunning = _runState.value.running;
+    _syncRunning = _wasSyncRunning;
+    _runState.addListener(_runStateChanged);
     loadInitial();
+  }
+
+  void _runStateChanged() {
+    if (!mounted) return;
+    final state = _runState.value;
+    final was = _wasSyncRunning;
+    _wasSyncRunning = state.running;
+    final finished = was && !state.running;
+    setState(() {
+      _syncRunning = state.running;
+      if (state.running) {
+        cancelling = false;
+        message = '';
+      } else if (finished) {
+        cancelling = false;
+        if (state.message.isNotEmpty) message = state.message;
+      } else {
+        cancelling = false;
+      }
+    });
+    if (finished) unawaited(_refreshAfterSync());
+  }
+
+  Future<void> _refreshAfterSync() async {
+    if (!mounted || busy) return;
+    try {
+      await refresh();
+    } catch (_) {
+      // Keep the sync result visible if the profile refresh fails.
+    }
+  }
+
+  Future<String> _performLocalSync() async {
+    final local = _localRunState!;
+    local.value = const SyncRunState(running: true);
+    try {
+      final result = await widget.store.runSync();
+      if (!_disposed) {
+        local.value = SyncRunState(message: result, finishedAt: DateTime.now());
+      }
+      return result;
+    } catch (error) {
+      if (!_disposed) {
+        local.value = SyncRunState(
+          message: userFacingError(error),
+          isError: true,
+          finishedAt: DateTime.now(),
+        );
+      }
+      rethrow;
+    }
+  }
+
+  void _startBackgroundSync() {
+    if (busy || settingsDirty || _runState.value.running) return;
+    setState(() {
+      message = '';
+      cancelling = false;
+    });
+    try {
+      final future = widget.onRunSync != null
+          ? widget.onRunSync!()
+          : _performLocalSync();
+      unawaited(future.catchError((Object _) => ''));
+    } catch (error) {
+      if (mounted) setState(() => message = userFacingError(error));
+    }
   }
 
   Future<void> refresh({bool fields = false}) async {
@@ -113,6 +201,9 @@ class _SyncDialogState extends State<SyncDialog> {
 
   @override
   void dispose() {
+    _disposed = true;
+    _runState.removeListener(_runStateChanged);
+    _localRunState?.dispose();
     for (final c in [
       owner,
       repository,
@@ -824,17 +915,31 @@ class _SyncDialogState extends State<SyncDialog> {
                       ),
                       _panelAction(
                         FilledButton.icon(
-                          onPressed: busy || settingsDirty
+                          onPressed: busy || settingsDirty || _syncRunning
                               ? null
-                              : () => action(widget.store.runSync),
-                          icon: const Icon(Icons.sync),
-                          label: Text(p.pending ? '恢复待处理同步' : '立即同步'),
+                              : _startBackgroundSync,
+                          icon: _syncRunning
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.sync),
+                          label: Text(
+                            _syncRunning
+                                ? '正在后台同步…'
+                                : p.pending
+                                ? '恢复待处理同步'
+                                : '立即同步',
+                          ),
                         ),
                       ),
                     ]),
                   ],
                 ],
-                if (busy)
+                if (busy || _syncRunning)
                   const Padding(
                     padding: EdgeInsets.only(top: 4),
                     child: LinearProgressIndicator(),
@@ -854,7 +959,7 @@ class _SyncDialogState extends State<SyncDialog> {
           ),
         ),
         actions: [
-          if (busy && profile != null)
+          if ((busy || _syncRunning) && profile != null)
             TextButton(
               onPressed: cancelling ? null : cancel,
               child: Text(cancelling ? '正在取消…' : '取消操作'),

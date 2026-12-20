@@ -125,6 +125,7 @@ class MemorySync implements SyncStore {
     restored = revision;
     return '已恢复';
   }
+
   @override
   Future<String> resolveSync(String reviewId, List<SyncChoice> choices) async =>
       '同步完成';
@@ -266,7 +267,7 @@ void main() {
     await tap(tester, find.text('恢复待处理同步'));
     expect(store.runs, 2);
   });
-  testWidgets('inflight sync blocks close and cancel releases UI', (
+  testWidgets('inflight sync runs in background and cancel releases UI', (
     tester,
   ) async {
     final store = MemorySync()
@@ -280,7 +281,7 @@ void main() {
       tester
           .widget<TextButton>(find.widgetWithText(TextButton, '关闭'))
           .onPressed,
-      isNull,
+      isNotNull,
     );
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     await tap(tester, find.text('取消操作'));
@@ -292,6 +293,22 @@ void main() {
           .onPressed,
       isNotNull,
     );
+  });
+  testWidgets('closing settings keeps background sync running', (tester) async {
+    final store = MemorySync()
+      ..ready()
+      ..operation = Completer<String>();
+    await show(tester, store);
+    await tester.ensureVisible(find.text('立即同步'));
+    await tester.tap(find.text('立即同步'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(TextButton, '关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SyncDialog), findsNothing);
+    store.operation!.complete('同步完成');
+    await tester.pumpAndSettle();
+    expect(store.runs, 1);
+    expect(tester.takeException(), isNull);
   });
   testWidgets('sync history lists revisions and restores selected revision', (
     tester,

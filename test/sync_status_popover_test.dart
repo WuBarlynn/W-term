@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wterm/app/sync_status.dart';
 import 'package:wterm/app/sync_store.dart';
 import 'package:wterm/features/sync_status_popover.dart';
 
@@ -26,16 +27,36 @@ class ConflictSync extends MemorySync {
   ]);
 }
 
-Future<void> openPopover(
+Future<ValueNotifier<SyncRunState>> openPopover(
   WidgetTester tester, {
   required MemorySync store,
   int conflicts = 0,
   bool autoSync = false,
+  Rect? anchorRect,
+  ValueNotifier<SyncRunState>? runState,
   Future<String> Function()? onRunSync,
   Future<void> Function()? onDataChanged,
   VoidCallback? onOpenSettings,
   List<String>? calls,
 }) async {
+  final state = runState ?? ValueNotifier(const SyncRunState());
+  Future<String> run() async {
+    calls?.add('run');
+    state.value = const SyncRunState(running: true);
+    try {
+      final result = await (onRunSync?.call() ?? store.runSync());
+      state.value = SyncRunState(message: result, finishedAt: DateTime.now());
+      return result;
+    } catch (error) {
+      state.value = SyncRunState(
+        message: error.toString().replaceFirst('Bad state: ', ''),
+        isError: true,
+        finishedAt: DateTime.now(),
+      );
+      rethrow;
+    }
+  }
+
   await tester.pumpWidget(
     MaterialApp(
       home: Builder(
@@ -49,12 +70,9 @@ Future<void> openPopover(
                   initialProfile: store.profile,
                   initialConflicts: conflicts,
                   autoSyncEnabled: autoSync,
-                  onRunSync:
-                      onRunSync ??
-                      () async {
-                        calls?.add('run');
-                        return store.runSync();
-                      },
+                  anchorRect: anchorRect,
+                  runState: state,
+                  onRunSync: run,
                   onDataChanged:
                       onDataChanged ??
                       () async {
@@ -76,6 +94,7 @@ Future<void> openPopover(
   );
   await tester.tap(find.text('open'));
   await tester.pumpAndSettle();
+  return state;
 }
 
 void main() {
@@ -173,7 +192,7 @@ void main() {
     expect(find.text('GitHub 同步已就绪'), findsOneWidget);
   });
 
-  testWidgets('inflight popover blocks dismiss and cancellation unlocks it', (
+  testWidgets('inflight popover stays closable and supports cancellation', (
     tester,
   ) async {
     final store = MemorySync()
@@ -184,27 +203,34 @@ void main() {
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsWidgets);
     expect(find.text('取消操作'), findsOneWidget);
-    expect(
-      tester
-          .widget<IconButton>(
-            find.widgetWithIcon(IconButton, Icons.close_rounded),
-          )
-          .onPressed,
-      isNull,
-    );
+    final close = find.widgetWithIcon(IconButton, Icons.close_rounded);
+    expect(tester.widget<IconButton>(close).onPressed, isNotNull);
     await tester.tap(find.text('取消操作'));
     await tester.pumpAndSettle();
     expect(store.cancels, 1);
     expect(find.textContaining('同步已取消'), findsOneWidget);
-    expect(
-      tester
-          .widget<IconButton>(
-            find.widgetWithIcon(IconButton, Icons.close_rounded),
-          )
-          .onPressed,
-      isNotNull,
-    );
+    expect(tester.widget<IconButton>(close).onPressed, isNotNull);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('closing popover keeps sync running in background', (
+    tester,
+  ) async {
+    final store = MemorySync()
+      ..ready()
+      ..operation = Completer<String>();
+    final state = await openPopover(tester, store: store);
+    await tester.tap(find.byKey(const ValueKey('sync-popover-primary')));
+    await tester.pump();
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sync-status-popover')), findsNothing);
+    expect(store.cancels, 0);
+    expect(state.value.running, isTrue);
+    store.operation!.complete('同步完成');
+    await tester.pumpAndSettle();
+    expect(state.value.running, isFalse);
+    expect(state.value.message, '同步完成');
   });
 
   testWidgets('small phone popover fits without overflow', (tester) async {

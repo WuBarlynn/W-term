@@ -15,13 +15,13 @@
 
 ## 已执行的自动化替代证据
 
-- Flutter 全量测试与 `flutter analyze`（当前 459 项通过）。
+- Flutter 全量测试与 `flutter analyze`（当前 462 项通过）。
 - Rust 库测试（128 通过 / 20 忽略）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`。
 - `scripts/test-core.sh`：隔离回环 SSH/SFTP 夹具、Probe/代理/跳板/转发/SFTP/交互认证/终端正常 EOF 尾帧测试。
 - `scripts/test-vault-bridge.sh`：SQLCipher 保险库桥接。
 - 主分支与标签 GitHub Actions：macOS/iOS 模拟器构建、Windows Release + 安装器冒烟、Android APK 结构与固定签名指纹校验、Linux x64 / arm64 构建与包结构/ELF/版本字符串校验、发布附件校验与 `SHA256SUMS.txt`。
 - Linux 补充：arm64 包在 Ubuntu 24.04 arm64 容器（Xvfb + D-Bus）通过 `ldd` 与 12 秒启动冒烟。
-- 同步状态浮窗/同步设置/入口位置/单任务取消/窄屏/历史恢复由 `test/sync_status_popover_test.dart`、`test/workspace_layout_test.dart`、`test/sync_dialog_test.dart` 自动化覆盖；真实 GitHub 双设备与各平台浮窗操作手感仍需实机验收。
+- 同步状态浮窗/同步设置/入口位置/浮窗锚定/后台同步关闭续跑/完成提示/窄屏/历史恢复由 `test/sync_status_popover_test.dart`、`test/workspace_layout_test.dart`、`test/sync_dialog_test.dart` 自动化覆盖；真实 GitHub 双设备与各平台浮窗操作手感仍需实机验收。
 
 ## 真机执行要求
 

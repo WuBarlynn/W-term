@@ -157,6 +157,13 @@ class _WorkspaceState extends State<Workspace>
   int _syncConflicts = 0;
   bool _syncStatusBusy = false;
   Future<String>? _syncTask;
+  final ValueNotifier<SyncRunState> _syncRunState = ValueNotifier(
+    const SyncRunState(),
+  );
+  final GlobalKey _syncButtonAnchorKey = GlobalKey();
+  bool _syncPopoverVisible = false;
+  bool _syncDialogVisible = false;
+  bool _syncNotifyWhenDone = false;
   bool _restoredLayout = false;
   String status = '';
   String? pending;
@@ -218,6 +225,7 @@ class _WorkspaceState extends State<Workspace>
     traySettingsRequests.addListener(_traySettingsRequested);
     traySyncRequests.addListener(_traySyncRequested);
     pendingDeepLink.addListener(_deepLinkReceived);
+    _syncRunState.addListener(_syncRunStateChanged);
     const MethodChannel('dev.wterm/biometrics')
         .setMethodCallHandler(_handleNativeMethod);
     if (Platform.isWindows || Platform.isLinux) {
@@ -261,6 +269,8 @@ class _WorkspaceState extends State<Workspace>
     traySyncRequests.removeListener(_traySyncRequested);
     _trayHostTimer?.cancel();
     pendingDeepLink.removeListener(_deepLinkReceived);
+    _syncRunState.removeListener(_syncRunStateChanged);
+    _syncRunState.dispose();
     const MethodChannel('dev.wterm/biometrics').setMethodCallHandler(null);
     if (Platform.isWindows || Platform.isLinux) {
       unawaited(
@@ -1446,14 +1456,65 @@ class _WorkspaceState extends State<Workspace>
     }
   }
 
-  Future<String> _runSyncTask() {
+  void _syncRunStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<String> _runSyncTask({bool notifyWhenHidden = false}) {
+    if (notifyWhenHidden) _syncNotifyWhenDone = true;
     final existing = _syncTask;
     if (existing != null) return existing;
     final task = _performSyncTask();
     _syncTask = task;
-    return task.whenComplete(() {
-      if (identical(_syncTask, task)) _syncTask = null;
-    });
+    _syncRunState.value = const SyncRunState(running: true);
+    unawaited(_watchSyncTask(task));
+    return task;
+  }
+
+  Future<void> _watchSyncTask(Future<String> task) async {
+    try {
+      final result = await task;
+      if (!mounted) return;
+      _syncRunState.value = SyncRunState(
+        message: result,
+        finishedAt: DateTime.now(),
+      );
+      if (_syncNotifyWhenDone && !_syncPopoverVisible && !_syncDialogVisible) {
+        _showBackgroundSyncResult(result, false);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final text = userFacingError(error);
+      _syncRunState.value = SyncRunState(
+        message: text,
+        isError: true,
+        finishedAt: DateTime.now(),
+      );
+      if (_syncNotifyWhenDone && !_syncPopoverVisible && !_syncDialogVisible) {
+        _showBackgroundSyncResult(text, true);
+      }
+    } finally {
+      if (identical(_syncTask, task)) {
+        _syncTask = null;
+        _syncNotifyWhenDone = false;
+      }
+    }
+  }
+
+  void _showBackgroundSyncResult(String text, bool error) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(text),
+        duration: Duration(seconds: error ? 8 : 5),
+        action: SnackBarAction(
+          label: '查看',
+          onPressed: () => unawaited(_openSyncStatus()),
+        ),
+      ),
+    );
   }
 
   Future<String> _performSyncTask() async {
@@ -3715,43 +3776,65 @@ class _WorkspaceState extends State<Workspace>
     ],
   );
 
+  Rect? _syncButtonAnchor() {
+    final render = _syncButtonAnchorKey.currentContext?.findRenderObject();
+    if (render is! RenderBox || !render.hasSize) return null;
+    return render.localToGlobal(Offset.zero) & render.size;
+  }
+
   Future<void> _openSyncStatus() async {
     if (hostStore is! SyncStore) return;
     final store = hostStore as SyncStore;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      barrierColor: Colors.black.withValues(alpha: 0.28),
-      builder: (_) => SyncStatusPopover(
-        store: store,
-        initialProfile: _syncProfile,
-        initialConflicts: _syncConflicts,
-        autoSyncEnabled: syncAutomation.enabled,
-        autoSyncIntervalMinutes: syncAutomation.intervalMinutes,
-        onRunSync: _runSyncTask,
-        onDataChanged: () async {
-          if (mounted) await _refreshHostState();
-        },
-        onStatusChanged: (profile, conflicts) {
-          if (!mounted) return;
-          setState(() {
-            _syncProfile = profile;
-            _syncConflicts = conflicts;
-          });
-        },
-        onOpenSettings: () => unawaited(_openSettings(false, section: '同步')),
-      ),
-    );
+    _syncPopoverVisible = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        barrierColor: Colors.black.withValues(alpha: 0.28),
+        builder: (_) => SyncStatusPopover(
+          store: store,
+          initialProfile: _syncProfile,
+          initialConflicts: _syncConflicts,
+          autoSyncEnabled: syncAutomation.enabled,
+          autoSyncIntervalMinutes: syncAutomation.intervalMinutes,
+          anchorRect: _syncButtonAnchor(),
+          runState: _syncRunState,
+          onRunSync: () => _runSyncTask(notifyWhenHidden: true),
+          onDataChanged: () async {
+            if (mounted) await _refreshHostState();
+          },
+          onStatusChanged: (profile, conflicts) {
+            if (!mounted) return;
+            setState(() {
+              _syncProfile = profile;
+              _syncConflicts = conflicts;
+            });
+          },
+          onOpenSettings: () => unawaited(_openSettings(false, section: '同步')),
+        ),
+      );
+    } finally {
+      _syncPopoverVisible = false;
+    }
     if (mounted) unawaited(_refreshSyncStatus());
   }
 
   Future<void> _openSyncSettings() async {
     if (hostStore is! SyncStore) return;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => SyncDialog(store: hostStore as SyncStore),
-    );
+    _syncDialogVisible = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => SyncDialog(
+          store: hostStore as SyncStore,
+          runState: _syncRunState,
+          onRunSync: () => _runSyncTask(notifyWhenHidden: true),
+        ),
+      );
+    } finally {
+      _syncDialogVisible = false;
+    }
     if (!mounted) return;
     await _refreshHostState();
   }
@@ -3777,37 +3860,50 @@ class _WorkspaceState extends State<Workspace>
         : status.state == SyncAvailability.pending
         ? colors.tertiary
         : colors.secondary;
-    return IconButton(
-      key: const ValueKey('sidebar-sync-button'),
-      tooltip: '${status.label} · 查看同步状态',
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-      icon: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Icon(
-            _syncStatusIcon(status),
-            size: 18,
-            color: error ? colors.error : null,
-          ),
-          if (attention)
-            Positioned(
-              right: -2,
-              top: -2,
-              child: Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: dotColor,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: colors.surface, width: 1.5),
+    final syncing = _syncRunState.value.running;
+    return KeyedSubtree(
+      key: _syncButtonAnchorKey,
+      child: IconButton(
+        key: const ValueKey('sidebar-sync-button'),
+        tooltip: syncing ? '正在后台同步… · 查看同步状态' : '${status.label} · 查看同步状态',
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+        icon: syncing
+            ? SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: colors.primary,
                 ),
+              )
+            : Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(
+                    _syncStatusIcon(status),
+                    size: 18,
+                    color: error ? colors.error : null,
+                  ),
+                  if (attention)
+                    Positioned(
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: dotColor,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: colors.surface, width: 1.5),
+                        ),
+                      ),
+                    ),
+                ],
               ),
-            ),
-        ],
+        onPressed: () => unawaited(_openSyncStatus()),
       ),
-      onPressed: () => unawaited(_openSyncStatus()),
     );
   }
 

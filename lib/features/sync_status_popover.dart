@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app/errors.dart';
@@ -11,12 +12,16 @@ import 'sync_history_dialog.dart';
 
 /// A compact floating status card for GitHub sync. Configuration lives in
 /// Settings; this surface only reports status and offers quick actions.
+/// Syncing runs in the workspace background task, so the card can be closed
+/// at any time without cancelling the operation.
 class SyncStatusPopover extends StatefulWidget {
   final SyncStore store;
   final SyncProfile? initialProfile;
   final int initialConflicts;
   final bool autoSyncEnabled;
   final int autoSyncIntervalMinutes;
+  final Rect? anchorRect;
+  final ValueListenable<SyncRunState> runState;
   final Future<String> Function() onRunSync;
   final Future<void> Function() onDataChanged;
   final void Function(SyncProfile profile, int conflicts)? onStatusChanged;
@@ -29,6 +34,8 @@ class SyncStatusPopover extends StatefulWidget {
     this.initialConflicts = 0,
     this.autoSyncEnabled = false,
     this.autoSyncIntervalMinutes = 15,
+    this.anchorRect,
+    required this.runState,
     required this.onRunSync,
     required this.onDataChanged,
     this.onStatusChanged,
@@ -43,11 +50,19 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
   SyncProfile? profile;
   late int conflicts;
   bool loading = false;
-  bool busy = false;
   bool cancelling = false;
-  bool messageIsError = false;
-  String message = '';
-  DateTime? syncedAt;
+  bool _wasRunning = false;
+  String localMessage = '';
+  bool localMessageIsError = false;
+  DateTime? localMessageAt;
+
+  SyncRunState get _run => widget.runState.value;
+  bool get _busy => _run.running;
+  String get _message => localMessage.isNotEmpty ? localMessage : _run.message;
+  bool get _messageIsError =>
+      localMessage.isNotEmpty ? localMessageIsError : _run.isError;
+  DateTime? get _finishedAt =>
+      localMessage.isNotEmpty ? localMessageAt : _run.finishedAt;
 
   @override
   void initState() {
@@ -55,7 +70,43 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
     profile = widget.initialProfile;
     conflicts = widget.initialConflicts;
     loading = profile == null;
+    _wasRunning = widget.runState.value.running;
+    widget.runState.addListener(_onRunStateChanged);
     unawaited(_refresh());
+  }
+
+  @override
+  void didUpdateWidget(covariant SyncStatusPopover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.runState != widget.runState) {
+      oldWidget.runState.removeListener(_onRunStateChanged);
+      widget.runState.addListener(_onRunStateChanged);
+      _wasRunning = widget.runState.value.running;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.runState.removeListener(_onRunStateChanged);
+    super.dispose();
+  }
+
+  void _onRunStateChanged() {
+    if (!mounted) return;
+    final state = widget.runState.value;
+    final was = _wasRunning;
+    _wasRunning = state.running;
+    setState(() {
+      if (state.running) {
+        cancelling = false;
+        localMessage = '';
+        localMessageIsError = false;
+        localMessageAt = null;
+      } else if (was) {
+        cancelling = false;
+      }
+    });
+    if (was && !state.running) unawaited(_refresh());
   }
 
   Future<void> _refresh() async {
@@ -84,56 +135,46 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
       setState(() {
         loading = false;
         if (profile == null) {
-          message = userFacingError(error);
-          messageIsError = true;
+          localMessage = userFacingError(error);
+          localMessageIsError = true;
+          localMessageAt = DateTime.now();
         }
       });
     }
   }
 
-  Future<void> _runSync() async {
-    if (busy) return;
+  void _startSync() {
+    if (_busy) return;
     setState(() {
-      busy = true;
       cancelling = false;
-      message = '';
-      messageIsError = false;
+      localMessage = '';
+      localMessageIsError = false;
+      localMessageAt = null;
     });
     try {
-      final result = await widget.onRunSync();
-      if (!mounted) return;
-      setState(() {
-        message = result;
-        messageIsError = false;
-        syncedAt = DateTime.now();
-      });
+      final future = widget.onRunSync();
+      unawaited(future.catchError((Object _) => ''));
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        message = userFacingError(error);
-        messageIsError = true;
+        localMessage = userFacingError(error);
+        localMessageIsError = true;
+        localMessageAt = DateTime.now();
       });
-    } finally {
-      await _refresh();
-      if (mounted) {
-        setState(() {
-          busy = false;
-          cancelling = false;
-        });
-      }
     }
   }
 
   Future<void> _cancel() async {
-    if (!busy || cancelling) return;
+    if (!_busy || cancelling) return;
     setState(() => cancelling = true);
     try {
       await widget.store.cancelSync();
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        message = userFacingError(error);
-        messageIsError = true;
+        localMessage = userFacingError(error);
+        localMessageIsError = true;
+        localMessageAt = DateTime.now();
         cancelling = false;
       });
     }
@@ -153,7 +194,7 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
   }
 
   Future<void> _openConflicts() async {
-    if (busy) return;
+    if (_busy) return;
     final result = await showDialog<String>(
       context: context,
       barrierDismissible: false,
@@ -162,9 +203,9 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
     if (!mounted) return;
     if (result != null) {
       setState(() {
-        message = result;
-        messageIsError = false;
-        syncedAt = DateTime.now();
+        localMessage = result;
+        localMessageIsError = false;
+        localMessageAt = DateTime.now();
       });
     }
     await _notifyDataChanged();
@@ -173,7 +214,7 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
 
   Future<void> _openHistory() async {
     final current = profile;
-    if (busy || current == null) return;
+    if (_busy || current == null) return;
     final result = await showDialog<String>(
       context: context,
       builder: (_) => SyncHistoryDialog(
@@ -184,9 +225,9 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
     if (!mounted) return;
     if (result != null) {
       setState(() {
-        message = result;
-        messageIsError = false;
-        syncedAt = DateTime.now();
+        localMessage = result;
+        localMessageIsError = false;
+        localMessageAt = DateTime.now();
       });
     }
     await _notifyDataChanged();
@@ -317,10 +358,13 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
 
   Widget _messageBanner(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final background = messageIsError
+    final message = _message;
+    final isError = _messageIsError;
+    final finishedAt = _finishedAt;
+    final background = isError
         ? colors.errorContainer
         : colors.primaryContainer;
-    final foreground = messageIsError
+    final foreground = isError
         ? colors.onErrorContainer
         : colors.onPrimaryContainer;
     return Container(
@@ -334,7 +378,7 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
-            messageIsError
+            isError
                 ? Icons.error_outline_rounded
                 : Icons.check_circle_outline_rounded,
             size: 17,
@@ -353,11 +397,11 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
                     color: foreground,
                   ),
                 ),
-                if (!messageIsError && syncedAt != null)
+                if (!isError && finishedAt != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
-                      '更新于 ${_timeText(syncedAt!)}',
+                      '更新于 ${_timeText(finishedAt)}',
                       style: TextStyle(
                         fontSize: 11,
                         color: foreground.withValues(alpha: 0.75),
@@ -380,6 +424,7 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
   Widget _footer(
     BuildContext context, {
     required SyncStatusSummary status,
+    required bool busy,
     required bool needsSetup,
     required bool conflictsState,
     required bool showHistory,
@@ -387,7 +432,9 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
     required Color accent,
   }) {
     final colors = Theme.of(context).colorScheme;
-    final label = loading
+    final label = busy
+        ? '正在同步…'
+        : loading
         ? '正在读取…'
         : conflictsState
         ? '审阅冲突'
@@ -416,7 +463,7 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
       } else if (needsSetup) {
         action = _openSettings;
       } else {
-        action = () => unawaited(_runSync());
+        action = _startSync;
       }
     }
     return Padding(
@@ -488,8 +535,23 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
     final p = profile;
     final status = summarizeSyncStatus(p, conflicts);
     final accent = _accent(context, status);
-    final width = MediaQuery.sizeOf(context).width;
-    final wide = width >= 640;
+    final busy = _busy;
+    final message = _message;
+    final size = MediaQuery.sizeOf(context);
+    final width = size.width;
+    final anchored = widget.anchorRect != null && width >= 640;
+    final cardMaxWidth = math.min(386.0, width - 32.0);
+    var left = 18.0;
+    var bottom = 74.0;
+    if (anchored) {
+      final anchor = widget.anchorRect!;
+      left = anchor.left
+          .clamp(8.0, math.max(8.0, width - cardMaxWidth - 8.0))
+          .toDouble();
+      bottom = (size.height - anchor.top + 8.0)
+          .clamp(8.0, math.max(8.0, size.height - 16.0))
+          .toDouble();
+    }
     final needsSetup =
         status.state == SyncAvailability.unconfigured ||
         status.state == SyncAvailability.missingToken ||
@@ -499,162 +561,152 @@ class _SyncStatusPopoverState extends State<SyncStatusPopover> {
     final showSettings = !needsSetup;
     final showHistory =
         p?.initialized == true && (p?.recoveryConfirmed ?? false);
-    return PopScope(
-      canPop: !busy,
-      child: Dialog(
-        alignment: wide ? Alignment.bottomLeft : Alignment.center,
-        insetPadding: EdgeInsets.fromLTRB(
-          wide ? 18 : 16,
-          16,
-          wide ? 16 : 16,
-          wide ? 74 : 16,
-        ),
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: width - 32 > 386 ? 386 : width - 32,
-          ),
-          child: Material(
-            key: const ValueKey('sync-status-popover'),
-            color: colors.surface,
-            elevation: 18,
-            shadowColor: Colors.black.withValues(alpha: 0.35),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
-              side: BorderSide(
-                color: colors.outlineVariant.withValues(alpha: 0.65),
-              ),
+    final statusText = busy ? '正在后台同步…' : status.label;
+    return Dialog(
+      alignment: anchored ? Alignment.bottomLeft : Alignment.center,
+      insetPadding: anchored
+          ? EdgeInsets.fromLTRB(left, 12, 12, bottom)
+          : const EdgeInsets.all(16),
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: cardMaxWidth),
+        child: Material(
+          key: const ValueKey('sync-status-popover'),
+          color: colors.surface,
+          elevation: 18,
+          shadowColor: Colors.black.withValues(alpha: 0.35),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(
+              color: colors.outlineVariant.withValues(alpha: 0.65),
             ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 8, 14),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        accent.withValues(alpha: 0.17),
-                        accent.withValues(alpha: 0.03),
-                      ],
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: accent.withValues(alpha: 0.16),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          _statusIcon(status.state),
-                          size: 23,
-                          color: accent,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'GitHub 同步',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              status.label,
-                              key: const ValueKey('sync-popover-status'),
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                height: 1.2,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '关闭',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: busy
-                            ? null
-                            : () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close_rounded, size: 19),
-                      ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.fromLTRB(18, 16, 8, 14),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      accent.withValues(alpha: 0.17),
+                      accent.withValues(alpha: 0.03),
                     ],
                   ),
                 ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (loading)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 18),
-                            child: Center(
-                              child: SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            ),
-                          )
-                        else ...[
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        _statusIcon(status.state),
+                        size: 23,
+                        color: accent,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           Text(
-                            _detail(status),
+                            'GitHub 同步',
                             style: TextStyle(
-                              fontSize: 12.5,
-                              height: 1.45,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
                               color: colors.onSurfaceVariant,
                             ),
                           ),
-                          if (p != null && p.configured) ...[
-                            const SizedBox(height: 12),
-                            _repositoryCard(context, p, accent),
-                          ],
-                          if (message.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            _messageBanner(context),
-                          ],
+                          const SizedBox(height: 2),
+                          Text(
+                            statusText,
+                            key: const ValueKey('sync-popover-status'),
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              height: 1.2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '关闭',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded, size: 19),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (loading)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 18),
+                          child: Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        )
+                      else ...[
+                        Text(
+                          _detail(status),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.45,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                        if (p != null && p.configured) ...[
+                          const SizedBox(height: 12),
+                          _repositoryCard(context, p, accent),
+                        ],
+                        if (message.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          _messageBanner(context),
                         ],
                       ],
-                    ),
+                    ],
                   ),
                 ),
-                if (busy)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(2),
-                      child: const LinearProgressIndicator(minHeight: 3),
-                    ),
+              ),
+              if (busy)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: const LinearProgressIndicator(minHeight: 3),
                   ),
-                _footer(
-                  context,
-                  status: status,
-                  needsSetup: needsSetup,
-                  conflictsState: conflictsState,
-                  showHistory: showHistory,
-                  showSettings: showSettings,
-                  accent: accent,
                 ),
-              ],
-            ),
+              _footer(
+                context,
+                status: status,
+                busy: busy,
+                needsSetup: needsSetup,
+                conflictsState: conflictsState,
+                showHistory: showHistory,
+                showSettings: showSettings,
+                accent: accent,
+              ),
+            ],
           ),
         ),
       ),

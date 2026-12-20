@@ -88,3 +88,17 @@ SyncStatusSummary summarizeSyncStatus(SyncProfile? profile, int conflicts) {
     tooltip: 'GitHub 同步已就绪',
   );
 }
+
+/// Shared runtime state for a background sync task owned by the workspace.
+class SyncRunState {
+  final bool running;
+  final String message;
+  final bool isError;
+  final DateTime? finishedAt;
+  const SyncRunState({
+    this.running = false,
+    this.message = '',
+    this.isError = false,
+    this.finishedAt,
+  });
+}

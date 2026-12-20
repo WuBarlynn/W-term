@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -35,10 +36,25 @@ class FullSidebarStore extends OfflineSnippetStore
   Future<List<ProxyProfile>> proxyProfiles() async => [];
   @override
   Future<String> hostProxyBinding(String hostId) async => '';
+  SyncProfile syncProfile = const SyncProfile();
+  int syncRuns = 0;
+  Completer<String>? syncOperation;
   @override
-  Future<SyncProfile> syncSettings() async => const SyncProfile();
+  Future<SyncProfile> syncSettings() async => syncProfile;
   @override
   Future<SyncReview?> syncConflicts() async => null;
+  @override
+  Future<String> runSync() async {
+    syncRuns++;
+    if (syncOperation != null) return syncOperation!.future;
+    return '同步完成';
+  }
+
+  @override
+  Future<void> cancelSync() async {
+    syncOperation?.completeError(StateError('同步已取消'));
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -431,7 +447,12 @@ void main() {
       );
       await tester.tap(syncButton);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('sync-status-popover')), findsOneWidget);
+      final popover = find.byKey(const ValueKey('sync-status-popover'));
+      expect(popover, findsOneWidget);
+      final buttonRect = tester.getRect(syncButton);
+      final popoverRect = tester.getRect(popover);
+      expect((buttonRect.top - popoverRect.bottom).abs(), lessThan(12));
+      expect((buttonRect.left - popoverRect.left).abs(), lessThan(12));
       expect(find.text('GitHub 同步未配置'), findsWidgets);
       expect(find.byType(SyncDialog), findsNothing);
       await tester.tap(find.byKey(const ValueKey('sync-popover-primary')));
@@ -443,6 +464,51 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SyncDialog), findsOneWidget);
       expect(find.text('GitHub 同步设置'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'sync continues in background after closing popover and notifies result',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final store = FullSidebarStore()
+        ..syncProfile = const SyncProfile(
+          configured: true,
+          tokenSaved: true,
+          initialized: true,
+          recoveryConfirmed: true,
+          owner: 'fixture',
+          repository: 'vault',
+        )
+        ..syncOperation = Completer<String>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Workspace(hostStore: store, onLock: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final syncButton = find.byKey(const ValueKey('sidebar-sync-button'));
+      await tester.tap(syncButton);
+      await tester.pumpAndSettle();
+      expect(find.text('fixture/vault'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('sync-popover-primary')));
+      await tester.pump();
+      expect(store.syncRuns, 1);
+      expect(find.text('正在后台同步…'), findsOneWidget);
+      expect(find.text('取消操作'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('sync-status-popover')), findsNothing);
+      expect(store.syncRuns, 1);
+      store.syncOperation!.complete('同步完成');
+      await tester.pumpAndSettle();
+      expect(find.text('同步完成'), findsOneWidget);
+      expect(find.text('查看'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
