@@ -14,6 +14,7 @@ import 'package:wterm/src/rust/api/proxy.dart';
 import 'package:wterm/features/connect_dialog.dart';
 import 'package:wterm/features/hosts_page.dart';
 import 'package:wterm/features/proxy_dialog.dart';
+import 'package:wterm/features/sync_dialog.dart';
 
 class FullSidebarStore extends OfflineSnippetStore
     implements
@@ -34,6 +35,10 @@ class FullSidebarStore extends OfflineSnippetStore
   Future<List<ProxyProfile>> proxyProfiles() async => [];
   @override
   Future<String> hostProxyBinding(String hostId) async => '';
+  @override
+  Future<SyncProfile> syncSettings() async => const SyncProfile();
+  @override
+  Future<SyncReview?> syncConflicts() async => null;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -318,7 +323,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final store = KeychainHostStore();
+    final store = FullSidebarStore();
     await store.write([
       HostProfile(
         id: 'a',
@@ -334,6 +339,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('API Server'), findsOneWidget);
     expect(find.byTooltip('展开主机列表'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar-sync-button')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('sidebar-settings-button')),
+      findsOneWidget,
+    );
     await tester.tap(find.byTooltip('展开主机列表'));
     await tester.pumpAndSettle();
     expect(find.text('API Server'), findsNWidgets(2));
@@ -383,6 +393,59 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'sync status button sits beside settings and opens the status popover',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Workspace(hostStore: FullSidebarStore(), onLock: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final syncButton = find.byKey(const ValueKey('sidebar-sync-button'));
+      final settingsButton = find.byKey(
+        const ValueKey('sidebar-settings-button'),
+      );
+      expect(syncButton, findsOneWidget);
+      expect(settingsButton, findsOneWidget);
+      expect(
+        (tester.getCenter(syncButton).dy - tester.getCenter(settingsButton).dy)
+            .abs(),
+        lessThan(1),
+      );
+      expect(
+        tester.getCenter(syncButton).dx,
+        lessThan(tester.getCenter(settingsButton).dx),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('session-bar')),
+          matching: syncButton,
+        ),
+        findsNothing,
+      );
+      await tester.tap(syncButton);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sync-status-popover')), findsOneWidget);
+      expect(find.text('GitHub 同步未配置'), findsWidgets);
+      expect(find.byType(SyncDialog), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('sync-popover-primary')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sync-status-popover')), findsNothing);
+      expect(find.byType(SyncDialog), findsNothing);
+      expect(find.byKey(const ValueKey('settings-entry-sync')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('settings-entry-sync')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SyncDialog), findsOneWidget);
+      expect(find.text('GitHub 同步设置'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('favorite hosts appear in the session bar menu', (tester) async {
     tester.view.physicalSize = const Size(1000, 700);

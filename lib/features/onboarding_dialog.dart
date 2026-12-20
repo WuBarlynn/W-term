@@ -276,7 +276,7 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
         contentPadding: EdgeInsets.zero,
         leading: Icon(Icons.sync_outlined),
         title: Text('配置入口'),
-        subtitle: Text('设置 → 同步 → GitHub 同步，可创建或接入私有仓库。'),
+        subtitle: Text('设置 → 同步 → GitHub 同步设置，可创建或接入私有仓库。'),
       ),
       const SizedBox(height: 8),
       const Text('可以现在跳过，之后在设置中随时开启。'),

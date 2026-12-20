@@ -1,10 +1,10 @@
 # W Term 交付与继续开发交接文档
 
-更新日期：2026-12-19  
-当前正式版本：**1.1.53 (186)**（含 Ubuntu Linux x64 / arm64 追加版本）
-最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.53
+更新日期：2026-12-20  
+当前正式版本：**1.1.54 (187)**
+最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.54
 
-本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.53.md`。
+本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.54.md`。
 
 ---
 
@@ -24,14 +24,12 @@
 ## 2. 当前交付状态
 
 - 版本常量三处必须同步：
-  - `pubspec.yaml`：`version: 1.1.53+186`
-  - `lib/app/update_checker.dart`：`appVersion = '1.1.53'`、`appBuild = '186'`
+  - `pubspec.yaml`：`version: 1.1.54+187`
+  - `lib/app/update_checker.dart`：`appVersion = '1.1.54'`、`appBuild = '187'`
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
-  - GitHub Actions 标签工作流 `50039768939` 全绿（validate、windows、android、apple-release、publish）。
-  - Release 附件现共 9 个条目：macOS arm64 DMG、macOS Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 tar.gz、Linux arm64 tar.gz、SHA256SUMS.txt。Linux 包于 2026-12-19 通过 Linux 专用工作流 `50469253040` 追加到同一 `v1.1.53` Release，原有六项安装包未重建且校验值不变。
-  - IPA/APK 已核对为 1.1.53 (186)；APK 在工作流内由 `apksigner` 核对固定签名指纹。
-  - Flutter 全量 **451 项测试**通过（新增 Linux 更新包选择与深链接启动参数测试），`flutter analyze` 无问题；Rust 全量 **128 passed / 20 ignored**，`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 通过。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建，main CI `50468290308` 的 Windows / Android / Linux 任务成功。
+  - 1.1.54 的主分支/标签工作流与 9 项附件校验结果见 `docs/STATUS.md` 顶部记录；发布附件为 macOS arm64 DMG、macOS Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 tar.gz、Linux arm64 tar.gz、SHA256SUMS.txt。
+  - Flutter 全量 **459 项测试**通过（新增同步浮窗、设置定位、入口位置与单任务/取消/窄屏/历史测试），`flutter analyze` 无问题；Rust 未改动时由 CI 继续运行 **128 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
 
 ---
@@ -52,6 +50,8 @@
 | `lib/app/folder_access.dart` / `folder_upload.dart` | 文件夹访问（iPhone 安全作用域 / Android SAF 缓存导入）与上传计划 |
 | `lib/app/share_archive.dart` | 移动端文件夹 ZIP 打包 |
 | `lib/features/detached_terminal.dart` | 独立终端窗口（Windows 标题栏/拖动/控制） |
+| `lib/features/sync_status_popover.dart` | 主页同步状态浮动弹窗（状态、立即同步/恢复/冲突/历史、取消与设置入口） |
+| `lib/features/sync_dialog.dart` | 设置内的 GitHub 同步配置/恢复码/轮换/冲突/历史界面 |
 | `rust/src/api/client.rs` | SSH/SFTP/传输/取消/状态采样等核心 API |
 | `rust/src/session.rs` | 会话、认证与连接生命周期 |
 | `android/app/src/main/kotlin/dev/wterm/wterm/MainActivity.kt` | Android 生物识别、APK 安装、SAF 文件夹导入取消、图像解码 |
@@ -63,7 +63,7 @@
 | `.github/workflows/linux.yml` | Linux 专用可复用/手动工作流（Ubuntu x64 / arm64 构建、打包、可选附加到已有 Release） |
 | `scripts/package-linux.sh` | 打包 Linux tar.gz（ELF 架构、版本字符串与 bundle 结构检查） |
 | `scripts/verify-release-artifacts.sh` | 发布附件结构与 SHA256 校验（存在 Linux 包时一并校验 7/9 项） |
-| `test/` | 451 项 Flutter 测试 |
+| `test/` | 459 项 Flutter 测试 |
 | `docs/` | STATUS、功能审计、路线图、发布说明与专题文档 |
 
 ---
@@ -135,7 +135,7 @@ flutter build ios --debug --simulator --no-codesign
 - 文件/传输：SFTP 浏览/编辑/权限、上传/下载队列、取消与重试、目录递归、ZMODEM、移动端分享面板、iOS/Android 文件夹上传、Android SAF 导入取消、移动端文件夹 ZIP 打包、临时文件延迟清理。
 - 预览：文本/Markdown/图片/PDF/OOXML；SVG 内嵌；AVIF/HEIC/HEIF 通过 Apple ImageIO 与 Android BitmapFactory 解码为 PNG 内嵌，解码不可用回退系统应用/分享。
 - 安全：SQLCipher 保险库、iOS/macOS/Windows/Android 快速解锁、Android 隐私遮罩、命令历史加密与敏感输入排除、AI 只读白名单与上下文脱敏、更新包 SHA256 与架构选择。
-- 同步：GitHub 私有仓库端到端加密同步、冲突审阅、密钥轮换、自动同步、版本历史恢复。
+- 同步：GitHub 私有仓库端到端加密同步、冲突审阅、密钥轮换、自动同步、版本历史恢复；左下角同步按钮打开浮动状态弹窗，完整同步设置在 设置 → 同步 → GitHub 同步设置；自动与手动同步共用单任务。
 - 最近 1.1.33–1.1.44 重点：
   - 标签/主机单击移除双击判定延迟；双击统一系统 300 ms；
   - 隐藏标签停止光标闪烁、状态采样、会话信息重绘；分割线改用终端主题背景/细线；
@@ -161,7 +161,7 @@ flutter build ios --debug --simulator --no-codesign
 - 提示符目录解析只覆盖常见含路径的提示符；不包含路径的 PS1、特殊框架/全屏程序内无法推断，此时文件面板保持上一目录/主目录。**不要重新引入自动向终端发送探测/钩子命令**（用户明确反对终端出现这些命令回显和自动提示）。
 - Windows/Linux 无内置 AVIF/HEIC 解码器时回退系统应用/分享；Windows 依赖系统 HEIF/AVIF 扩展是否安装。
 - 命令历史只记录主机与用户，不含远端机器 IP/来源字段；旧版快捷键同步载荷仅迁移未自定义的默认组合。
-- Linux：已交付 Ubuntu 24.04 x64 / arm64 tar.gz（同一 1.1.53 Release），保留系统标题栏与系统输入法，不支持自动切英文与全局显示快捷键；构建/打包/CI 与 arm64 Xvfb 启动冒烟已验证，但尚未进行 Ubuntu 桌面实机交互验收（输入法、托盘、窗口管理器、通知、独立窗口、更新包替换等）；不得声称 Linux 已通过真机验收。
+- Linux：已交付 Ubuntu 24.04 x64 / arm64 tar.gz（1.1.53 追加、1.1.54 起随常规 Release 发布），保留系统标题栏与系统输入法，不支持自动切英文与全局显示快捷键；构建/打包/CI 与 arm64 Xvfb 启动冒烟已验证，但尚未进行 Ubuntu 桌面实机交互验收（输入法、托盘、窗口管理器、通知、独立窗口、更新包替换等）；不得声称 Linux 已通过真机验收。
 
 **需要真机/真实环境验收（自动化/CI 不能替代）**
 - Android：真实 SAF 目录（本地/云盘）复制速度、4 GB/2000 项限制提示、取消/缓存清理、ZIP 分享落地、指纹/面部/虹膜解锁、应用内 APK 安装/覆盖升级、隐私遮罩、分享面板保存、原生抽屉动画/边缘滑动。

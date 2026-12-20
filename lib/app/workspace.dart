@@ -37,6 +37,7 @@ import 'sync_store.dart';
 import 'sync_status.dart';
 import 'synced_settings.dart';
 import '../features/sync_dialog.dart';
+import '../features/sync_status_popover.dart';
 import '../features/snippets_dialog.dart';
 import '../features/command_history_dialog.dart';
 import '../features/host_editor.dart';
@@ -155,7 +156,7 @@ class _WorkspaceState extends State<Workspace>
   SyncProfile? _syncProfile;
   int _syncConflicts = 0;
   bool _syncStatusBusy = false;
-  bool _autoSyncBusy = false;
+  Future<String>? _syncTask;
   bool _restoredLayout = false;
   String status = '';
   String? pending;
@@ -306,6 +307,7 @@ class _WorkspaceState extends State<Workspace>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_refreshExternalHosts());
+      unawaited(_refreshSyncStatus());
     }
     if (state == AppLifecycleState.paused && Platform.isIOS) {
       cancelConnect();
@@ -320,6 +322,7 @@ class _WorkspaceState extends State<Workspace>
   @override
   void onWindowFocus() {
     unawaited(_refreshExternalHosts());
+    unawaited(_refreshSyncStatus());
   }
 
   void message(String text) {
@@ -1157,7 +1160,7 @@ class _WorkspaceState extends State<Workspace>
   }
 
   void _traySyncRequested() {
-    if (mounted) unawaited(sidebarAction('sync', false));
+    if (mounted) unawaited(_openSyncStatus());
   }
 
   Future<bool> _handleNativeMethod(MethodCall call) async {
@@ -1360,10 +1363,12 @@ class _WorkspaceState extends State<Workspace>
       final store = hostStore as SyncStore;
       final profile = await store.syncSettings();
       SyncReview? review;
-      try {
-        review = await store.syncConflicts();
-      } catch (_) {
-        // A pending batch may legitimately hide the conflict review.
+      if (profile.initialized && !profile.pending) {
+        try {
+          review = await store.syncConflicts();
+        } catch (_) {
+          // A pending batch may legitimately hide the conflict review.
+        }
       }
       if (!mounted) return;
       final old = _syncProfile;
@@ -1394,12 +1399,11 @@ class _WorkspaceState extends State<Workspace>
 
   Future<void> _runAutoSync() async {
     if (!mounted ||
-        _autoSyncBusy ||
+        _syncTask != null ||
         !syncAutomation.enabled ||
         hostStore is! SyncStore) {
       return;
     }
-    _autoSyncBusy = true;
     try {
       final store = hostStore as SyncStore;
       final profile = await store.syncSettings();
@@ -1414,9 +1418,7 @@ class _WorkspaceState extends State<Workspace>
         unawaited(_refreshSyncStatus());
         return;
       }
-      await store.runSync();
-      if (!mounted) return;
-      await _refreshHostState();
+      await _runSyncTask();
       if (!mounted) return;
       final review = await store.syncConflicts();
       if (review != null && review.items.isNotEmpty && mounted) {
@@ -1425,13 +1427,7 @@ class _WorkspaceState extends State<Workspace>
             content: Text('自动同步发现 ${review.items.length} 项冲突，需要手动审阅'),
             action: SnackBarAction(
               label: '审阅',
-              onPressed: () => unawaited(
-                showDialog<void>(
-                  context: context,
-                  barrierDismissible: false,
-                  builder: (_) => SyncDialog(store: store),
-                ),
-              ),
+              onPressed: () => unawaited(_openSyncStatus()),
             ),
           ),
         );
@@ -1446,8 +1442,34 @@ class _WorkspaceState extends State<Workspace>
           text.contains('已有待处理批次');
       if (mounted && !transient) message('自动同步失败：$text');
     } finally {
-      _autoSyncBusy = false;
       unawaited(_refreshSyncStatus());
+    }
+  }
+
+  Future<String> _runSyncTask() {
+    final existing = _syncTask;
+    if (existing != null) return existing;
+    final task = _performSyncTask();
+    _syncTask = task;
+    return task.whenComplete(() {
+      if (identical(_syncTask, task)) _syncTask = null;
+    });
+  }
+
+  Future<String> _performSyncTask() async {
+    if (hostStore is! SyncStore) throw StateError('GitHub 同步不可用');
+    try {
+      return await (hostStore as SyncStore).runSync();
+    } finally {
+      // Merged data can be applied even when publishing fails and leaves a
+      // pending batch, so the visible host list must refresh either way.
+      if (mounted) {
+        try {
+          await _refreshHostState();
+        } catch (_) {
+          // Keep the original sync result or error visible.
+        }
+      }
     }
   }
 
@@ -3410,7 +3432,7 @@ class _WorkspaceState extends State<Workspace>
         if (hostStore is SyncStore) {
           final profile = await (hostStore as SyncStore).syncSettings();
           if (!profile.configured || !profile.initialized) {
-            message('请先在 GitHub 同步中完成初始化。');
+            message('请先在 设置 → 同步 → GitHub 同步设置 中完成初始化。');
             return;
           }
           await syncAutomation.setEnabled(!syncAutomation.enabled);
@@ -3418,15 +3440,7 @@ class _WorkspaceState extends State<Workspace>
           message(syncAutomation.enabled ? '已启用自动同步' : '已关闭自动同步');
         }
       case 'sync':
-        if (hostStore is SyncStore) {
-          await showDialog<void>(
-            context: context,
-            barrierDismissible: false,
-            builder: (_) => SyncDialog(store: hostStore as SyncStore),
-          );
-          if (!mounted) return;
-          await _refreshHostState();
-        }
+        await _openSyncSettings();
       case 'proxy':
         if (hostStore is ConnectionProxyStore) {
           await showDialog<void>(
@@ -3559,8 +3573,8 @@ class _WorkspaceState extends State<Workspace>
         entries: [
           SettingsEntry(
             action: 'sync',
-            title: 'GitHub 同步',
-            subtitle: '私有仓库端到端加密同步',
+            title: 'GitHub 同步设置',
+            subtitle: '仓库、令牌、恢复码与冲突审阅',
             icon: Icons.sync,
           ),
         ],
@@ -3601,7 +3615,7 @@ class _WorkspaceState extends State<Workspace>
       ),
   ];
 
-  Future<void> _openSettings(bool drawer) async {
+  Future<void> _openSettings(bool drawer, {String? section}) async {
     if (drawer) {
       scaffoldKey.currentState?.closeDrawer();
       await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -3615,11 +3629,12 @@ class _WorkspaceState extends State<Workspace>
         autoSyncEnabled: syncAutomation.enabled,
         showAutoSync: hostStore is SyncStore,
         version: '$appVersion ($appBuild)',
+        initialSection: section,
         onAutoSyncChanged: (enabled) async {
           if (hostStore is! SyncStore) return false;
           final profile = await (hostStore as SyncStore).syncSettings();
           if (!profile.configured || !profile.initialized) {
-            message('请先在 GitHub 同步中完成初始化。');
+            message('请先在 设置 → 同步 → GitHub 同步设置 中完成初始化。');
             return false;
           }
           await syncAutomation.setEnabled(enabled);
@@ -3700,43 +3715,103 @@ class _WorkspaceState extends State<Workspace>
     ],
   );
 
-  Future<void> _openSyncDialog() async {
+  Future<void> _openSyncStatus() async {
     if (hostStore is! SyncStore) return;
     final store = hostStore as SyncStore;
     await showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (_) => SyncDialog(store: store),
+      barrierDismissible: true,
+      barrierColor: Colors.black.withValues(alpha: 0.28),
+      builder: (_) => SyncStatusPopover(
+        store: store,
+        initialProfile: _syncProfile,
+        initialConflicts: _syncConflicts,
+        autoSyncEnabled: syncAutomation.enabled,
+        autoSyncIntervalMinutes: syncAutomation.intervalMinutes,
+        onRunSync: _runSyncTask,
+        onDataChanged: () async {
+          if (mounted) await _refreshHostState();
+        },
+        onStatusChanged: (profile, conflicts) {
+          if (!mounted) return;
+          setState(() {
+            _syncProfile = profile;
+            _syncConflicts = conflicts;
+          });
+        },
+        onOpenSettings: () => unawaited(_openSettings(false, section: '同步')),
+      ),
     );
-    if (mounted) await _refreshHostState();
+    if (mounted) unawaited(_refreshSyncStatus());
+  }
+
+  Future<void> _openSyncSettings() async {
+    if (hostStore is! SyncStore) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => SyncDialog(store: hostStore as SyncStore),
+    );
+    if (!mounted) return;
+    await _refreshHostState();
   }
 
   IconData _syncStatusIcon(SyncStatusSummary status) => switch (status.state) {
-    SyncAvailability.conflicts => Icons.priority_high,
-    SyncAvailability.pending => Icons.cloud_sync_outlined,
     SyncAvailability.ready => Icons.cloud_done_outlined,
+    SyncAvailability.pending => Icons.cloud_sync_outlined,
+    SyncAvailability.conflicts => Icons.priority_high,
     _ => Icons.cloud_off_outlined,
   };
 
-  Widget _syncStatusButton() {
+  Widget _syncSidebarButton() {
     final status = summarizeSyncStatus(_syncProfile, _syncConflicts);
+    final colors = Theme.of(context).colorScheme;
     final error = status.state == SyncAvailability.conflicts;
+    final attention =
+        error ||
+        status.state == SyncAvailability.pending ||
+        status.state == SyncAvailability.missingToken ||
+        status.state == SyncAvailability.needsRecovery;
+    final dotColor = error
+        ? colors.error
+        : status.state == SyncAvailability.pending
+        ? colors.tertiary
+        : colors.secondary;
     return IconButton(
-      tooltip: status.tooltip,
-      padding: EdgeInsets.zero,
+      key: const ValueKey('sidebar-sync-button'),
+      tooltip: '${status.label} · 查看同步状态',
       visualDensity: VisualDensity.compact,
-      icon: Icon(
-        _syncStatusIcon(status),
-        size: 18,
-        color: error ? Theme.of(context).colorScheme.error : null,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(
+            _syncStatusIcon(status),
+            size: 18,
+            color: error ? colors.error : null,
+          ),
+          if (attention)
+            Positioned(
+              right: -2,
+              top: -2,
+              child: Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: colors.surface, width: 1.5),
+                ),
+              ),
+            ),
+        ],
       ),
-      onPressed: _openSyncDialog,
+      onPressed: () => unawaited(_openSyncStatus()),
     );
   }
 
   Widget _sessionOverflowMenu() {
-    final status = summarizeSyncStatus(_syncProfile, _syncConflicts);
-    final syncError = status.state == SyncAvailability.conflicts;
     return PopupMenuButton<String>(
       key: const ValueKey('session-overflow-menu'),
       tooltip: '更多入口',
@@ -3747,10 +3822,6 @@ class _WorkspaceState extends State<Workspace>
         padding: EdgeInsets.zero,
       ),
       onSelected: (value) {
-        if (value == 'sync') {
-          unawaited(_openSyncDialog());
-          return;
-        }
         final host = _favoriteHosts.where((h) => h.id == value).firstOrNull;
         if (host != null) unawaited(connect(host));
       },
@@ -3764,25 +3835,6 @@ class _WorkspaceState extends State<Workspace>
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(host.name, overflow: TextOverflow.ellipsis),
-                ),
-              ],
-            ),
-          ),
-        if (_favoriteHosts.isNotEmpty && _syncProfile?.configured == true)
-          const PopupMenuDivider(),
-        if (_syncProfile?.configured == true)
-          PopupMenuItem(
-            value: 'sync',
-            child: Row(
-              children: [
-                Icon(
-                  _syncStatusIcon(status),
-                  size: 16,
-                  color: syncError ? Theme.of(context).colorScheme.error : null,
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(status.label, overflow: TextOverflow.ellipsis),
                 ),
               ],
             ),
@@ -3821,7 +3873,9 @@ class _WorkspaceState extends State<Workspace>
           onPressed: connecting ? null : connect,
         ),
         const Spacer(),
+        if (hostStore is SyncStore) _syncSidebarButton(),
         IconButton(
+          key: const ValueKey('sidebar-settings-button'),
           tooltip: '设置',
           icon: const Icon(Icons.tune, size: 18),
           onPressed: () => _openSettings(false),
@@ -3944,7 +3998,9 @@ class _WorkspaceState extends State<Workspace>
                 children: [
                   const AppVersionLabel(),
                   const Spacer(),
+                  if (hostStore is SyncStore) _syncSidebarButton(),
                   IconButton(
+                    key: const ValueKey('sidebar-settings-button'),
                     tooltip: '设置',
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
@@ -4298,7 +4354,6 @@ class _WorkspaceState extends State<Workspace>
       final tight = constraints.maxWidth < 430;
       final showFavorites =
           _favoriteHosts.isNotEmpty && pluginSettings.showFavoritesBar;
-      final showSync = _syncProfile?.configured == true;
       return SizedBox(
         key: const ValueKey('session-bar'),
         height: pluginSettings.compactTabs
@@ -4338,10 +4393,9 @@ class _WorkspaceState extends State<Workspace>
             ),
             const TransferStatusButton(),
             if (tight) ...[
-              if (showFavorites || showSync) _sessionOverflowMenu(),
+              if (showFavorites) _sessionOverflowMenu(),
             ] else ...[
               if (showFavorites) _favoriteMenu(),
-              if (showSync) _syncStatusButton(),
             ],
             IconButton(
               tooltip: focusMode ? '退出聚焦模式' : '进入聚焦模式',
