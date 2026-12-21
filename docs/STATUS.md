@@ -1,6 +1,18 @@
 # 开发与验证记录
 
-更新日期：2026-12-21。当前版本：1.1.57 (190) 开发预览。修复 AI Enter 发送、工具执行不再插入对话、DeepSeek 思考模式 reasoning_content 回传；修复 tmux 会话列表/新建、后台终端未读红点；系统监控改为全部卡片即时显示、分区并行刷新、曲线百分比与悬停提示、对齐网卡流量并过滤 ps 自身；精简说明文案并修复悬浮拉手竖条。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-21。当前版本：1.1.58 (191) 开发预览。修复顶部栏/Windows 旧同步按钮空白并移除重复 AI 按钮；AI 回复支持 Markdown；AI 配置改为跨平台共享同步；新增 SQLCipher AI 对话历史、分片同步与 JSON 导出导入；优化同步记录粒度与容量上限。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.58 顶部栏空白、AI Markdown、共享配置与 SQLCipher 对话历史同步（2026-12-21）
+
+- 顶部栏与入口：移除 `sessionBar` 中 Windows 标题栏前 24 px `DragToMoveArea` 空白占位，并把聚焦、新建连接、后台终端、收藏等顶部按钮收紧为 32 px 紧凑约束；移除会话栏 `top-ai-button`，AI 仅保留终端工具栏 AI 按钮与右侧栏 AI 标签。
+- AI Markdown：`AiAssistantPanel` 的 assistant 消息使用 `MarkdownBody`（`flutter_markdown_plus`）渲染标题、列表、代码、引用与链接，支持选中复制与 http/https 外链打开。
+- AI 配置共享同步：`SyncedSettings.export()` 不再把 `ai` 塞进每个平台 profile；`NativeVaultSession._captureSettings` 将 `AiStore` 输出为独立 `ai` profile（兼容旧 Rust 客户端校验的信封结构），`_applySettings` 读取并导入 `AiStore`，通过 `aiConfigRevision` 刷新打开中的 AI 面板；默认配置在尚无共享记录时不写入，避免新设备首次同步冲突。
+- AI 历史本地存储：新增 `lib/app/ai_history.dart`（`AiConversation` / `AiConversationMessage`、归一化裁剪、导出/导入/合并、8 分片同步编解码）；Rust `api::vault` 新增 `conversations` 记录类型与 `validate_conversations` 校验（最多 100 个会话、500 条消息、字段/体积限制），SQLCipher 备份自动包含该记录。
+- AI 历史 UI：`AiAssistantPanel` 启动时加载历史并恢复最近会话；发送/回复完成/取消/报错/删除后持久化（流式不逐字写库）；新增 `ai-new-chat`、`ai-history-button` 与“更多操作”菜单（预览上下文、打开后台终端、清空当前对话）；历史对话框支持选择、删除、导出、导入；导出在桌面保存 JSON、移动端系统分享，导入按 ID 合并且保留较新版本。
+- AI 历史同步与性能：`NativeVaultSession._captureSettings` 将会话按稳定哈希分片为 `ai-history-0..7` 兼容 profile 与平台/共享 AI 记录一起写入设置文档；`_applySettings` 合并结果写回 `conversations` 并递增 `aiHistoryRevision` 通知面板刷新；空历史/默认配置在新设备不写入共享记录。历史总量约 2 MiB、最多 80 会话、每会话 200 消息，字段按 Rust 校验字节上限安全截断。同步协议仍使用单个 AES-GCM 加密快照包（按记录三方合并、未变化跳过发布），以保留原子性、版本恢复和旧客户端兼容；分片与上限控制避免单条巨大记录和整包冲突。
+- Rust 同步审阅：`review.rs` 将 `settings/ai` 标为“共享 AI 配置”、`ai-history-*` 标为“AI 对话历史”；新增共享 AI/历史 profile 兼容快照 capture/merge/apply 测试。
+- 验证：Flutter 全量 **487 项**测试与 `flutter analyze` 通过（新增 `ai_history_test.dart` 6 项与 AI 面板 Markdown/历史交互测试）；Rust 库测试 **130 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
+- 发布：[v1.1.58](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.58) CI 与 9 项附件校验结果待记录。
 
 ## 1.1.57 AI 推理回传、tmux/后台终端与监控交互修复（2026-12-21）
 

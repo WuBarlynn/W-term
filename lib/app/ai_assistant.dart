@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 enum AiPermission { ask, readOnly, full }
@@ -179,6 +180,8 @@ class AiProfileSet {
       profiles.firstOrNull;
 }
 
+final ValueNotifier<int> aiConfigRevision = ValueNotifier(0);
+
 class AiStore {
   static const _key = 'wterm.ai-settings.v1';
   static const _profilesKey = 'wterm.ai-profiles.v1';
@@ -237,6 +240,7 @@ class AiStore {
         'profiles': value.profiles.map((profile) => profile.toJson()).toList(),
       }),
     );
+    aiConfigRevision.value++;
   }
 
   Future<AiSettings> load() async =>

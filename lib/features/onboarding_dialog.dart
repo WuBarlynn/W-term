@@ -264,7 +264,7 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
       ),
     ],
     _ => [
-      const Text('GitHub 私有仓库同步使用端到端加密，连接、身份、片段、设置与 AI 环境只保存在本机与私有仓库。'),
+      const Text('GitHub 私有仓库同步使用端到端加密，连接、身份、片段、设置、AI 配置与对话历史只保存在本机与私有仓库。'),
       const SizedBox(height: 12),
       const ListTile(
         contentPadding: EdgeInsets.zero,
@@ -315,11 +315,7 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   const SizedBox(height: 10),
-                  Expanded(
-                    child: ListView(
-                      children: _stepContent(),
-                    ),
-                  ),
+                  Expanded(child: ListView(children: _stepContent())),
                   if (error.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
@@ -334,9 +330,7 @@ class _OnboardingDialogState extends State<OnboardingDialog> {
                     children: [
                       if (step > 0)
                         TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => setState(() => step--),
+                          onPressed: busy ? null : () => setState(() => step--),
                           child: const Text('上一步'),
                         ),
                       const Spacer(),

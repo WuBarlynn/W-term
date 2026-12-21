@@ -206,7 +206,10 @@ pub(crate) fn cancel_sync(token: &str) -> Result<()> {
 }
 fn check_kind(kind: &str) -> Result<()> {
     ensure!(
-        matches!(kind, "hosts" | "folders" | "snippets" | "settings"),
+        matches!(
+            kind,
+            "hosts" | "folders" | "snippets" | "settings" | "conversations"
+        ),
         "Unknown vault record"
     );
     Ok(())
@@ -279,10 +282,86 @@ pub(crate) fn validate_host_routes(hosts: &[Host]) -> Result<()> {
     }
     Ok(())
 }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConversationMessage {
+    role: String,
+    content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+    #[serde(
+        default,
+        rename = "reasoningContent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    reasoning_content: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Conversation {
+    id: String,
+    title: String,
+    #[serde(rename = "createdAt")]
+    created_at: u64,
+    #[serde(rename = "updatedAt")]
+    updated_at: u64,
+    messages: Vec<ConversationMessage>,
+}
+
+fn validate_conversations(json: &str) -> Result<()> {
+    ensure!(json.len() <= 4 * 1024 * 1024, "AI 对话历史过大");
+    let items: Vec<Conversation> =
+        serde_json::from_str(json).map_err(|_| anyhow!("AI 对话历史格式无效"))?;
+    ensure!(items.len() <= 100, "AI 对话数量过多");
+    let mut ids = HashSet::new();
+    let mut bytes = 0usize;
+    for item in &items {
+        ensure!(
+            !item.id.is_empty()
+                && item.id.len() <= 128
+                && item
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+            "AI 对话 ID 无效"
+        );
+        ensure!(ids.insert(item.id.as_str()), "AI 对话 ID 重复");
+        ensure!(
+            item.title.len() <= 4096 && !item.title.contains('\0'),
+            "AI 对话标题无效"
+        );
+        ensure!(item.updated_at >= item.created_at, "AI 对话时间无效");
+        ensure!(item.messages.len() <= 500, "AI 对话消息过多");
+        for message in &item.messages {
+            ensure!(
+                matches!(message.role.as_str(), "user" | "assistant"),
+                "AI 对话角色无效"
+            );
+            ensure!(message.content.len() <= 1024 * 1024, "AI 对话消息过长");
+            if let Some(command) = &message.command {
+                ensure!(command.len() <= 64 * 1024, "AI 对话命令过长");
+            }
+            if let Some(reasoning) = &message.reasoning_content {
+                ensure!(reasoning.len() <= 1024 * 1024, "AI 对话思考内容过长");
+            }
+            bytes += message.content.len()
+                + message.command.as_ref().map_or(0, String::len)
+                + message.reasoning_content.as_ref().map_or(0, String::len);
+        }
+    }
+    ensure!(bytes <= 4 * 1024 * 1024, "AI 对话历史过大");
+    Ok(())
+}
+
 #[flutter_rust_bridge::frb(ignore)]
 pub(crate) fn validate(kind: &str, json: &str) -> Result<()> {
     check_kind(kind)?;
     ensure!(json.len() <= 4 * 1024 * 1024, "主机数据过大");
+    if kind == "conversations" {
+        validate_conversations(json)?;
+        return Ok(());
+    }
     if kind == "settings" {
         crate::sync::validate_settings(json)?;
         return Ok(());
@@ -2068,6 +2147,52 @@ mod tests {
         assert!(opened.legacy_imported);
         assert_eq!(vault_read(opened.token.clone(), "hosts".into())?, host);
         assert!(vault_identities(opened.token.clone())?.is_empty());
+        vault_lock(opened.token)?;
+        Ok(())
+    }
+
+    #[test]
+    fn conversations_record_validates_and_roundtrips() -> Result<()> {
+        let _serial = SERIAL.lock().unwrap();
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("conversations.db");
+        let opened = vault_open(
+            path.to_string_lossy().to_string(),
+            "conversation vault password".into(),
+            true,
+        )?;
+        vault_import_legacy(opened.token.clone(), "[]".into(), "[]".into())?;
+        let value = serde_json::json!([{
+            "id": "c-1",
+            "title": "检查 nginx",
+            "createdAt": 1000,
+            "updatedAt": 2000,
+            "messages": [
+                {"role": "user", "content": "检查状态"},
+                {"role": "assistant", "content": "运行正常", "command": "uptime", "reasoningContent": "检查负载"}
+            ]
+        }]);
+        vault_write(
+            opened.token.clone(),
+            "conversations".into(),
+            value.to_string(),
+        )?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&vault_read(
+                opened.token.clone(),
+                "conversations".into()
+            )?)?,
+            value
+        );
+        let bad = serde_json::json!([{
+            "id": "c-1", "title": "bad", "createdAt": 1000, "updatedAt": 900, "messages": []
+        }]);
+        assert!(vault_write(
+            opened.token.clone(),
+            "conversations".into(),
+            bad.to_string()
+        )
+        .is_err());
         vault_lock(opened.token)?;
         Ok(())
     }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'ai_assistant.dart';
+import 'ai_history.dart';
 import 'folder_icons.dart';
 import 'keyword_highlights.dart';
 import 'pinned_commands.dart';
@@ -35,6 +36,21 @@ Future<T> runWithSyncedSettings<T>({
 /// Aggregates device preferences that travel through the encrypted GitHub
 /// sync snapshot. Device-local security and session state stay out.
 class SyncedAiCodec {
+  static bool isDefaultProfileSet(AiProfileSet set) {
+    if (set.profiles.length != 1 || set.profiles.first.id != 'default') {
+      return false;
+    }
+    final settings = set.profiles.first.settings;
+    const defaults = AiSettings();
+    return settings.baseUrl == defaults.baseUrl &&
+        settings.model == defaults.model &&
+        settings.apiKey.isEmpty &&
+        settings.systemPrompt == defaults.systemPrompt &&
+        settings.contextLines == defaults.contextLines &&
+        settings.timeoutSeconds == defaults.timeoutSeconds &&
+        settings.permission == defaults.permission;
+  }
+
   static Map<String, Object?> encode(AiProfileSet set) => {
     'activeId': set.activeId,
     'profiles': set.profiles.map((profile) => profile.toJson()).toList(),
@@ -49,7 +65,8 @@ class SyncedAiCodec {
         .toList();
     if (profiles.isEmpty) return null;
     final requested = raw['activeId'];
-    final active = requested is String &&
+    final active =
+        requested is String &&
             profiles.any((profile) => profile.id == requested)
         ? requested
         : profiles.first.id;
@@ -95,43 +112,75 @@ class SyncedSettings {
     return null;
   }
 
+  static Map<String, dynamic> profilesOf(String? document) {
+    final profiles = <String, dynamic>{};
+    if (document == null || document.trim().isEmpty) return profiles;
+    try {
+      final value = jsonDecode(document);
+      if (value is Map) {
+        if (value['version'] == documentVersion && value['profiles'] is Map) {
+          profiles.addAll(Map<String, dynamic>.from(value['profiles'] as Map));
+        } else if (value['version'] == 1) {
+          profiles['app'] = Map<String, dynamic>.from(value);
+        }
+      }
+    } catch (_) {
+      // Replace corrupt storage with a clean document.
+    }
+    return profiles;
+  }
+
+  /// Updates multiple profiles atomically while preserving all other stored
+  /// profiles so older clients never lose data they do not understand.
+  static String upsertProfiles({
+    required String? document,
+    required Map<String, String> profiles,
+  }) {
+    final merged = profilesOf(document);
+    profiles.forEach((key, value) {
+      merged[key] = jsonDecode(value);
+    });
+    return jsonEncode({'version': documentVersion, 'profiles': merged});
+  }
+
   /// Updates one platform profile while preserving every other platform and
   /// the legacy shared profile record so old clients never lose their data.
   static String upsertPlatformSettings({
     required String? document,
     required String platform,
     required String settingsJson,
-  }) {
-    final profiles = <String, dynamic>{};
-    if (document != null && document.trim().isNotEmpty) {
-      try {
-        final value = jsonDecode(document);
-        if (value is Map) {
-          if (value['version'] == documentVersion &&
-              value['profiles'] is Map) {
-            profiles.addAll(Map<String, dynamic>.from(value['profiles'] as Map));
-          } else if (value['version'] == 1) {
-            profiles['app'] = Map<String, dynamic>.from(value);
-          }
-        }
-      } catch (_) {
-        // Replace corrupt storage with a clean document.
-      }
+  }) => upsertProfiles(document: document, profiles: {platform: settingsJson});
+
+  /// Shared cross-platform AI profiles travel as a standalone settings record
+  /// using the compatible envelope older clients already preserve.
+  static Future<Map<String, Object?>?> exportSharedAiProfile() async {
+    try {
+      final set = await const AiStore().loadProfiles();
+      return SyncedAiHistoryCodec.compatibleProfile(
+        'ai',
+        SyncedAiCodec.encode(set),
+      );
+    } catch (_) {
+      // A denied keychain read must not block syncing the remaining settings.
+      return null;
     }
-    profiles[platform] = jsonDecode(settingsJson);
-    return jsonEncode({
-      'version': documentVersion,
-      'profiles': profiles,
-    });
+  }
+
+  static AiProfileSet? decodeSharedAiProfile(Object? raw) {
+    if (raw is! Map) return null;
+    return SyncedAiCodec.decode(raw['ai']);
+  }
+
+  static Future<void> importSharedAiProfile(AiProfileSet set) async {
+    final current = await const AiStore().loadProfiles();
+    if (jsonEncode(SyncedAiCodec.encode(current)) ==
+        jsonEncode(SyncedAiCodec.encode(set))) {
+      return;
+    }
+    await const AiStore().saveProfiles(set);
   }
 
   static Future<String> export() async {
-    Map<String, Object?>? ai;
-    try {
-      ai = SyncedAiCodec.encode(await const AiStore().loadProfiles());
-    } catch (_) {
-      // A denied keychain read must not block syncing the remaining settings.
-    }
     return jsonEncode({
       'version': 1,
       'appearance': await terminalAppearance.exportSynced(),
@@ -140,7 +189,6 @@ class SyncedSettings {
       'highlights': await keywordHighlights.exportSynced(),
       'shortcuts': shortcutSettings.toJson(),
       'folderIcons': folderIcons.toJson(),
-      'ai': ?ai,
     });
   }
 

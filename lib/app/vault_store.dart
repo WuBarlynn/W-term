@@ -12,6 +12,8 @@ import 'snippet_store.dart';
 import 'sync_store.dart';
 import 'onboarding.dart';
 import 'proxy_store.dart';
+import 'ai_assistant.dart';
+import 'ai_history.dart';
 import 'synced_settings.dart';
 import 'window_bridge.dart';
 import '../src/rust/api/client.dart' show ServerIdentity;
@@ -81,7 +83,8 @@ class NativeVaultSession
         SyncedSettingsHost,
         FirstRunHost,
         ConnectionProxyStore,
-        ForwardRuleStore {
+        ForwardRuleStore,
+        AiHistoryStorage {
   final String _token;
   final QuickUnlock _quick;
   Future<String> Function()? _exportSettings;
@@ -107,30 +110,94 @@ class NativeVaultSession
     if (export == null) return;
     final exported = await export();
     final current = await native.vaultRead(token: _token, kind: 'settings');
-    final document = SyncedSettings.upsertPlatformSettings(
+    final documentProfiles = SyncedSettings.profilesOf(
+      current.trim().isEmpty || current.trim() == '[]' ? null : current,
+    );
+    final conversations = await readConversations();
+    AiProfileSet? aiSet;
+    try {
+      aiSet = await const AiStore().loadProfiles();
+    } catch (_) {
+      // A denied keychain read must not block syncing the remaining settings.
+    }
+    final includeAi =
+        aiSet != null &&
+        (documentProfiles.containsKey('ai') ||
+            !SyncedAiCodec.isDefaultProfileSet(aiSet));
+    final includeHistory =
+        conversations.isNotEmpty ||
+        SyncedAiHistoryCodec.hasProfiles(documentProfiles);
+    final profiles = <String, String>{
+      SyncedSettings.currentPlatformKey: exported,
+      if (includeAi)
+        'ai': jsonEncode(
+          SyncedAiHistoryCodec.compatibleProfile(
+            'ai',
+            SyncedAiCodec.encode(aiSet),
+          ),
+        ),
+      if (includeHistory)
+        for (final entry in SyncedAiHistoryCodec.encodeProfiles(
+          conversations,
+        ).entries)
+          entry.key: jsonEncode(entry.value),
+    };
+    final document = SyncedSettings.upsertProfiles(
       document: current.trim().isEmpty || current.trim() == '[]'
           ? null
           : current,
-      platform: SyncedSettings.currentPlatformKey,
-      settingsJson: exported,
+      profiles: profiles,
     );
-    await native.vaultWrite(
-      token: _token,
-      kind: 'settings',
-      json: document,
-    );
+    await native.vaultWrite(token: _token, kind: 'settings', json: document);
   }
 
   Future<void> _applySettings() async {
-    final import = _importSettings;
-    if (import == null) return;
     final document = await native.vaultRead(token: _token, kind: 'settings');
+    final import = _importSettings;
     final json = SyncedSettings.settingsForPlatform(
       document,
       SyncedSettings.currentPlatformKey,
     );
-    if (json == null || json.trim().isEmpty) return;
-    await import(json);
+    if (import != null && json != null && json.trim().isNotEmpty) {
+      await import(json);
+    }
+    final profiles = SyncedSettings.profilesOf(document);
+    if (profiles.containsKey('ai')) {
+      final shared = SyncedSettings.decodeSharedAiProfile(profiles['ai']);
+      if (shared != null) await SyncedSettings.importSharedAiProfile(shared);
+    }
+    if (SyncedAiHistoryCodec.hasProfiles(profiles)) {
+      final conversations = SyncedAiHistoryCodec.decodeProfiles(profiles);
+      final next = encodeAiConversations(conversations);
+      final current = await native.vaultRead(
+        token: _token,
+        kind: 'conversations',
+      );
+      if (current.trim() != next.trim()) {
+        await native.vaultWrite(
+          token: _token,
+          kind: 'conversations',
+          json: next,
+        );
+        aiHistoryRevision.value++;
+      }
+    }
+  }
+
+  @override
+  Future<List<AiConversation>> readConversations() async =>
+      decodeAiConversations(
+        await native.vaultRead(token: _token, kind: 'conversations'),
+      );
+
+  @override
+  Future<void> writeConversations(List<AiConversation> conversations) async {
+    final normalized = normalizeAiConversations(conversations);
+    await native.vaultWrite(
+      token: _token,
+      kind: 'conversations',
+      json: encodeAiConversations(normalized),
+    );
   }
 
   Future<T> _withSyncedSettings<T>(Future<T> Function() action) =>
@@ -411,9 +478,11 @@ class NativeVaultSession
         ),
       );
   @override
-  Future<String> adoptSyncKey(String mode, String secret) => _withSyncedSettings(
-    () => sync_native.syncAdoptKey(token: _token, mode: mode, secret: secret),
-  );
+  Future<String> adoptSyncKey(String mode, String secret) =>
+      _withSyncedSettings(
+        () =>
+            sync_native.syncAdoptKey(token: _token, mode: mode, secret: secret),
+      );
   @override
   Future<void> cancelSync() => sync_native.syncCancel(token: _token);
   @override

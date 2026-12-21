@@ -524,3 +524,64 @@ fn sync_settings_are_scoped_per_platform_record() {
         );
     }
 }
+
+#[test]
+fn sync_shared_ai_profiles_roundtrip_with_compatible_envelopes() {
+    let empty =
+        json!({"version": 1, "appearance": {}, "plugins": {}, "pinned": {}, "highlights": {}});
+    let mut profiles = serde_json::Map::new();
+    for platform in ["macos", "windows", "linux", "ios", "android", "app"] {
+        profiles.insert(platform.into(), empty.clone());
+    }
+    profiles.insert(
+        "ai".into(),
+        json!({
+            "version": 1, "appearance": {}, "plugins": {}, "pinned": {}, "highlights": {},
+            "ai": {"activeId": "default", "profiles": [{
+                "id": "default", "name": "默认环境",
+                "settings": {
+                    "baseUrl": "https://api.example.test/v1", "model": "shared",
+                    "apiKey": "sk-fixture", "systemPrompt": "test",
+                    "contextLines": 0, "timeoutSeconds": 60, "permission": "ask"
+                }
+            }]}
+        }),
+    );
+    for shard in 0..8 {
+        profiles.insert(
+            format!("ai-history-{shard}"),
+            json!({
+                "version": 1, "appearance": {}, "plugins": {}, "pinned": {}, "highlights": {},
+                "aiHistory": {"version": 1, "conversations": []}
+            }),
+        );
+    }
+    let document = json!({"version": 2, "profiles": profiles});
+    let (_dir, mut a, b, base) = pair();
+    put_record(&a, "settings", &document.to_string()).unwrap();
+    let local = capture(&a, &base, DEVICE_A).unwrap();
+    assert!(local
+        .records
+        .iter()
+        .any(|r| r.key.kind == Kind::Settings && r.key.id == "ai"));
+    assert!(local
+        .records
+        .iter()
+        .any(|r| r.key.kind == Kind::Settings && r.key.id == "ai-history-0"));
+    let plan = merge(&base, &local, &base).unwrap();
+    assert!(plan.is_resolved());
+    apply_merge(&mut a, &plan).unwrap();
+    let stored: Value = serde_json::from_str(&read_record(&a, "settings").unwrap()).unwrap();
+    assert_eq!(stored["version"], 2);
+    assert_eq!(
+        stored["profiles"]["ai"]["ai"]["profiles"][0]["settings"]["model"],
+        "shared"
+    );
+    assert_eq!(
+        stored["profiles"]["ai-history-7"]["aiHistory"]["version"],
+        1
+    );
+    let recaptured = capture(&a, plan.snapshot().unwrap(), DEVICE_A).unwrap();
+    assert!(recaptured == *plan.snapshot().unwrap());
+    let _ = b;
+}

@@ -15,8 +15,8 @@
 
 ## 已执行的自动化替代证据
 
-- Flutter 全量测试与 `flutter analyze`（当前 481 项通过）。
-- Rust 库测试（128 通过 / 20 忽略）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`。
+- Flutter 全量测试与 `flutter analyze`（当前 487 项通过）。
+- Rust 库测试（130 通过 / 20 忽略）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`。
 - `scripts/test-core.sh`：隔离回环 SSH/SFTP 夹具、Probe/代理/跳板/转发/SFTP/交互认证/终端正常 EOF 尾帧测试。
 - `scripts/test-vault-bridge.sh`：SQLCipher 保险库桥接。
 - 主分支与标签 GitHub Actions：macOS/iOS 模拟器构建、Windows Release + 安装器冒烟、Android APK 结构与固定签名指纹校验、Linux x64 / arm64 构建与包结构/ELF/版本字符串校验、发布附件校验与 `SHA256SUMS.txt`。

@@ -43,6 +43,7 @@ import '../features/system_monitor_panel.dart';
 import '../features/ai_assistant_dialog.dart';
 import '../features/background_terminal_panel.dart';
 import 'background_terminal.dart';
+import 'ai_history.dart';
 import '../features/snippets_dialog.dart';
 import '../features/command_history_dialog.dart';
 import '../features/host_editor.dart';
@@ -3761,6 +3762,7 @@ class _WorkspaceState extends State<Workspace>
     style: IconButton.styleFrom(
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
+      fixedSize: const Size(32, 32),
     ),
     icon: const Icon(Icons.star_outline, size: 18),
     onSelected: (id) {
@@ -4356,6 +4358,9 @@ class _WorkspaceState extends State<Workspace>
     ruleStore: hostStore is ForwardRuleStore
         ? hostStore as ForwardRuleStore
         : null,
+    historyStore: hostStore is AiHistoryStorage
+        ? hostStore as AiHistoryStorage
+        : null,
     broadcastScope: broadcastScope,
     broadcastSessions: {..._broadcastSessions},
     broadcastTabId: _broadcastTabId,
@@ -4474,24 +4479,6 @@ class _WorkspaceState extends State<Workspace>
     final panel = _sidePanelFor(tab.id);
     return [
       ListenableBuilder(
-        listenable: panel,
-        builder: (context, _) {
-          final open = panel.open && panel.panel == RightSidebarPanel.ai;
-          return IconButton(
-            key: const ValueKey('top-ai-button'),
-            tooltip: open ? '关闭 AI 助手' : 'AI 助手',
-            padding: EdgeInsets.zero,
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              Icons.auto_awesome,
-              size: 18,
-              color: open ? Theme.of(context).colorScheme.primary : null,
-            ),
-            onPressed: () => panel.toggle(RightSidebarPanel.ai),
-          );
-        },
-      ),
-      ListenableBuilder(
         listenable: backgroundTerminal,
         builder: (context, _) {
           final unread = backgroundTerminal.unreadFor(active.id);
@@ -4500,6 +4487,7 @@ class _WorkspaceState extends State<Workspace>
             tooltip: '后台终端${unread > 0 ? '（$unread）' : ''}',
             padding: EdgeInsets.zero,
             visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
             icon: Badge.count(
               count: unread,
               isLabelVisible: unread > 0,
@@ -4565,6 +4553,7 @@ class _WorkspaceState extends State<Workspace>
               tooltip: focusMode ? '退出聚焦模式' : '进入聚焦模式',
               padding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
               icon: Icon(
                 focusMode ? Icons.fullscreen_exit : Icons.fullscreen,
                 size: 19,
@@ -4575,15 +4564,14 @@ class _WorkspaceState extends State<Workspace>
               tooltip: '新建连接',
               padding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
               icon: const Icon(Icons.add, size: 19),
               onPressed: connecting ? null : connect,
             ),
-            if (Platform.isWindows) ...[
-              const DragToMoveArea(child: SizedBox(width: 24)),
+            if (Platform.isWindows)
               _WindowCaptionControls(
                 onClose: () => unawaited(_confirmWindowClose()),
               ),
-            ],
           ],
         ),
       );
@@ -5061,6 +5049,7 @@ class _TabView extends StatefulWidget {
   final List<_Session> sessions;
   final SnippetStore? snippets;
   final ForwardRuleStore? ruleStore;
+  final AiHistoryStorage? historyStore;
   final CommandHistory? history;
   final bool active;
   final BroadcastScope broadcastScope;
@@ -5088,6 +5077,7 @@ class _TabView extends StatefulWidget {
     required this.sessions,
     this.snippets,
     this.ruleStore,
+    this.historyStore,
     this.history,
     required this.active,
     required this.broadcastScope,
@@ -5349,6 +5339,7 @@ class _TabViewState extends State<_TabView> {
                   ? AiAssistantPanel(
                       session: active.terminal,
                       backgroundTerminal: backgroundTerminal,
+                      historyStore: widget.historyStore,
                       onOpenBackground: () => _showPanel(
                         RightSidebarPanel.background,
                         sessionId: active.id,

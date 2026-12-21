@@ -363,6 +363,12 @@ fn differences(c: &Conflict) -> Vec<String> {
         return vec!["文件夹树".into()];
     }
     if c.key.kind == Kind::Settings {
+        if c.key.id == "ai" {
+            return vec!["AI 配置".into()];
+        }
+        if c.key.id.starts_with("ai-history-") {
+            return vec!["对话内容".into()];
+        }
         return vec!["应用设置".into()];
     }
     let fields: &[(&str, &str)] = match c.key.kind {
@@ -402,7 +408,11 @@ pub(super) fn describe(r: &Review, plan: &MergePlan) -> SyncConflictReview {
             .map(|c| {
                 let platform_label = |value| {
                     let text = summary(&c.key.kind, value);
-                    if c.key.kind == Kind::Settings && c.key.id != "app" {
+                    if c.key.kind == Kind::Settings && c.key.id == "ai" {
+                        format!("共享 AI 配置\n{text}")
+                    } else if c.key.kind == Kind::Settings && c.key.id.starts_with("ai-history-") {
+                        format!("AI 对话历史\n{text}")
+                    } else if c.key.kind == Kind::Settings && c.key.id != "app" {
                         format!("平台：{}\n{text}", c.key.id)
                     } else {
                         text

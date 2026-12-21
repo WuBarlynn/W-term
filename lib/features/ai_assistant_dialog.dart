@@ -1,13 +1,22 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app/ai_assistant.dart';
+import '../app/ai_history.dart';
+import '../app/file_export.dart';
 import '../app/font_catalog.dart';
 import '../app/background_terminal.dart';
 import '../app/errors.dart';
 import '../app/terminal_session.dart';
+import '../app/temporary_directory.dart';
 
 class AiSettingsDialog extends StatefulWidget {
   final AiSettings settings;
@@ -129,7 +138,7 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('删除 AI 环境 ${profile.name}？'),
-        content: const Text('只删除本机保存的接口配置和 API Key。'),
+        content: const Text('删除后会从跨平台 AI 配置中移除（下次同步生效）。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -332,7 +341,7 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
               autocorrect: false,
               decoration: const InputDecoration(
                 labelText: 'API Key',
-                helperText: '保存在系统安全存储，本机使用，不进入同步快照',
+                helperText: '保存在系统安全存储，并在 GitHub 同步空间内端到端加密共享',
               ),
             ),
             const SizedBox(height: 12),
@@ -429,10 +438,12 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
 class AiAssistantDialog extends StatelessWidget {
   final TerminalSession session;
   final BackgroundTerminal? backgroundTerminal;
+  final AiHistoryStorage? historyStore;
   const AiAssistantDialog({
     super.key,
     required this.session,
     this.backgroundTerminal,
+    this.historyStore,
   });
 
   @override
@@ -444,6 +455,7 @@ class AiAssistantDialog extends StatelessWidget {
       child: AiAssistantPanel(
         session: session,
         backgroundTerminal: backgroundTerminal,
+        historyStore: historyStore,
       ),
     ),
     actions: [
@@ -458,12 +470,14 @@ class AiAssistantDialog extends StatelessWidget {
 class AiAssistantPanel extends StatefulWidget {
   final TerminalSession session;
   final BackgroundTerminal? backgroundTerminal;
+  final AiHistoryStorage? historyStore;
   final VoidCallback? onOpenBackground;
   final bool active;
   const AiAssistantPanel({
     super.key,
     required this.session,
     this.backgroundTerminal,
+    this.historyStore,
     this.onOpenBackground,
     this.active = true,
   });
@@ -477,8 +491,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   final scroll = ScrollController();
   late final FocusNode inputFocus;
   final messages = <_AiMessage>[];
+  final conversations = <AiConversation>[];
+  String? activeConversationId;
   AiSettings settings = const AiSettings();
   bool loading = true, busy = false, fullContext = true;
+  bool _historyReloadPending = false, _settingsReloadPending = false;
+  Future<void> _saveChain = Future<void>.value();
   String? error;
   AiRequestController? _request;
 
@@ -489,6 +507,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   void initState() {
     super.initState();
     inputFocus = FocusNode(onKeyEvent: _onInputKey);
+    aiHistoryRevision.addListener(_historyRevisionChanged);
+    aiConfigRevision.addListener(_configRevisionChanged);
     _load();
   }
 
@@ -508,19 +528,414 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   Future<void> _load() async {
     try {
       final saved = await const AiStore().load();
-      if (mounted) setState(() => settings = saved);
-    } finally {
+      var history = const <AiConversation>[];
+      try {
+        history = await widget.historyStore?.readConversations() ?? const [];
+      } catch (_) {
+        // A history read failure must not block the assistant.
+      }
+      if (!mounted) return;
+      setState(() {
+        settings = saved;
+        loading = false;
+        conversations
+          ..clear()
+          ..addAll(history);
+        if (history.isNotEmpty) {
+          activeConversationId = history.first.id;
+          messages
+            ..clear()
+            ..addAll(history.first.messages.map(_messageFromConversation));
+        }
+      });
+    } catch (_) {
       if (mounted) setState(() => loading = false);
+    }
+  }
+
+  void _historyRevisionChanged() {
+    if (busy) {
+      _historyReloadPending = true;
+      return;
+    }
+    unawaited(_reloadHistory());
+  }
+
+  void _configRevisionChanged() {
+    if (busy) {
+      _settingsReloadPending = true;
+      return;
+    }
+    unawaited(_reloadSettings());
+  }
+
+  Future<void> _reloadSettings() async {
+    try {
+      final saved = await const AiStore().load();
+      if (mounted && !busy) setState(() => settings = saved);
+    } catch (_) {
+      // Keep the currently loaded AI configuration.
+    }
+  }
+
+  Future<void> _reloadHistory() async {
+    final store = widget.historyStore;
+    if (store == null) return;
+    try {
+      final history = await store.readConversations();
+      if (!mounted || busy) return;
+      setState(() {
+        conversations
+          ..clear()
+          ..addAll(history);
+        final activeId = activeConversationId;
+        final active = activeId == null
+            ? null
+            : history.where((item) => item.id == activeId).firstOrNull;
+        if (active != null) {
+          messages
+            ..clear()
+            ..addAll(active.messages.map(_messageFromConversation));
+        } else if (activeId != null) {
+          activeConversationId = null;
+          messages.clear();
+        } else if (messages.isEmpty && history.isNotEmpty) {
+          activeConversationId = history.first.id;
+          messages
+            ..clear()
+            ..addAll(history.first.messages.map(_messageFromConversation));
+        }
+      });
+    } catch (_) {
+      // Keep the in-memory conversation if synced history cannot be read.
     }
   }
 
   @override
   void dispose() {
+    aiHistoryRevision.removeListener(_historyRevisionChanged);
+    aiConfigRevision.removeListener(_configRevisionChanged);
     _request?.cancel();
     input.dispose();
     inputFocus.dispose();
     scroll.dispose();
     super.dispose();
+  }
+
+  AiConversationMessage _messageToConversation(_AiMessage message) =>
+      AiConversationMessage(
+        role: message.role,
+        content: message.text,
+        command: message.command,
+        reasoningContent: message.reasoningContent,
+      );
+
+  _AiMessage _messageFromConversation(AiConversationMessage message) =>
+      _AiMessage(
+        message.role,
+        message.content,
+        message.command,
+        message.reasoningContent,
+      );
+
+  void _persistCurrentConversation() {
+    final now = DateTime.now();
+    final stored = <AiConversationMessage>[];
+    for (final message in messages) {
+      if (message.role == 'user') {
+        if (message.text.trim().isEmpty) continue;
+      } else if (message.role == 'assistant') {
+        if (message.text.trim().isEmpty && message.command == null) continue;
+      } else {
+        continue;
+      }
+      stored.add(_messageToConversation(message));
+    }
+    final existingIndex = activeConversationId == null
+        ? -1
+        : conversations.indexWhere((item) => item.id == activeConversationId);
+    if (stored.isEmpty) {
+      if (existingIndex >= 0) {
+        conversations.removeAt(existingIndex);
+        _replaceConversations(normalizeAiConversations(conversations));
+        _scheduleSave();
+      }
+      activeConversationId = null;
+      return;
+    }
+    final existing = existingIndex >= 0 ? conversations[existingIndex] : null;
+    final id =
+        existing?.id ??
+        activeConversationId ??
+        'c-${DateTime.now().microsecondsSinceEpoch}';
+    activeConversationId = id;
+    final firstUser = stored
+        .where((message) => message.role == 'user')
+        .firstOrNull;
+    final title =
+        existing?.title ??
+        aiConversationTitleFrom(firstUser?.content ?? stored.first.content);
+    if (existing != null) conversations.removeAt(existingIndex);
+    conversations.insert(
+      0,
+      AiConversation(
+        id: id,
+        title: title,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+        messages: List.unmodifiable(stored),
+      ),
+    );
+    _replaceConversations(normalizeAiConversations(conversations));
+    _scheduleSave();
+  }
+
+  void _replaceConversations(Iterable<AiConversation> next) {
+    conversations
+      ..clear()
+      ..addAll(next);
+  }
+
+  void _scheduleSave() {
+    final store = widget.historyStore;
+    if (store == null) return;
+    final snapshot = List<AiConversation>.unmodifiable(conversations);
+    _saveChain = _saveChain.then((_) async {
+      try {
+        await store.writeConversations(snapshot);
+      } catch (_) {
+        // Keep the in-memory history usable if persistence fails.
+      }
+    });
+  }
+
+  Future<void> _writeNow() async {
+    final store = widget.historyStore;
+    if (store == null) return;
+    try {
+      await store.writeConversations(
+        List<AiConversation>.unmodifiable(conversations),
+      );
+    } catch (_) {
+      // Keep the in-memory history usable if persistence fails.
+    }
+  }
+
+  void _newConversation() {
+    if (busy) return;
+    _persistCurrentConversation();
+    setState(() {
+      activeConversationId = null;
+      messages.clear();
+      error = null;
+      input.clear();
+    });
+  }
+
+  void _selectConversation(String id) {
+    if (busy) return;
+    final conversation = conversations
+        .where((item) => item.id == id)
+        .firstOrNull;
+    if (conversation == null) return;
+    setState(() {
+      activeConversationId = id;
+      messages
+        ..clear()
+        ..addAll(conversation.messages.map(_messageFromConversation));
+      error = null;
+    });
+    _scrollDown();
+  }
+
+  Future<void> _clearCurrentConversation() async {
+    if (busy) return;
+    final id = activeConversationId;
+    if (id == null) {
+      setState(messages.clear);
+      return;
+    }
+    conversations.removeWhere((item) => item.id == id);
+    _replaceConversations(normalizeAiConversations(conversations));
+    await _writeNow();
+    if (!mounted) return;
+    setState(() {
+      activeConversationId = null;
+      messages.clear();
+      error = null;
+    });
+  }
+
+  Future<List<AiConversation>> _deleteConversation(String id) async {
+    conversations.removeWhere((item) => item.id == id);
+    _replaceConversations(normalizeAiConversations(conversations));
+    await _writeNow();
+    if (!mounted) return List.unmodifiable(conversations);
+    setState(() {
+      if (activeConversationId == id) {
+        activeConversationId = null;
+        messages.clear();
+        error = null;
+      }
+    });
+    return List.unmodifiable(conversations);
+  }
+
+  Future<void> _openHistoryDialog() async {
+    if (loading) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _AiHistoryDialog(
+        conversations: List.unmodifiable(conversations),
+        activeId: activeConversationId,
+        busy: busy,
+        onSelect: _selectConversation,
+        onDelete: _deleteConversation,
+        onImport: _importHistory,
+        onExport: _exportHistory,
+      ),
+    );
+  }
+
+  Future<void> _exportHistory() async {
+    if (conversations.isEmpty) {
+      _showMessage('暂无历史对话');
+      return;
+    }
+    final content = encodeAiHistoryExport(conversations);
+    final date = DateTime.now().toIso8601String().substring(0, 10);
+    final name = 'wterm-ai-history-$date.json';
+    Directory? staging;
+    var keepForShare = false;
+    try {
+      if (usesFileShareSheet) {
+        staging = await createAppTemporaryDirectory('wterm-ai-history-');
+        final path = '${staging.path}/$name';
+        await File(path).writeAsString(content, encoding: utf8);
+        if (!mounted) return;
+        final box = context.findRenderObject() as RenderBox?;
+        final result = await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(path)],
+            sharePositionOrigin: box == null
+                ? null
+                : box.localToGlobal(Offset.zero) & box.size,
+          ),
+        );
+        keepForShare = result.status == ShareResultStatus.success;
+        _showMessage(
+          result.status == ShareResultStatus.dismissed
+              ? '已取消导出'
+              : '已导出 ${conversations.length} 个对话',
+        );
+      } else {
+        final target = await getSaveLocation(suggestedName: name);
+        if (target == null) return;
+        await File(target.path).writeAsString(content, encoding: utf8);
+        _showMessage('已导出 ${conversations.length} 个对话');
+      }
+    } catch (e) {
+      _showMessage('导出失败：${userFacingError(e)}');
+    } finally {
+      if (staging != null) {
+        if (keepForShare) {
+          scheduleSharedFileCleanup(staging);
+        } else {
+          try {
+            await staging.delete(recursive: true);
+          } on FileSystemException {
+            // The OS may have already removed temporary files.
+          }
+        }
+      }
+    }
+  }
+
+  Future<List<AiConversation>?> _importHistory() async {
+    final source = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'AI 对话 JSON', extensions: ['json']),
+      ],
+    );
+    if (source == null || !mounted) return null;
+    try {
+      if (await source.length() > 4 * 1024 * 1024) {
+        _showMessage('导入文件不能超过 4 MiB');
+        return null;
+      }
+      final imported = decodeAiHistoryExport(
+        utf8.decode(await source.readAsBytes()),
+      );
+      final merged = mergeAiConversations(conversations, imported);
+      _replaceConversations(merged);
+      if (activeConversationId != null) {
+        final active = merged
+            .where((item) => item.id == activeConversationId)
+            .firstOrNull;
+        if (active != null) {
+          messages
+            ..clear()
+            ..addAll(active.messages.map(_messageFromConversation));
+        }
+      }
+      await _writeNow();
+      _showMessage('已导入 ${imported.length} 个对话');
+      if (!mounted) return null;
+      setState(() {});
+      return List.unmodifiable(conversations);
+    } catch (e) {
+      _showMessage('导入失败：${userFacingError(e)}');
+      return null;
+    }
+  }
+
+  void _showMessage(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _openMarkdownLink(String? href) async {
+    final uri = href == null ? null : Uri.tryParse(href);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  Widget _messageBody(BuildContext context, _AiMessage message) {
+    if (message.role == 'user') {
+      return SelectableText(message.text, style: const TextStyle(fontSize: 12));
+    }
+    final theme = Theme.of(context);
+    final style = MarkdownStyleSheet.fromTheme(theme).copyWith(
+      p: const TextStyle(fontSize: 12, height: 1.45),
+      code: TextStyle(
+        fontFamily: 'monospace',
+        fontFamilyFallback: monoFontFallback,
+        fontSize: 11.5,
+        backgroundColor: theme.colorScheme.surfaceContainerLow,
+      ),
+      codeblockDecoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      codeblockPadding: const EdgeInsets.all(8),
+      blockSpacing: 8,
+      listIndent: 16,
+      h1: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      h2: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+      h3: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+      blockquoteDecoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(color: theme.colorScheme.primary, width: 3),
+        ),
+      ),
+    );
+    return MarkdownBody(
+      data: message.text,
+      selectable: true,
+      styleSheet: style,
+      onTapLink: (_, href, _) => _openMarkdownLink(href),
+    );
   }
 
   String _context() {
@@ -612,6 +1027,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         ..add(bubble);
       input.clear();
     });
+    _persistCurrentConversation();
     _scrollDown();
     try {
       final reply = await AiService(settings: settings, history: history)
@@ -641,6 +1057,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         bubble.command = reply.command;
         bubble.reasoningContent = reply.reasoningContent;
       });
+      _persistCurrentConversation();
     } on AiRequestCancelled {
       if (mounted) {
         setState(() {
@@ -650,6 +1067,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
               : '${bubble.text}\n\n$note';
           error = null;
         });
+        _persistCurrentConversation();
       }
     } catch (e) {
       if (mounted) {
@@ -657,10 +1075,19 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           error = userFacingError(e);
           if (bubble.text.trim().isEmpty) messages.remove(bubble);
         });
+        _persistCurrentConversation();
       }
     } finally {
       if (identical(_request, request)) _request = null;
       if (mounted) setState(() => busy = false);
+      if (mounted && _settingsReloadPending) {
+        _settingsReloadPending = false;
+        unawaited(_reloadSettings());
+      }
+      if (mounted && _historyReloadPending) {
+        _historyReloadPending = false;
+        unawaited(_reloadHistory());
+      }
       _scrollDown();
     }
   }
@@ -811,6 +1238,20 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                   ),
                 ),
                 IconButton(
+                  key: const ValueKey('ai-new-chat'),
+                  tooltip: '新对话',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: busy ? null : _newConversation,
+                  icon: const Icon(Icons.add_comment_outlined, size: 17),
+                ),
+                IconButton(
+                  key: const ValueKey('ai-history-button'),
+                  tooltip: '历史对话',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: loading ? null : _openHistoryDialog,
+                  icon: const Icon(Icons.history_rounded, size: 17),
+                ),
+                IconButton(
                   tooltip: 'AI 设置',
                   visualDensity: VisualDensity.compact,
                   onPressed: busy ? null : _settings,
@@ -831,26 +1272,58 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                     color: fullContext ? colors.primary : null,
                   ),
                 ),
-                IconButton(
-                  tooltip: '预览发送上下文',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: busy ? null : _previewContext,
-                  icon: const Icon(Icons.visibility_outlined, size: 17),
-                ),
-                if (widget.onOpenBackground != null)
-                  IconButton(
-                    tooltip: '打开后台终端',
+                PopupMenuButton<String>(
+                  key: const ValueKey('ai-more-menu'),
+                  tooltip: '更多操作',
+                  padding: EdgeInsets.zero,
+                  iconSize: 17,
+                  style: IconButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    onPressed: widget.onOpenBackground,
-                    icon: const Icon(Icons.terminal_rounded, size: 17),
+                    padding: EdgeInsets.zero,
                   ),
-                IconButton(
-                  tooltip: '清空对话',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: busy || messages.isEmpty
-                      ? null
-                      : () => setState(messages.clear),
-                  icon: const Icon(Icons.delete_sweep_outlined, size: 17),
+                  onSelected: (value) {
+                    if (value == 'preview') {
+                      unawaited(_previewContext());
+                    } else if (value == 'background') {
+                      widget.onOpenBackground?.call();
+                    } else if (value == 'delete') {
+                      unawaited(_clearCurrentConversation());
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
+                      value: 'preview',
+                      child: Row(
+                        children: [
+                          Icon(Icons.visibility_outlined, size: 16),
+                          SizedBox(width: 8),
+                          Text('预览发送上下文'),
+                        ],
+                      ),
+                    ),
+                    if (widget.onOpenBackground != null)
+                      const PopupMenuItem(
+                        value: 'background',
+                        child: Row(
+                          children: [
+                            Icon(Icons.terminal_rounded, size: 16),
+                            SizedBox(width: 8),
+                            Text('打开后台终端'),
+                          ],
+                        ),
+                      ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      enabled: !busy && messages.isNotEmpty,
+                      child: const Row(
+                        children: [
+                          Icon(Icons.delete_sweep_outlined, size: 16),
+                          SizedBox(width: 8),
+                          Text('清空当前对话'),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -890,18 +1363,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                                   : colors.surfaceContainerHighest,
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: SelectableText(
-                              message.text,
-                              style: TextStyle(
-                                fontFamily: message.role == 'output'
-                                    ? 'monospace'
-                                    : null,
-                                fontFamilyFallback: message.role == 'output'
-                                    ? monoFontFallback
-                                    : null,
-                                fontSize: 12,
-                              ),
-                            ),
+                            child: _messageBody(context, message),
                           ),
                         ),
                         if (message.command != null)
@@ -1032,8 +1494,184 @@ class _AiMessage {
   String text;
   String? command;
   String? reasoningContent;
-  _AiMessage(this.role, this.text, [this.command]);
+  _AiMessage(this.role, this.text, [this.command, this.reasoningContent]);
   factory _AiMessage.user(String text) => _AiMessage('user', text);
   factory _AiMessage.assistant(String text, String? command) =>
       _AiMessage('assistant', text, command);
+}
+
+class _AiHistoryDialog extends StatefulWidget {
+  final List<AiConversation> conversations;
+  final String? activeId;
+  final bool busy;
+  final ValueChanged<String> onSelect;
+  final Future<List<AiConversation>> Function(String id) onDelete;
+  final Future<List<AiConversation>?> Function() onImport;
+  final Future<void> Function() onExport;
+  const _AiHistoryDialog({
+    required this.conversations,
+    required this.activeId,
+    required this.busy,
+    required this.onSelect,
+    required this.onDelete,
+    required this.onImport,
+    required this.onExport,
+  });
+
+  @override
+  State<_AiHistoryDialog> createState() => _AiHistoryDialogState();
+}
+
+class _AiHistoryDialogState extends State<_AiHistoryDialog> {
+  late List<AiConversation> items = List.of(widget.conversations);
+  bool working = false;
+
+  String _timeText(DateTime value) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final now = DateTime.now();
+    if (now.year == value.year &&
+        now.month == value.month &&
+        now.day == value.day) {
+      return '${two(value.hour)}:${two(value.minute)}';
+    }
+    return '${two(value.month)}-${two(value.day)} ${two(value.hour)}:${two(value.minute)}';
+  }
+
+  Future<void> _delete(AiConversation conversation) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('删除对话“${conversation.title}”？'),
+        content: const Text('删除后会在下次 GitHub 同步时从其他设备移除。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => working = true);
+    try {
+      final updated = await widget.onDelete(conversation.id);
+      if (mounted) setState(() => items = List.of(updated));
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Future<void> _import() async {
+    setState(() => working = true);
+    try {
+      final updated = await widget.onImport();
+      if (updated != null && mounted) setState(() => items = List.of(updated));
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Future<void> _export() async {
+    setState(() => working = true);
+    try {
+      await widget.onExport();
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Row(
+        children: [
+          const Icon(Icons.history_rounded, size: 20),
+          const SizedBox(width: 8),
+          const Expanded(child: Text('历史对话')),
+          Text(
+            '${items.length} 个',
+            style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: (MediaQuery.sizeOf(context).width - 48).clamp(260, 520),
+        height: 400,
+        child: items.isEmpty
+            ? Center(
+                child: Text(
+                  '暂无历史对话',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              )
+            : ListView.separated(
+                itemCount: items.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  final active = item.id == widget.activeId;
+                  return ListTile(
+                    key: ValueKey('ai-history-${item.id}'),
+                    dense: true,
+                    selected: active,
+                    leading: Icon(
+                      active
+                          ? Icons.chat_bubble_rounded
+                          : Icons.chat_bubble_outline,
+                      size: 18,
+                    ),
+                    title: Text(
+                      item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                    subtitle: Text(
+                      '${item.messages.length} 条消息 · ${_timeText(item.updatedAt)}',
+                      style: const TextStyle(fontSize: 10.5),
+                    ),
+                    onTap: widget.busy || working
+                        ? null
+                        : () {
+                            widget.onSelect(item.id);
+                            Navigator.pop(context);
+                          },
+                    trailing: IconButton(
+                      tooltip: '删除对话',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: widget.busy || working
+                          ? null
+                          : () => _delete(item),
+                      icon: const Icon(Icons.delete_outline, size: 17),
+                    ),
+                  );
+                },
+              ),
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed: working ? null : _export,
+          icon: const Icon(Icons.save_alt, size: 16),
+          label: const Text('导出'),
+        ),
+        TextButton.icon(
+          onPressed: working ? null : _import,
+          icon: const Icon(Icons.file_open_outlined, size: 16),
+          label: const Text('导入'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
 }
