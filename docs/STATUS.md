@@ -8,7 +8,8 @@
 - 面板接入：文件面板保留原能力（收起即完全隐藏侧栏）；系统监控改为 `SystemMonitorPanel` 卡片（CPU/内存/负载/磁盘/SSH 延迟曲线、网卡流量、Top 进程复制/结束 PID、Docker 容器状态/CPU/内存与确认后重启/停止，5 秒刷新）；tmux 对话框支持嵌入式面板；AI 助手重构为 `AiAssistantPanel`；新增 `BackgroundTerminal` / `BackgroundTerminalPanel` 后台终端（独立 SSH 通道，不占标签页，顶部终端按钮打开查看/手动输入/清空）。
 - AI：`AiProviderPreset` 新增 OpenAI / DeepSeek / 通义千问 / Moonshot / 智谱 / Gemini（OpenAI 兼容）/ SiliconFlow / OpenRouter / Ollama 预设；默认读取全部终端内容（可切换最近行数），发送前脱敏预览；新增 `isHighRiskCommand` / `aiCommandNeedsApproval`，高危命令在所有权限模式下强制弹出审批；AI 命令可在当前终端执行或在后台终端执行并显示结果。
 - 标签与顶部按钮：`_tabTitle` 使用主机名称（自定义名优先），分屏显示“聚合窗口 · N 台主机”；顶部会话栏新增 AI 助手与后台终端按钮。
-- 验证：Flutter 全量 **473 项**测试与 `flutter analyze` 通过（新增 `right_sidebar_test.dart`、`background_terminal_test.dart`、`ai_assistant_panel_test.dart`、监控解析、AI 审批/上下文/预设与终端按钮路由测试）；Rust 核心未改动。
+- 验证：Flutter 全量 **473 项**测试与 `flutter analyze` 通过（新增 `right_sidebar_test.dart`、`background_terminal_test.dart`、`ai_assistant_panel_test.dart`、监控解析、AI 审批/上下文/预设与终端按钮路由测试）；Rust 核心未改动，CI 的 Rust 测试/fmt/clippy 通过。
+- 发布：[v1.1.56](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.56) 完成。主分支 CI [50713085372](https://github.com/WuBarlynn/W-term/actions/runs/50713085372) 全绿；标签工作流 [50715724073](https://github.com/WuBarlynn/W-term/actions/runs/50715724073) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功。Release 共 9 个附件（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64/arm64 tar.gz 与 `SHA256SUMS.txt`）；下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，`scripts/verify-release-artifacts.sh 1.1.56 189` 通过，IPA 版本 1.1.56 (189)，APK 含 classes.dex 与三 ABI `libwterm_core.so`，Linux 两架构版本字符串核对通过。
 
 ## 1.1.55 同步浮窗贴紧与后台同步（2026-12-20）
 

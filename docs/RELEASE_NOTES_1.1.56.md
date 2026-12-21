@@ -20,7 +20,7 @@ W Term 1.1.56（构建 189）提供 macOS Apple Silicon / Intel、iOS/iPadOS、W
 ## 验证
 
 - Flutter 全量 473 项测试与 `flutter analyze` 通过（新增右侧栏状态/布局、Top 进程与 Docker 解析、AI 服务商预设与高危审批、全终端上下文、后台终端记录与面板、终端按钮路由等测试）；Rust 核心本轮未改动。
-- 主分支 CI 与标签工作流通过后发布，Release 附件包含 macOS arm64 / Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 / arm64 tar.gz 与 `SHA256SUMS.txt`，重新下载校验 SHA-256、IPA/APK 版本与 APK 签名指纹。
+- 主分支 CI `50713085372` 与标签工作流 `50715724073` 全部成功（validate、Windows、Android、Linux x64/arm64、apple-release、publish）；Release 附件共 9 项：macOS arm64 / Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 / arm64 tar.gz 与 `SHA256SUMS.txt`，重新下载后 SHA-256 全部通过，IPA 版本 1.1.56 (189)，APK 含 classes.dex 与三 ABI Rust 核心库。
 
 ## 尚未完成的验收
 
