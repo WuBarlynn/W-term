@@ -11,8 +11,8 @@
 - AI 历史 UI：`AiAssistantPanel` 启动时加载历史并恢复最近会话；发送/回复完成/取消/报错/删除后持久化（流式不逐字写库）；新增 `ai-new-chat`、`ai-history-button` 与“更多操作”菜单（预览上下文、打开后台终端、清空当前对话）；历史对话框支持选择、删除、导出、导入；导出在桌面保存 JSON、移动端系统分享，导入按 ID 合并且保留较新版本。
 - AI 历史同步与性能：`NativeVaultSession._captureSettings` 将会话按稳定哈希分片为 `ai-history-0..7` 兼容 profile 与平台/共享 AI 记录一起写入设置文档；`_applySettings` 合并结果写回 `conversations` 并递增 `aiHistoryRevision` 通知面板刷新；空历史/默认配置在新设备不写入共享记录。历史总量约 2 MiB、最多 80 会话、每会话 200 消息，字段按 Rust 校验字节上限安全截断。同步协议仍使用单个 AES-GCM 加密快照包（按记录三方合并、未变化跳过发布），以保留原子性、版本恢复和旧客户端兼容；分片与上限控制避免单条巨大记录和整包冲突。
 - Rust 同步审阅：`review.rs` 将 `settings/ai` 标为“共享 AI 配置”、`ai-history-*` 标为“AI 对话历史”；新增共享 AI/历史 profile 兼容快照 capture/merge/apply 测试。
-- 验证：Flutter 全量 **487 项**测试与 `flutter analyze` 通过（新增 `ai_history_test.dart` 6 项与 AI 面板 Markdown/历史交互测试）；Rust 库测试 **130 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
-- 发布：[v1.1.58](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.58) CI 与 9 项附件校验结果待记录。
+- 验证：Flutter 全量 **487 项**测试与 `flutter analyze` 通过（新增 `ai_history_test.dart` 6 项与 AI 面板 Markdown/历史交互测试）；Rust 库测试 **130 通过 / 20 忽略**，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过；CI 的 Rust 测试/fmt/clippy 与测试通过。
+- 发布：[v1.1.58](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.58) 完成。主分支 CI [50739924055](https://github.com/WuBarlynn/W-term/actions/runs/50739924055) 全绿；标签工作流 [50743444205](https://github.com/WuBarlynn/W-term/actions/runs/50743444205) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功。Release 共 9 个附件（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64/arm64 tar.gz 与 `SHA256SUMS.txt`）；下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，`scripts/verify-release-artifacts.sh 1.1.58 191` 通过，IPA 版本 1.1.58 (191)，APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`（CI `apksigner` 固定签名校验通过），Linux 两架构 bundle/ELF/版本字符串核对通过。
 
 ## 1.1.57 AI 推理回传、tmux/后台终端与监控交互修复（2026-12-21）
 
