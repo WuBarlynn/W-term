@@ -7,8 +7,8 @@
 - 原因：`checkForUpdate` 直接请求未认证的 `https://api.github.com/repos/WuBarlynn/W-term/releases/latest`，GitHub 对匿名 API 按 IP 限制 60 次/小时；共享出口 IP 或频繁重启应用会触发 403，原实现直接报“GitHub 更新服务返回 403”。
 - 修复：`update_checker.dart` 在 API 非 200 或网络错误时回退到 `https://github.com/WuBarlynn/W-term/releases.atom` 解析最新版本/发布说明，再请求 `releases/expanded_assets/<tag>` HTML 解析各平台附件并生成 `UpdateAsset`；API 返回 403/429 后本次运行内暂停 API 30 分钟直接走回退；API 200 且版本不新时直接返回最新，不额外请求回退通道；附件页失败时仍返回版本信息并允许打开发布页。
 - 解析器：新增 `parseUpdateReleaseAtom`、`parseReleaseAssetsHtml`、HTML 实体解码与纯文本转换；所有平台（macOS/Windows/Linux/Android）共用检查逻辑，下载仍走 GitHub Release 重定向、SHA256SUMS 校验与原有安装流程。
-- 验证：Flutter 全量 **489 项**测试与 `flutter analyze` 通过（新增 Atom/附件 HTML 解析、本地 HTTP 模拟 API 403 回退成功、第二次检查跳过 API 的测试）；Rust 本轮未改动。
-- 发布：[v1.1.59](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.59) CI 与 9 项附件校验结果待记录。
+- 验证：Flutter 全量 **489 项**测试与 `flutter analyze` 通过（新增 Atom/附件 HTML 解析、本地 HTTP 模拟 API 403 回退成功、第二次检查跳过 API 的测试）；Rust 本轮未改动，CI 的 Rust 测试/fmt/clippy 通过。
+- 发布：[v1.1.59](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.59) 完成。主分支 CI [50763975010](https://github.com/WuBarlynn/W-term/actions/runs/50763975010) 全绿；标签工作流 [50768398167](https://github.com/WuBarlynn/W-term/actions/runs/50768398167) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功。Release 共 9 个附件（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64/arm64 tar.gz 与 `SHA256SUMS.txt`）；下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，`scripts/verify-release-artifacts.sh 1.1.59 192` 通过，IPA 版本 1.1.59 (192)，APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`（CI `apksigner` 固定签名校验通过），Linux 两架构 bundle/ELF/版本字符串核对通过。
 
 ## 1.1.58 顶部栏空白、AI Markdown、共享配置与 SQLCipher 对话历史同步（2026-12-21）
 
