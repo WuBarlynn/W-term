@@ -28,21 +28,28 @@ class BackgroundCommandEntry {
 class BackgroundTerminal extends ChangeNotifier {
   final Future<String> Function(String connectionId, String command) executor;
   final Map<String, List<BackgroundCommandEntry>> _entries = {};
+  final Map<String, int> _unread = {};
   int _sequence = 0;
 
   BackgroundTerminal({
     Future<String> Function(String connectionId, String command)? executor,
   }) : executor = executor ?? _nativeExecutor;
 
-  static Future<String> _nativeExecutor(
-    String connectionId,
-    String command,
-  ) => native.runCommand(connectionId: connectionId, command: command);
+  static Future<String> _nativeExecutor(String connectionId, String command) =>
+      native.runCommand(connectionId: connectionId, command: command);
 
   List<BackgroundCommandEntry> entriesFor(String connectionId) =>
       List.unmodifiable(_entries[connectionId] ?? const []);
 
   int countFor(String connectionId) => _entries[connectionId]?.length ?? 0;
+
+  int unreadFor(String connectionId) => _unread[connectionId] ?? 0;
+
+  void markSeen(String connectionId) {
+    if ((_unread[connectionId] ?? 0) == 0) return;
+    _unread[connectionId] = 0;
+    notifyListeners();
+  }
 
   Future<String> run(
     String connectionId,
@@ -59,6 +66,7 @@ class BackgroundTerminal extends ChangeNotifier {
     final list = _entries.putIfAbsent(connectionId, () => []);
     list.add(entry);
     if (list.length > 100) list.removeRange(0, list.length - 100);
+    _unread[connectionId] = (_unread[connectionId] ?? 0) + 1;
     notifyListeners();
     try {
       final output = await executor(connectionId, command);
@@ -80,6 +88,7 @@ class BackgroundTerminal extends ChangeNotifier {
     final list = _entries[connectionId];
     if (list == null || list.isEmpty) return;
     list.clear();
+    _unread[connectionId] = 0;
     notifyListeners();
   }
 }

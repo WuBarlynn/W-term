@@ -6,11 +6,34 @@ import 'package:flutter/material.dart';
 import '../app/errors.dart';
 import '../src/rust/api/client.dart' as native;
 
+List<(String, int, bool)> parseTmuxSessions(String output) {
+  final result = <(String, int, bool)>[];
+  for (final raw in const LineSplitter().convert(output)) {
+    final line = raw.trim();
+    if (line.isEmpty) continue;
+    final parts = line.contains('\t')
+        ? line.split('\t')
+        : line.contains('|')
+        ? line.split('|')
+        : line.split(r'\t');
+    if (parts.length < 3) continue;
+    final name = parts[0].trim();
+    if (name.isEmpty) continue;
+    result.add((
+      name,
+      int.tryParse(parts[1].trim()) ?? 0,
+      parts[2].trim() == '1',
+    ));
+  }
+  return result;
+}
+
 class TmuxDialog extends StatefulWidget {
   final String connectionId, title;
   final bool embedded;
   final bool active;
   final VoidCallback? onAttached;
+  final Future<String> Function(String connectionId, String command)? executor;
   const TmuxDialog({
     super.key,
     required this.connectionId,
@@ -18,6 +41,7 @@ class TmuxDialog extends StatefulWidget {
     this.embedded = false,
     this.active = true,
     this.onAttached,
+    this.executor,
   });
   @override
   State<TmuxDialog> createState() => _TmuxDialogState();
@@ -25,10 +49,14 @@ class TmuxDialog extends StatefulWidget {
 
 class _TmuxDialogState extends State<TmuxDialog> {
   static const _list =
-      'tmux list-sessions -F "#{session_name}\\t#{session_windows}\\t#{session_attached}" 2>&1';
+      'tmux list-sessions -F "#{session_name}\t#{session_windows}\t#{session_attached}" 2>&1';
+  static final _noServer = RegExp(
+    r'no server running|no sessions|no current session|failed to connect to server',
+    caseSensitive: false,
+  );
   List<(String, int, bool)> sessions = [];
   final selected = <String>{};
-  bool loading = true;
+  bool loading = true, _loaded = false, _busy = false;
   String? error;
   Timer? refreshTimer;
 
@@ -37,7 +65,7 @@ class _TmuxDialogState extends State<TmuxDialog> {
     super.initState();
     if (widget.active) load();
     refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (widget.active && !loading && mounted) load();
+      if (widget.active && !_busy && mounted) load(silent: true);
     });
   }
 
@@ -47,9 +75,16 @@ class _TmuxDialogState extends State<TmuxDialog> {
     if (oldWidget.connectionId != widget.connectionId) {
       sessions = [];
       selected.clear();
-      load();
-    } else if (!oldWidget.active && widget.active && sessions.isEmpty) {
-      load();
+      _loaded = false;
+      loading = true;
+      error = null;
+      if (widget.active) {
+        load();
+      } else if (mounted) {
+        setState(() {});
+      }
+    } else if (!oldWidget.active && widget.active) {
+      load(silent: sessions.isNotEmpty);
     }
   }
 
@@ -59,51 +94,79 @@ class _TmuxDialogState extends State<TmuxDialog> {
     super.dispose();
   }
 
-  Future<void> load() async {
-    setState(() {
-      loading = true;
-      error = null;
-    });
+  Future<String> _runCommand(String command) {
+    final executor = widget.executor;
+    if (executor != null) return executor(widget.connectionId, command);
+    return native.runCommand(
+      connectionId: widget.connectionId,
+      command: command,
+    );
+  }
+
+  Future<void> load({bool silent = false}) async {
+    if (_busy) return;
+    _busy = true;
+    if (!silent && !_loaded && mounted) {
+      setState(() {
+        loading = true;
+        error = null;
+      });
+    }
     try {
-      final output = await native.runCommand(
-        connectionId: widget.connectionId,
-        command: _list,
-      );
-      final parsed = <(String, int, bool)>[];
-      for (final line in const LineSplitter().convert(output)) {
-        final parts = line.split('\t');
-        if (parts.length < 3) continue;
-        parsed.add((
-          parts[0],
-          int.tryParse(parts[1]) ?? 0,
-          parts[2].trim() == '1',
-        ));
-      }
+      final output = await _runCommand(_list);
+      final parsed = parseTmuxSessions(output);
       if (!mounted) return;
+      final trimmed = output.trim();
       setState(() {
         sessions = parsed;
+        _loaded = true;
+        loading = false;
         selected.retainWhere(
           (name) => parsed.any((session) => session.$1 == name),
         );
-        if (parsed.isEmpty && output.trim().isNotEmpty) error = output.trim();
+        error =
+            parsed.isEmpty && trimmed.isNotEmpty && !_noServer.hasMatch(trimmed)
+            ? trimmed
+            : null;
       });
     } catch (e) {
-      if (mounted) setState(() => error = userFacingError(e));
+      if (mounted) {
+        setState(() {
+          loading = false;
+          _loaded = true;
+          error = userFacingError(e);
+        });
+      }
     } finally {
-      if (mounted) setState(() => loading = false);
+      _busy = false;
+      if (mounted && loading) setState(() => loading = false);
     }
+  }
+
+  bool _looksLikeError(String output) {
+    final lower = output.toLowerCase();
+    return lower.contains('command not found') ||
+        lower.contains('duplicate session') ||
+        lower.contains("can't find") ||
+        lower.contains('no such session') ||
+        lower.contains('no server running') ||
+        lower.contains('invalid') ||
+        lower.contains('usage:') ||
+        lower.contains('tmux:');
   }
 
   Future<void> _run(String command, String success) async {
     try {
-      await native.runCommand(
-        connectionId: widget.connectionId,
-        command: command,
-      );
+      final output = (await _runCommand(command)).trim();
       if (!mounted) return;
+      if (_looksLikeError(output)) {
+        setState(() => error = output);
+        await load(silent: true);
+        return;
+      }
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(success)));
-      await load();
+      await load(silent: true);
     } catch (e) {
       if (mounted) setState(() => error = userFacingError(e));
     }
@@ -236,10 +299,7 @@ class _TmuxDialogState extends State<TmuxDialog> {
     setState(() => loading = true);
     try {
       for (final name in names) {
-        await native.runCommand(
-          connectionId: widget.connectionId,
-          command: "tmux kill-session -t '$name'",
-        );
+        await _runCommand("tmux kill-session -t '$name'");
       }
       selected.clear();
       if (mounted) {
@@ -247,7 +307,7 @@ class _TmuxDialogState extends State<TmuxDialog> {
           SnackBar(content: Text('已结束 ${names.length} 个 tmux 会话')),
         );
       }
-      await load();
+      await load(silent: true);
     } catch (e) {
       if (mounted) setState(() => error = userFacingError(e));
     } finally {
@@ -259,7 +319,7 @@ class _TmuxDialogState extends State<TmuxDialog> {
     children: [
       Row(
         children: [
-          const Text('每 5 秒自动刷新 · 勾选后可批量结束', style: TextStyle(fontSize: 12)),
+          const Text('每 5 秒刷新', style: TextStyle(fontSize: 12)),
           if (selected.isNotEmpty)
             TextButton(
               onPressed: loading ? null : killSelected,
@@ -268,11 +328,11 @@ class _TmuxDialogState extends State<TmuxDialog> {
           const Spacer(),
           IconButton(
             tooltip: '刷新',
-            onPressed: loading ? null : load,
+            onPressed: loading || _busy ? null : () => load(silent: true),
             icon: const Icon(Icons.refresh),
           ),
           FilledButton.icon(
-            onPressed: loading ? null : create,
+            onPressed: loading || _busy ? null : create,
             icon: const Icon(Icons.add, size: 16),
             label: const Text('新建'),
           ),

@@ -129,9 +129,10 @@ class RightSidebar extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: IndexedStack(index: index, children: [
-              for (final item in items) item.child,
-            ]),
+            child: IndexedStack(
+              index: index,
+              children: [for (final item in items) item.child],
+            ),
           ),
         ],
       ),
@@ -208,32 +209,22 @@ class SidePanelFloatingToggle extends StatelessWidget {
       message: '显示侧边栏',
       child: Material(
         color: colors.surfaceContainerHigh,
-        elevation: 4,
-        shadowColor: Colors.black.withValues(alpha: .25),
-        borderRadius: const BorderRadius.horizontal(
-          left: Radius.circular(10),
-        ),
+        elevation: 2,
+        shadowColor: Colors.black.withValues(alpha: .18),
+        borderRadius: const BorderRadius.horizontal(left: Radius.circular(9)),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           key: const ValueKey('side-panel-floating-toggle'),
-          borderRadius: const BorderRadius.horizontal(
-            left: Radius.circular(10),
-          ),
           onTap: onPressed,
-          child: Container(
-            width: 24,
-            height: 58,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              border: Border(
-                left: BorderSide(
-                  color: colors.outlineVariant.withValues(alpha: .7),
-                ),
+          child: SizedBox(
+            width: 22,
+            height: 54,
+            child: Center(
+              child: Icon(
+                Icons.keyboard_double_arrow_left,
+                size: 17,
+                color: colors.onSurfaceVariant,
               ),
-            ),
-            child: Icon(
-              Icons.keyboard_double_arrow_left,
-              size: 17,
-              color: colors.onSurfaceVariant,
             ),
           ),
         ),

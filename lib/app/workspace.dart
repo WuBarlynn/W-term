@@ -4494,15 +4494,15 @@ class _WorkspaceState extends State<Workspace>
       ListenableBuilder(
         listenable: backgroundTerminal,
         builder: (context, _) {
-          final count = backgroundTerminal.countFor(active.id);
+          final unread = backgroundTerminal.unreadFor(active.id);
           return IconButton(
             key: const ValueKey('top-background-terminal-button'),
-            tooltip: '后台终端${count > 0 ? '（$count）' : ''}',
+            tooltip: '后台终端${unread > 0 ? '（$unread）' : ''}',
             padding: EdgeInsets.zero,
             visualDensity: VisualDensity.compact,
             icon: Badge.count(
-              count: count,
-              isLabelVisible: count > 0,
+              count: unread,
+              isLabelVisible: unread > 0,
               child: const Icon(Icons.terminal_rounded, size: 18),
             ),
             onPressed: () => panel.toggle(RightSidebarPanel.background),
@@ -5128,6 +5128,7 @@ class _TabViewState extends State<_TabView> {
   void initState() {
     super.initState();
     widget.sidePanel.addListener(_sidePanelChanged);
+    backgroundTerminal.addListener(_backgroundChanged);
   }
 
   @override
@@ -5142,11 +5143,16 @@ class _TabViewState extends State<_TabView> {
   @override
   void dispose() {
     widget.sidePanel.removeListener(_sidePanelChanged);
+    backgroundTerminal.removeListener(_backgroundChanged);
     super.dispose();
   }
 
   void _sidePanelChanged() {
     if (widget.sidePanel.open) _visitedPanels.add(widget.sidePanel.panel);
+    if (mounted) setState(() {});
+  }
+
+  void _backgroundChanged() {
     if (mounted) setState(() {});
   }
 
@@ -5355,12 +5361,16 @@ class _TabViewState extends State<_TabView> {
               panel: RightSidebarPanel.background,
               title: '后台',
               icon: Icons.terminal_rounded,
-              badge: backgroundTerminal.countFor(active.id) > 0,
+              badge: backgroundTerminal.unreadFor(active.id) > 0,
               child: _visitedPanels.contains(RightSidebarPanel.background)
                   ? BackgroundTerminalPanel(
                       connectionId: active.id,
                       connected: active.connected,
                       terminal: backgroundTerminal,
+                      active:
+                          widget.active &&
+                          panelOpen &&
+                          requestedPanel == RightSidebarPanel.background,
                     )
                   : const SizedBox.shrink(),
             ),

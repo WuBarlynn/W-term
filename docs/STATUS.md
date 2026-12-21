@@ -1,6 +1,16 @@
 # 开发与验证记录
 
-更新日期：2026-12-21。当前版本：1.1.56 (189) 开发预览。右侧统一侧边栏接入文件、监控卡片、AI、后台终端与 tmux；系统监控新增 Top 进程与 Docker 实时卡片；AI 支持多服务商、全终端上下文、当前/后台终端执行与高危强制审批；顶部标签显示主机名称与聚合窗口。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-21。当前版本：1.1.57 (190) 开发预览。修复 AI Enter 发送、工具执行不再插入对话、DeepSeek 思考模式 reasoning_content 回传；修复 tmux 会话列表/新建、后台终端未读红点；系统监控改为全部卡片即时显示、分区并行刷新、曲线百分比与悬停提示、对齐网卡流量并过滤 ps 自身；精简说明文案并修复悬浮拉手竖条。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.57 AI 推理回传、tmux/后台终端与监控交互修复（2026-12-21）
+
+- AI 助手：输入框通过焦点按键处理 Enter / 小键盘 Enter 直接发送，Shift+Enter 换行，输入法组合输入期间不误发送，移动端 `TextInputAction.send` 可用；移除执行命令结果气泡，AI 与手动后台执行只记录到后台终端，并在执行后提示/提供打开入口。`AiStreamAccumulator` 捕获 `reasoning_content`（兼容 `reasoning`），`AiService` 在带 `tool_calls` 的 assistant 消息中原样回传，并把历史 assistant 消息的 `reasoningContent` 带回请求，修复 DeepSeek thinking 模式 400；`userFacingError` 去除 `Bad state: ` 前缀。
+- tmux：修复 `_list` 分隔符与 `parseTmuxSessions` 解析，识别真实制表符并兼容 `|` / 字面 `\t`；将 “no server running / no sessions” 等输出视为空状态；定时与操作后刷新改为静默，不再反复转圈隐藏列表；创建/重命名/结束输出错误检测；嵌入式面板支持注入 executor 测试。
+- 后台终端：`BackgroundTerminal.unreadFor` / `markSeen` 记录每个连接未读数；`run` 累加未读，`clear` 与标记已读清零；`BackgroundTerminalPanel` 增加 `active`，仅活动时自动标记已读；Workspace 顶部按钮与侧栏标签改用未读数并监听未读变化。
+- 系统监控：`SystemMonitorPanel` 移除首屏 `loading` 转圈，所有卡片立即显示；`_sample` 并行执行 `_sampleMetrics` / `_sampleProcesses` / `_sampleDocker`，各分区完成即 `setState` 更新并保留旧值，错误分项显示。实时占用图增加纵轴百分比、当前 CPU/内存百分比图例和鼠标悬停时间/CPU/内存百分比提示与垂直高亮；`NetworkCounters.ratesSinceList` / `NetworkRate` 提供结构化速率，网卡流量改为对齐表头与三列表格；`parseProcessUsage` 过滤 `ps` 自身，监控命令 `head -11` 保证仍可显示 10 条真实进程；旧 `SystemMonitorDialog` 进程输出同样过滤 `ps`。移除监控底部说明、旧监控对话框底部说明，精简后台终端/AI/tmux 说明文案。
+- 侧栏悬浮拉手：`SidePanelFloatingToggle` 移除左侧边框装饰与凸出竖条，改为裁切圆角的干净悬浮拉手。
+- 验证：Flutter 全量 **481 项**测试与 `flutter analyze` 通过（新增 `tmux_sessions_test.dart`、`system_monitor_panel_test.dart` 以及 AI reasoning/历史/Enter、后台终端未读、网卡结构化速率与 ps 过滤回归）；Rust 核心未改动。
+- 发布：[v1.1.57](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.57) CI 与 9 项附件校验结果待记录。
 
 ## 1.1.56 右侧统一侧栏、监控卡片、AI 后台终端与标签命名（2026-12-21）
 

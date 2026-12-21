@@ -13,11 +13,13 @@ class SystemMonitorPanel extends StatefulWidget {
   final String connectionId;
   final String title;
   final bool active;
+  final Future<String> Function(String command)? executor;
   const SystemMonitorPanel({
     super.key,
     required this.connectionId,
     required this.title,
     this.active = true,
+    this.executor,
   });
 
   @override
@@ -30,7 +32,7 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
       "cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; "
       "df -P / 2>/dev/null | tail -1; cat /proc/net/dev 2>/dev/null'";
   static const _processCommand =
-      "sh -c 'ps -eo pid,comm,%cpu,%mem --sort=-%cpu 2>/dev/null | head -10'";
+      "sh -c 'ps -eo pid,comm,%cpu,%mem --sort=-%cpu 2>/dev/null | head -11'";
   static const _dockerListCommand =
       "sh -c 'docker ps --format \"{{.Names}}\\t{{.Image}}\\t{{.Status}}\" 2>/dev/null | head -20'";
   static const _dockerStatsCommand =
@@ -44,9 +46,11 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
   HostMetrics? host;
   List<ProcessUsage> processes = const [];
   List<DockerContainerInfo> containers = const [];
-  String networkText = '';
-  String? error;
-  bool loading = true, _sampling = false;
+  List<NetworkRate> networkRates = const [];
+  String? _metricsError, _processesError, _dockerError, _actionError;
+  bool _sampling = false, _metricsLoaded = false;
+  bool _processesLoaded = false, _containersLoaded = false;
+  int? hoverIndex;
   Timer? _timer;
   DateTime? updatedAt;
 
@@ -69,9 +73,15 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
       host = null;
       processes = const [];
       containers = const [];
-      networkText = '';
-      error = null;
-      loading = true;
+      networkRates = const [];
+      _metricsError = null;
+      _processesError = null;
+      _dockerError = null;
+      _actionError = null;
+      _metricsLoaded = false;
+      _processesLoaded = false;
+      _containersLoaded = false;
+      hoverIndex = null;
       updatedAt = null;
       _restartTimer();
       if (widget.active) unawaited(_sample());
@@ -97,6 +107,8 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
 
   Future<String?> _run(String command) async {
     try {
+      final executor = widget.executor;
+      if (executor != null) return await executor(command);
       return await native.runCommand(
         connectionId: widget.connectionId,
         command: command,
@@ -106,76 +118,125 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
     }
   }
 
+  List<String> get _errors => [
+    ?_metricsError,
+    ?_processesError,
+    ?_dockerError,
+    ?_actionError,
+  ];
+
   Future<void> _sample() async {
     if (_sampling || !widget.active || !mounted) return;
     _sampling = true;
-    final errors = <String>[];
     try {
-      final watch = Stopwatch()..start();
-      final raw = await _run(_metricsCommand);
-      watch.stop();
-      if (raw != null) latencies.add(watch.elapsedMilliseconds);
-      if (!mounted) return;
-      final now = DateTime.now();
-      final snapshot = raw == null ? null : ProcSnapshot.parse(raw);
-      final nextHost = raw == null ? null : HostMetrics.parse(raw);
-      final networkCounters = raw == null ? null : NetworkCounters.parse(raw);
-      String? nextNetwork;
-      if (networkCounters != null && _lastNetwork != null && _lastNetworkAt != null) {
-        nextNetwork = networkCounters.ratesSince(
-          _lastNetwork!,
-          now.difference(_lastNetworkAt!),
-        );
-      }
-      if (networkCounters != null) {
-        _lastNetwork = networkCounters;
-        _lastNetworkAt = now;
-      }
-      final topRaw = await _run(_processCommand);
-      final nextProcesses = topRaw == null
-          ? processes
-          : parseProcessUsage(topRaw);
-      final dockerRaw = await _run(_dockerListCommand);
-      List<DockerContainerInfo> nextContainers = const [];
-      if (dockerRaw != null && dockerRaw.trim().isNotEmpty) {
-        final stats = await _run(_dockerStatsCommand);
-        nextContainers = parseDockerContainers(
-          dockerRaw,
-          statsOutput: stats ?? '',
-        );
-      }
-      if (!mounted) return;
-      if (raw == null && topRaw == null && dockerRaw == null) {
-        errors.add('无法通过独立 SSH 通道读取监控数据');
-      }
-      setState(() {
-        loading = false;
-        error = errors.isEmpty ? null : errors.join('\n');
-        updatedAt = now;
-        if (raw != null) {
-          if (latencies.length > 30) {
-            latencies.removeRange(0, latencies.length - 30);
-          }
-          host = nextHost ?? host;
-          if (snapshot != null) {
-            samples.add(
-              MonitorSample(
-                at: now,
-                cpuPercent: cpuUsageBetween(_lastProc, snapshot),
-                memoryPercent: snapshot.memoryUsedPercent,
-              ),
-            );
-            if (samples.length > 40) samples.removeAt(0);
-            _lastProc = snapshot;
-          }
-          if (nextNetwork != null) networkText = nextNetwork;
-        }
-        processes = nextProcesses;
-        containers = nextContainers;
-      });
+      await Future.wait([
+        _sampleMetrics(),
+        _sampleProcesses(),
+        _sampleDocker(),
+      ]);
     } finally {
       _sampling = false;
+      if (mounted) setState(() {});
     }
+  }
+
+  Future<void> _sampleMetrics() async {
+    final watch = Stopwatch()..start();
+    final raw = await _run(_metricsCommand);
+    watch.stop();
+    if (!mounted) return;
+    if (raw == null) {
+      setState(() {
+        _metricsLoaded = true;
+        _metricsError = '无法读取主机监控';
+      });
+      return;
+    }
+    final now = DateTime.now();
+    final snapshot = ProcSnapshot.parse(raw);
+    final nextHost = HostMetrics.parse(raw);
+    final counters = NetworkCounters.parse(raw);
+    List<NetworkRate>? nextRates;
+    final lastNetwork = _lastNetwork;
+    final lastNetworkAt = _lastNetworkAt;
+    if (lastNetwork != null && lastNetworkAt != null) {
+      nextRates = counters.ratesSinceList(
+        lastNetwork,
+        now.difference(lastNetworkAt),
+        includeIdle: true,
+      );
+    }
+    setState(() {
+      _metricsLoaded = true;
+      _metricsError = snapshot == null && nextHost == null ? '无法解析监控数据' : null;
+      updatedAt = now;
+      latencies.add(watch.elapsedMilliseconds);
+      if (latencies.length > 30) {
+        latencies.removeRange(0, latencies.length - 30);
+      }
+      host = nextHost ?? host;
+      if (snapshot != null) {
+        samples.add(
+          MonitorSample(
+            at: now,
+            cpuPercent: cpuUsageBetween(_lastProc, snapshot),
+            memoryPercent: snapshot.memoryUsedPercent,
+          ),
+        );
+        if (samples.length > 40) samples.removeAt(0);
+        _lastProc = snapshot;
+      }
+      _lastNetwork = counters;
+      _lastNetworkAt = now;
+      if (nextRates != null) networkRates = nextRates;
+      if (hoverIndex != null && hoverIndex! >= samples.length) {
+        hoverIndex = samples.isEmpty ? null : samples.length - 1;
+      }
+    });
+  }
+
+  Future<void> _sampleProcesses() async {
+    final topRaw = await _run(_processCommand);
+    if (!mounted) return;
+    setState(() {
+      _processesLoaded = true;
+      _processesError = topRaw == null ? '无法读取进程列表' : null;
+      if (topRaw != null) processes = parseProcessUsage(topRaw);
+      updatedAt = DateTime.now();
+    });
+  }
+
+  Future<void> _sampleDocker() async {
+    final dockerRaw = await _run(_dockerListCommand);
+    if (!mounted) return;
+    if (dockerRaw == null) {
+      setState(() {
+        _containersLoaded = true;
+        _dockerError = '无法读取容器列表';
+      });
+      return;
+    }
+    if (dockerRaw.trim().isEmpty) {
+      setState(() {
+        containers = const [];
+        _containersLoaded = true;
+        _dockerError = null;
+        updatedAt = DateTime.now();
+      });
+      return;
+    }
+    setState(() {
+      containers = parseDockerContainers(dockerRaw);
+      _containersLoaded = true;
+      _dockerError = null;
+      updatedAt = DateTime.now();
+    });
+    final stats = await _run(_dockerStatsCommand);
+    if (!mounted || stats == null) return;
+    setState(() {
+      containers = parseDockerContainers(dockerRaw, statsOutput: stats);
+      updatedAt = DateTime.now();
+    });
   }
 
   Future<void> _copyPid() async {
@@ -272,7 +333,9 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
         unawaited(_sample());
       }
     } catch (e) {
-      if (mounted) setState(() => error = userFacingError(e));
+      if (mounted) {
+        setState(() => _actionError = userFacingError(e));
+      }
     }
   }
 
@@ -311,8 +374,189 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
         unawaited(_sample());
       }
     } catch (e) {
-      if (mounted) setState(() => error = userFacingError(e));
+      if (mounted) {
+        setState(() => _actionError = userFacingError(e));
+      }
     }
+  }
+
+  void _updateHover(double dx, double width) {
+    if (samples.isEmpty || width <= 0) return;
+    final index = samples.length == 1
+        ? 0
+        : (dx / width * (samples.length - 1)).round().clamp(
+            0,
+            samples.length - 1,
+          );
+    if (index != hoverIndex) setState(() => hoverIndex = index);
+  }
+
+  Widget _axisLabel(BuildContext context, String label) => Text(
+    label,
+    textAlign: TextAlign.right,
+    style: TextStyle(
+      fontSize: 8.5,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    ),
+  );
+
+  Widget _chart(BuildContext context, MonitorSample? last) {
+    final cpuValues = [for (final sample in samples) sample.cpuPercent];
+    final memoryValues = [for (final sample in samples) sample.memoryPercent];
+    return SizedBox(
+      height: 96,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 30,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _axisLabel(context, '100%'),
+                _axisLabel(context, '50%'),
+                _axisLabel(context, '0%'),
+              ],
+            ),
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                return MouseRegion(
+                  key: const ValueKey('monitor-chart-area'),
+                  onHover: (event) =>
+                      _updateHover(event.localPosition.dx, width),
+                  onExit: (_) {
+                    if (hoverIndex != null) setState(() => hoverIndex = null);
+                  },
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned.fill(
+                        child: CustomPaint(
+                          painter: _MonitorLinePainter(
+                            cpu: cpuValues,
+                            memory: memoryValues,
+                            hoverIndex: hoverIndex,
+                          ),
+                        ),
+                      ),
+                      if (hoverIndex != null && hoverIndex! < samples.length)
+                        Align(
+                          alignment: hoverIndex! >= samples.length / 2
+                              ? Alignment.topLeft
+                              : Alignment.topRight,
+                          child: _chartTooltip(context, samples[hoverIndex!]),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
+    );
+  }
+
+  Widget _chartTooltip(BuildContext context, MonitorSample sample) {
+    final colors = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      child: Container(
+        key: const ValueKey('monitor-chart-tooltip'),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHighest.withValues(alpha: .96),
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(
+            color: colors.outlineVariant.withValues(alpha: .65),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _timeText(sample.at),
+              style: TextStyle(fontSize: 9.5, color: colors.onSurfaceVariant),
+            ),
+            Text(
+              'CPU ${formatPercent(sample.cpuPercent)}',
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: Color(0xff4fd1c5),
+              ),
+            ),
+            Text(
+              '内存 ${formatPercent(sample.memoryPercent)}',
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: Color(0xff7aa2f7),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _networkHeader(BuildContext context) {
+    final style = TextStyle(
+      fontSize: 10,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    return Row(
+      children: [
+        Expanded(flex: 4, child: Text('接口', style: style)),
+        Expanded(
+          flex: 3,
+          child: Text('↓ 下行', textAlign: TextAlign.right, style: style),
+        ),
+        Expanded(
+          flex: 3,
+          child: Text('↑ 上行', textAlign: TextAlign.right, style: style),
+        ),
+      ],
+    );
+  }
+
+  Widget _networkRow(BuildContext context, NetworkRate rate) {
+    const style = TextStyle(
+      fontFamily: 'monospace',
+      fontFamilyFallback: monoFontFallback,
+      fontSize: 11,
+    );
+    return Padding(
+      key: ValueKey('network-rate-${rate.name}'),
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 4,
+            child: Text(
+              rate.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
+          ),
+          Expanded(
+            flex: 3,
+            child: Text(rate.rx, textAlign: TextAlign.right, style: style),
+          ),
+          Expanded(
+            flex: 3,
+            child: Text(rate.tx, textAlign: TextAlign.right, style: style),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -320,13 +564,18 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
     final colors = Theme.of(context).colorScheme;
     final last = samples.isEmpty ? null : samples.last;
     final latency = latencies.isEmpty ? null : latencies.last;
+    final errors = _errors;
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 6, 4),
           child: Row(
             children: [
-              Icon(Icons.monitor_heart_outlined, size: 17, color: colors.primary),
+              Icon(
+                Icons.monitor_heart_outlined,
+                size: 17,
+                color: colors.primary,
+              ),
               const SizedBox(width: 6),
               Expanded(
                 child: Column(
@@ -343,7 +592,7 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
                     ),
                     Text(
                       updatedAt == null
-                          ? '每 5 秒自动刷新'
+                          ? '每 5 秒刷新'
                           : '每 5 秒刷新 · 更新于 ${_timeText(updatedAt!)}',
                       style: TextStyle(
                         fontSize: 10,
@@ -363,255 +612,245 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
           ),
         ),
         Expanded(
-          child: loading
-              ? const Center(child: CircularProgressIndicator())
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 14),
-                  children: [
-                    if (error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          error!,
-                          style: TextStyle(fontSize: 11, color: colors.error),
-                        ),
-                      ),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final width = (constraints.maxWidth - 8) / 2;
-                        return Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            _metricCard(
-                              context,
-                              width: width,
-                              icon: Icons.memory,
-                              label: 'CPU',
-                              value: formatPercent(last?.cpuPercent),
-                              color: const Color(0xff4fd1c5),
-                              progress: last?.cpuPercent,
-                            ),
-                            _metricCard(
-                              context,
-                              width: width,
-                              icon: Icons.storage,
-                              label: '内存',
-                              value: formatPercent(last?.memoryPercent),
-                              color: const Color(0xff7aa2f7),
-                              progress: last?.memoryPercent,
-                            ),
-                            _metricCard(
-                              context,
-                              width: width,
-                              icon: Icons.speed,
-                              label: '负载 1m',
-                              value: host?.load1?.toStringAsFixed(2) ?? '—',
-                              color: const Color(0xffffb86b),
-                            ),
-                            _metricCard(
-                              context,
-                              width: width,
-                              icon: Icons.sd_storage_outlined,
-                              label: '根分区',
-                              value: host?.diskUsedPercent == null
-                                  ? '—'
-                                  : '${host!.diskUsedPercent}%',
-                              color: const Color(0xffc792ea),
-                              progress: host?.diskUsedPercent?.toDouble(),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    _card(
-                      context,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.show_chart_rounded, size: 15),
-                              const SizedBox(width: 6),
-                              const Text(
-                                '实时占用',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const Spacer(),
-                              Text(
-                                'SSH ${latency == null ? '—' : '$latency ms'}',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            height: 72,
-                            child: CustomPaint(
-                              painter: _MonitorLinePainter(
-                                cpu: [for (final s in samples) s.cpuPercent],
-                                memory: [
-                                  for (final s in samples) s.memoryPercent,
-                                ],
-                              ),
-                              child: const SizedBox.expand(),
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              _legend(context, 'CPU', const Color(0xff4fd1c5)),
-                              const SizedBox(width: 12),
-                              _legend(context, '内存', const Color(0xff7aa2f7)),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (networkText.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      _card(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 14),
+            children: [
+              if (errors.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    errors.join('\n'),
+                    style: TextStyle(fontSize: 11, color: colors.error),
+                  ),
+                ),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = (constraints.maxWidth - 8) / 2;
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _metricCard(
                         context,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Row(
-                              children: [
-                                Icon(Icons.swap_vert_rounded, size: 15),
-                                SizedBox(width: 6),
-                                Text(
-                                  '网卡流量',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            SelectableText(
-                              networkText,
-                              style: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontFamilyFallback: monoFontFallback,
-                                fontSize: 11,
-                                height: 1.45,
-                              ),
-                            ),
-                          ],
-                        ),
+                        width: width,
+                        icon: Icons.memory,
+                        label: 'CPU',
+                        value: formatPercent(last?.cpuPercent),
+                        color: const Color(0xff4fd1c5),
+                        progress: last?.cpuPercent,
+                      ),
+                      _metricCard(
+                        context,
+                        width: width,
+                        icon: Icons.storage,
+                        label: '内存',
+                        value: formatPercent(last?.memoryPercent),
+                        color: const Color(0xff7aa2f7),
+                        progress: last?.memoryPercent,
+                      ),
+                      _metricCard(
+                        context,
+                        width: width,
+                        icon: Icons.speed,
+                        label: '负载 1m',
+                        value: host?.load1?.toStringAsFixed(2) ?? '—',
+                        color: const Color(0xffffb86b),
+                      ),
+                      _metricCard(
+                        context,
+                        width: width,
+                        icon: Icons.sd_storage_outlined,
+                        label: '根分区',
+                        value: host?.diskUsedPercent == null
+                            ? '—'
+                            : '${host!.diskUsedPercent}%',
+                        color: const Color(0xffc792ea),
+                        progress: host?.diskUsedPercent?.toDouble(),
                       ),
                     ],
-                    const SizedBox(height: 8),
-                    _card(
-                      context,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.list_alt_rounded, size: 15),
-                              const SizedBox(width: 6),
-                              const Text(
-                                'Top 进程',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const Spacer(),
-                              IconButton(
-                                tooltip: '复制 PID',
-                                visualDensity: VisualDensity.compact,
-                                onPressed: _copyPid,
-                                icon: const Icon(Icons.copy, size: 15),
-                              ),
-                              IconButton(
-                                tooltip: '结束 PID',
-                                visualDensity: VisualDensity.compact,
-                                onPressed: _killProcess,
-                                icon: const Icon(
-                                  Icons.stop_circle_outlined,
-                                  size: 16,
-                                ),
-                              ),
-                            ],
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
+              _card(
+                context,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.show_chart_rounded, size: 15),
+                        const SizedBox(width: 6),
+                        const Text(
+                          '实时占用',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
                           ),
-                          if (processes.isEmpty)
-                            Text(
-                              '暂无进程数据（远端可能不是 Linux 或缺少 ps）',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            )
-                          else
-                            for (final process in processes)
-                              _processRow(context, process),
-                        ],
-                      ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          'SSH ${latency == null ? '—' : '$latency ms'}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 8),
-                    _card(
-                      context,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.inventory_2_outlined, size: 15),
-                              const SizedBox(width: 6),
-                              const Text(
-                                'Docker 容器',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const Spacer(),
-                              Text(
-                                processes.isEmpty && containers.isEmpty
-                                    ? '每 5 秒刷新'
-                                    : '${containers.length} 个',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          if (containers.isEmpty)
-                            Text(
-                              '未检测到运行中的 Docker 容器（或远端未安装 Docker）',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            )
-                          else
-                            for (final container in containers)
-                              _containerRow(context, container),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '监控通过独立 SSH 通道执行只读命令；停止/重启容器与结束进程需要确认。',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: colors.onSurfaceVariant,
-                      ),
+                    _chart(context, last),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        _legend(
+                          context,
+                          'CPU ${formatPercent(last?.cpuPercent)}',
+                          const Color(0xff4fd1c5),
+                        ),
+                        const SizedBox(width: 12),
+                        _legend(
+                          context,
+                          '内存 ${formatPercent(last?.memoryPercent)}',
+                          const Color(0xff7aa2f7),
+                        ),
+                      ],
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 8),
+              _card(
+                context,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.swap_vert_rounded, size: 15),
+                        SizedBox(width: 6),
+                        Text(
+                          '网卡流量',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    if (networkRates.isEmpty)
+                      Text(
+                        _metricsLoaded ? '暂无流量数据' : '加载中…',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      )
+                    else ...[
+                      _networkHeader(context),
+                      const SizedBox(height: 2),
+                      const Divider(height: 1),
+                      const SizedBox(height: 2),
+                      for (final rate in networkRates)
+                        _networkRow(context, rate),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              _card(
+                context,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.list_alt_rounded, size: 15),
+                        const SizedBox(width: 6),
+                        const Text(
+                          'Top 进程',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: '复制 PID',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _copyPid,
+                          icon: const Icon(Icons.copy, size: 15),
+                        ),
+                        IconButton(
+                          tooltip: '结束 PID',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _killProcess,
+                          icon: const Icon(
+                            Icons.stop_circle_outlined,
+                            size: 16,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (processes.isEmpty)
+                      Text(
+                        _processesLoaded ? '暂无进程数据' : '加载中…',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      )
+                    else
+                      for (final process in processes)
+                        _processRow(context, process),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              _card(
+                context,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.inventory_2_outlined, size: 15),
+                        const SizedBox(width: 6),
+                        const Text(
+                          'Docker 容器',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          _containersLoaded ? '${containers.length} 个' : '加载中…',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    if (containers.isEmpty)
+                      Text(
+                        _containersLoaded ? '暂无 Docker 容器' : '加载中…',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      )
+                    else
+                      for (final container in containers)
+                        _containerRow(context, container),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -810,7 +1049,8 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
                     color: running ? colors.primary : colors.error,
                   ),
                 ),
-                if (container.cpu.isNotEmpty || container.memoryUsage.isNotEmpty)
+                if (container.cpu.isNotEmpty ||
+                    container.memoryUsage.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 3),
                     child: Text(
@@ -846,25 +1086,36 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
     ),
     child: Text(
       text,
-      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: color),
+      style: TextStyle(
+        fontSize: 9.5,
+        fontWeight: FontWeight.w600,
+        color: color,
+      ),
     ),
   );
 }
 
 class _MonitorLinePainter extends CustomPainter {
   final List<double?> cpu, memory;
-  const _MonitorLinePainter({required this.cpu, required this.memory});
+  final int? hoverIndex;
+  const _MonitorLinePainter({
+    required this.cpu,
+    required this.memory,
+    this.hoverIndex,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
     final grid = Paint()
-      ..color = const Color(0x18ffffff)
+      ..color = const Color(0x22000000)
       ..strokeWidth = 1;
     for (var i = 0; i <= 4; i++) {
       final y = size.height * i / 4;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
-    void draw(List<double?> values, Color color) {
+    double xFor(int index, int count) =>
+        count == 1 ? size.width / 2 : index * size.width / (count - 1);
+    void draw(List<double?> values, Color color, List<Offset> points) {
       if (values.isEmpty) return;
       final line = Paint()
         ..color = color
@@ -882,10 +1133,9 @@ class _MonitorLinePainter extends CustomPainter {
           started = false;
           continue;
         }
-        final x = values.length == 1
-            ? size.width / 2
-            : i * size.width / (values.length - 1);
+        final x = xFor(i, values.length);
         final y = size.height - (value.clamp(0, 100) / 100) * size.height;
+        points.add(Offset(x, y));
         if (!started) {
           path.moveTo(x, y);
           area.moveTo(x, size.height);
@@ -904,11 +1154,40 @@ class _MonitorLinePainter extends CustomPainter {
       }
     }
 
-    draw(cpu, const Color(0xff4fd1c5));
-    draw(memory, const Color(0xff7aa2f7));
+    final cpuPoints = <Offset>[];
+    final memoryPoints = <Offset>[];
+    draw(cpu, const Color(0xff4fd1c5), cpuPoints);
+    draw(memory, const Color(0xff7aa2f7), memoryPoints);
+    final hover = hoverIndex;
+    if (hover != null && hover >= 0 && hover < cpu.length) {
+      final x = xFor(hover, cpu.length);
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, size.height),
+        Paint()
+          ..color = const Color(0x667aa2f7)
+          ..strokeWidth = 1,
+      );
+      void dot(List<double?> values, List<Offset> points, Color color) {
+        final value = values[hover];
+        if (value == null) return;
+        final y = size.height - (value.clamp(0, 100) / 100) * size.height;
+        canvas.drawCircle(Offset(x, y), 3.2, Paint()..color = color);
+        canvas.drawCircle(
+          Offset(x, y),
+          1.4,
+          Paint()..color = const Color(0xffffffff),
+        );
+      }
+
+      dot(cpu, cpuPoints, const Color(0xff4fd1c5));
+      dot(memory, memoryPoints, const Color(0xff7aa2f7));
+    }
   }
 
   @override
   bool shouldRepaint(covariant _MonitorLinePainter oldDelegate) =>
-      oldDelegate.cpu != cpu || oldDelegate.memory != memory;
+      oldDelegate.cpu != cpu ||
+      oldDelegate.memory != memory ||
+      oldDelegate.hoverIndex != hoverIndex;
 }

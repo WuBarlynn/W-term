@@ -91,6 +91,14 @@ eth0: 3048 2 0 0 0 0 0 0 1224 2 0 0 0 0 0 0
     expect(rates, contains('eth0'));
     expect(rates, contains('2.0 KB/s'));
     expect(rates, contains('1.0 KB/s'));
+    final structured = second.ratesSinceList(
+      first,
+      const Duration(milliseconds: 1000),
+      includeIdle: true,
+    );
+    expect(structured.single.name, 'eth0');
+    expect(structured.single.rx, '2.0 KB/s');
+    expect(structured.single.tx, '1.0 KB/s');
     expect(NetworkCounters.parse('garbage'), isA<NetworkCounters>());
   });
 
@@ -110,6 +118,7 @@ eth0: 3048 2 0 0 0 0 0 0 1224 2 0 0 0 0 0 0
   test('top processes and docker stats are parsed for cards', () {
     const processes =
         '  PID COMMAND         %CPU %MEM\n'
+        '  555 ps             100.0  0.1\n'
         ' 1234 nginx           12.5  3.2\n'
         '  987 postgres        4.0   8.1\n'
         'bad line\n';
@@ -119,6 +128,7 @@ eth0: 3048 2 0 0 0 0 0 0 1224 2 0 0 0 0 0 0
     expect(parsed.first.command, 'nginx');
     expect(parsed.first.cpu, 12.5);
     expect(parsed.first.mem, 3.2);
+    expect(parsed.any((process) => process.command == 'ps'), isFalse);
     const ps =
         'NAMES\tIMAGE\tSTATUS\n'
         'web-1\tnginx:latest\tUp 2 hours\n'

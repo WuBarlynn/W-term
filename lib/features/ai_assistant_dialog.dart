@@ -1,9 +1,10 @@
-import '../app/font_catalog.dart';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app/ai_assistant.dart';
+import '../app/font_catalog.dart';
 import '../app/background_terminal.dart';
 import '../app/errors.dart';
 import '../app/terminal_session.dart';
@@ -474,6 +475,7 @@ class AiAssistantPanel extends StatefulWidget {
 class _AiAssistantPanelState extends State<AiAssistantPanel> {
   final input = TextEditingController();
   final scroll = ScrollController();
+  late final FocusNode inputFocus;
   final messages = <_AiMessage>[];
   AiSettings settings = const AiSettings();
   bool loading = true, busy = false, fullContext = true;
@@ -486,7 +488,21 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   @override
   void initState() {
     super.initState();
+    inputFocus = FocusNode(onKeyEvent: _onInputKey);
     _load();
+  }
+
+  KeyEventResult _onInputKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (input.value.composing.isValid) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if ((key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        !HardwareKeyboard.instance.isShiftPressed) {
+      unawaited(_send());
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   Future<void> _load() async {
@@ -502,6 +518,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   void dispose() {
     _request?.cancel();
     input.dispose();
+    inputFocus.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -576,7 +593,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     }
     final history = messages
         .where((m) => m.role != 'output' && m.text.trim().isNotEmpty)
-        .map((m) => (m.role, m.text))
+        .map(
+          (m) => AiHistoryEntry(
+            m.role,
+            m.text,
+            reasoningContent: m.reasoningContent,
+          ),
+        )
         .toList();
     final bubble = _AiMessage.assistant('', null);
     final request = AiRequestController();
@@ -611,20 +634,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                 source: 'AI',
               );
             },
-            onToolResult: (command, output) {
-              if (!mounted || request.isCancelled) return;
-              setState(
-                () => messages.add(
-                  _AiMessage.output('\$ $command\n${output.trim()}'),
-                ),
-              );
-              _scrollDown();
-            },
           );
       if (!mounted) return;
       setState(() {
         bubble.text = reply.text;
         bubble.command = reply.command;
+        bubble.reasoningContent = reply.reasoningContent;
       });
     } on AiRequestCancelled {
       if (mounted) {
@@ -725,33 +740,27 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     if (command == null || !await _allowed(command)) return;
     setState(() => busy = true);
     try {
-      final output = await _background.run(
+      await _background.run(
         widget.session.connectionId,
         command,
         source: '后台终端',
       );
       if (!mounted) return;
-      setState(
-        () => messages.add(
-          _AiMessage.output(output.trim().isEmpty ? '（无输出）' : output),
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: const Text('命令已在后台终端执行'),
+          action: widget.onOpenBackground == null
+              ? null
+              : SnackBarAction(
+                  label: '打开',
+                  onPressed: widget.onOpenBackground!,
+                ),
         ),
       );
-      if (widget.onOpenBackground != null) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: const Text('命令已在后台终端执行'),
-            action: SnackBarAction(
-              label: '打开',
-              onPressed: widget.onOpenBackground!,
-            ),
-          ),
-        );
-      }
     } catch (e) {
       if (mounted) setState(() => error = userFacingError(e));
     } finally {
       if (mounted) setState(() => busy = false);
-      _scrollDown();
     }
   }
 
@@ -853,13 +862,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                     child: Padding(
                       padding: const EdgeInsets.all(22),
                       child: Text(
-                        '询问当前终端状态，或让 AI 生成命令。\n'
-                        '可直接在当前终端执行，也可在后台终端运行并通过顶部终端按钮查看；'
-                        '高危操作必须审批。',
+                        '暂无对话',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 12,
-                          height: 1.55,
                           color: colors.onSurfaceVariant,
                         ),
                       ),
@@ -983,9 +989,11 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                 Expanded(
                   child: TextField(
                     controller: input,
+                    focusNode: inputFocus,
                     minLines: 1,
                     maxLines: 4,
                     enabled: !busy,
+                    textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
                     decoration: const InputDecoration(
                       hintText: '询问当前终端，或让 AI 执行命令…',
@@ -1023,9 +1031,9 @@ class _AiMessage {
   final String role;
   String text;
   String? command;
+  String? reasoningContent;
   _AiMessage(this.role, this.text, [this.command]);
   factory _AiMessage.user(String text) => _AiMessage('user', text);
   factory _AiMessage.assistant(String text, String? command) =>
       _AiMessage('assistant', text, command);
-  factory _AiMessage.output(String text) => _AiMessage('output', text);
 }

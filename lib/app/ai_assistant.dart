@@ -263,7 +263,14 @@ class AiStore {
 class AiReply {
   final String text;
   final String? command;
-  const AiReply(this.text, this.command);
+  final String reasoningContent;
+  const AiReply(this.text, this.command, {this.reasoningContent = ''});
+}
+
+class AiHistoryEntry {
+  final String role, content;
+  final String? reasoningContent;
+  const AiHistoryEntry(this.role, this.content, {this.reasoningContent});
 }
 
 String? extractAiCommand(String text) {
@@ -464,9 +471,11 @@ class AiToolCall {
 /// fragments that arrive split across several SSE events.
 class AiStreamAccumulator {
   final StringBuffer _text = StringBuffer();
+  final StringBuffer _reasoning = StringBuffer();
   final Map<int, AiToolCall> _calls = {};
 
   String get text => _text.toString();
+  String get reasoningContent => _reasoning.toString();
   List<AiToolCall> get toolCalls =>
       _calls.values.toList()..sort((a, b) => a.index.compareTo(b.index));
 
@@ -476,6 +485,11 @@ class AiStreamAccumulator {
     final choice = choices.first;
     final delta = choice is Map ? (choice['delta'] ?? choice['message']) : null;
     if (delta is! Map) return;
+    final reasoningContent = delta['reasoning_content'];
+    final reasoning = reasoningContent is String
+        ? reasoningContent
+        : delta['reasoning'];
+    if (reasoning is String) _reasoning.write(reasoning);
     final content = delta['content'];
     if (content is String) _text.write(content);
     final calls = delta['tool_calls'];
@@ -539,7 +553,7 @@ class AiRequestController {
 
 class AiService {
   final AiSettings settings;
-  final List<(String, String)> history;
+  final List<AiHistoryEntry> history;
   final Duration totalTimeout;
   static const maxResponseBytes = 2 * 1024 * 1024;
   static const maxAnswerCharacters = 512 * 1024;
@@ -753,10 +767,17 @@ class AiService {
             '${redactAiSensitive(context)}\n```\n\n'
             '用户问题：${redactAiSensitive(question)}',
       },
-      for (final (role, content) in history)
-        {'role': role, 'content': redactAiSensitive(content)},
+      for (final entry in history)
+        {
+          'role': entry.role,
+          'content': redactAiSensitive(entry.content),
+          if (entry.reasoningContent != null &&
+              entry.reasoningContent!.isNotEmpty)
+            'reasoning_content': entry.reasoningContent,
+        },
     ];
     final answer = StringBuffer();
+    var lastReasoning = '';
     final deadline = DateTime.now().add(totalTimeout);
     for (var round = 0; round < 4; round++) {
       _checkLifecycle(request, deadline);
@@ -769,11 +790,16 @@ class AiService {
       );
       _checkLifecycle(request, deadline);
       answer.write(result.text);
+      if (result.reasoningContent.isNotEmpty) {
+        lastReasoning = result.reasoningContent;
+      }
       final calls = result.toolCalls;
       if (calls.isEmpty || runTool == null) break;
       messages.add({
         'role': 'assistant',
         'content': result.text,
+        if (result.reasoningContent.isNotEmpty)
+          'reasoning_content': result.reasoningContent,
         'tool_calls': [for (final call in calls) call.toJson()],
       });
       var executed = false;
@@ -816,6 +842,10 @@ class AiService {
     }
     final text = answer.toString().trim();
     if (text.isEmpty) throw StateError('AI 接口没有返回内容');
-    return AiReply(text, extractAiCommand(text));
+    return AiReply(
+      text,
+      extractAiCommand(text),
+      reasoningContent: lastReasoning,
+    );
   }
 }

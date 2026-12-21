@@ -1,6 +1,6 @@
 # 真机验收矩阵（D3）
 
-更新日期：2026-12-20。当前环境只有本地 macOS 构建机与 GitHub Actions CI，没有可用的 Windows x64、iPhone/iPad、Android、Ubuntu 桌面真机或隔离弱网测试网络；下表中所有真机流程均标记为 **未执行（环境受限）**，不以 CI 构建、模拟器、容器或单元测试替代真机结论。
+更新日期：2026-12-21。当前环境只有本地 macOS 构建机与 GitHub Actions CI，没有可用的 Windows x64、iPhone/iPad、Android、Ubuntu 桌面真机或隔离弱网测试网络；下表中所有真机流程均标记为 **未执行（环境受限）**，不以 CI 构建、模拟器、容器或单元测试替代真机结论。
 
 | 环境 | 必测流程 | 结果 | 记录内容 |
 | --- | --- | --- | --- |
@@ -15,13 +15,13 @@
 
 ## 已执行的自动化替代证据
 
-- Flutter 全量测试与 `flutter analyze`（当前 473 项通过）。
+- Flutter 全量测试与 `flutter analyze`（当前 481 项通过）。
 - Rust 库测试（128 通过 / 20 忽略）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`。
 - `scripts/test-core.sh`：隔离回环 SSH/SFTP 夹具、Probe/代理/跳板/转发/SFTP/交互认证/终端正常 EOF 尾帧测试。
 - `scripts/test-vault-bridge.sh`：SQLCipher 保险库桥接。
 - 主分支与标签 GitHub Actions：macOS/iOS 模拟器构建、Windows Release + 安装器冒烟、Android APK 结构与固定签名指纹校验、Linux x64 / arm64 构建与包结构/ELF/版本字符串校验、发布附件校验与 `SHA256SUMS.txt`。
 - Linux 补充：arm64 包在 Ubuntu 24.04 arm64 容器（Xvfb + D-Bus）通过 `ldd` 与 12 秒启动冒烟。
-- 右侧栏状态/面板切换/悬浮拉手、监控解析、AI 审批/预设/全上下文/侧栏布局、后台终端面板与终端按钮路由由 `test/right_sidebar_test.dart`、`test/system_metrics_test.dart`、`test/ai_assistant_test.dart`、`test/ai_assistant_panel_test.dart`、`test/background_terminal_test.dart`、`test/terminal_pane_input_route_test.dart` 覆盖；同步状态浮窗/同步设置/入口位置/浮窗锚定/后台同步关闭续跑/完成提示/窄屏/历史恢复由 `test/sync_status_popover_test.dart`、`test/workspace_layout_test.dart`、`test/sync_dialog_test.dart` 自动化覆盖；真实 GitHub 双设备与各平台浮窗操作手感仍需实机验收。
+- 右侧栏状态/面板切换/悬浮拉手、监控解析与渐进刷新/悬停提示/网卡对齐/`ps` 过滤、AI 审批/预设/全上下文/思考回传/Enter 发送/侧栏布局、后台终端记录/未读、tmux 会话解析/新建、终端按钮路由由 `test/right_sidebar_test.dart`、`test/system_metrics_test.dart`、`test/system_monitor_panel_test.dart`、`test/ai_assistant_test.dart`、`test/ai_assistant_panel_test.dart`、`test/background_terminal_test.dart`、`test/tmux_sessions_test.dart`、`test/terminal_pane_input_route_test.dart` 覆盖；同步状态浮窗/同步设置/入口位置/浮窗锚定/后台同步关闭续跑/完成提示/窄屏/历史恢复由 `test/sync_status_popover_test.dart`、`test/workspace_layout_test.dart`、`test/sync_dialog_test.dart` 自动化覆盖；真实 GitHub 双设备与各平台浮窗操作手感仍需实机验收。
 
 ## 真机执行要求
 

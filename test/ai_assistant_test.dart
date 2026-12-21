@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -89,6 +90,7 @@ void main() {
       ],
     });
     expect(accumulator.text, '检查中…');
+    expect(accumulator.reasoningContent, isEmpty);
     expect(accumulator.toolCalls.single.id, 'call-1');
     expect(accumulator.toolCalls.single.name, 'run_command');
     expect(
@@ -123,6 +125,35 @@ void main() {
       '{"command":"df -h"}',
     );
     expect(accumulator.toolCalls.single.toJson()['type'], 'function');
+  });
+
+  test('stream accumulator captures reasoning content deltas', () {
+    final accumulator = AiStreamAccumulator();
+    accumulator.addEvent({
+      'choices': [
+        {
+          'delta': {'reasoning_content': '先检查'},
+        },
+      ],
+    });
+    accumulator.addEvent({
+      'choices': [
+        {
+          'delta': {'reasoning_content': '负载', 'content': '完成'},
+        },
+      ],
+    });
+    expect(accumulator.reasoningContent, '先检查负载');
+    expect(accumulator.text, '完成');
+    final fallback = AiStreamAccumulator()
+      ..addEvent({
+        'choices': [
+          {
+            'delta': {'reasoning': '思考'},
+          },
+        ],
+      });
+    expect(fallback.reasoningContent, '思考');
   });
 
   test('AI provider presets cover common OpenAI-compatible services', () {
@@ -370,5 +401,94 @@ void lifecycleTests() {
       throwsA(isA<AiRequestCancelled>()),
     );
     expect(calls, 1);
+  });
+
+  test('thinking mode passes reasoning_content back with tool calls', () async {
+    final requests = <Map<String, dynamic>>[];
+    var round = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      final body = await utf8.decoder.bind(request).join();
+      requests.add(Map<String, dynamic>.from(jsonDecode(body) as Map));
+      request.response.bufferOutput = false;
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      if (round++ == 0) {
+        request.response.write(
+          'data: {"choices":[{"delta":{"reasoning_content":"先检查","content":""}}]}\n\n',
+        );
+        request.response.write(
+          'data: {"choices":[{"delta":{"reasoning_content":"负载","tool_calls":['
+          '{"index":0,"id":"call-1","function":{"name":"run_command","arguments":"{\\"command\\":\\"uptime\\"}"}}'
+          ']}}]}\n\n',
+        );
+      } else {
+        request.response.write(
+          'data: {"choices":[{"delta":{"reasoning_content":"已确认","content":"负载正常"}}]}\n\n',
+        );
+      }
+      request.response.write('data: [DONE]\n\n');
+      await request.response.close();
+    });
+    final reply = await service(server.port).askStream(
+      question: '状态？',
+      context: '',
+      runTool: (command) async => 'load 0.1',
+    );
+    expect(reply.text, '负载正常');
+    expect(reply.reasoningContent, contains('已确认'));
+    expect(requests, hasLength(2));
+    final messages = (requests[1]['messages'] as List)
+        .map((message) => Map<String, dynamic>.from(message as Map))
+        .toList();
+    final assistant = messages.firstWhere(
+      (message) =>
+          message['role'] == 'assistant' && message['tool_calls'] != null,
+    );
+    expect(assistant['reasoning_content'], '先检查负载');
+    final tool = messages.firstWhere((message) => message['role'] == 'tool');
+    expect(tool['content'], 'load 0.1');
+  });
+
+  test('assistant history round-trips stored reasoning content', () async {
+    Map<String, dynamic>? received;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      final body = await utf8.decoder.bind(request).join();
+      received = Map<String, dynamic>.from(jsonDecode(body) as Map);
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      request.response.write(
+        'data: {"choices":[{"delta":{"content":"好的"}}]}\n\n',
+      );
+      request.response.write('data: [DONE]\n\n');
+      await request.response.close();
+    });
+    final reply = await AiService(
+      settings: AiSettings(
+        baseUrl: 'http://127.0.0.1:${server.port}/v1',
+        apiKey: 'fixture',
+      ),
+      history: const [
+        AiHistoryEntry('user', '之前的问题'),
+        AiHistoryEntry('assistant', '之前的回答', reasoningContent: '之前的思考'),
+      ],
+    ).askStream(question: '继续', context: '');
+    expect(reply.text, '好的');
+    final messages = (received!['messages'] as List)
+        .map((message) => Map<String, dynamic>.from(message as Map))
+        .toList();
+    final assistant = messages.firstWhere(
+      (message) => message['role'] == 'assistant',
+    );
+    expect(assistant['reasoning_content'], '之前的思考');
   });
 }

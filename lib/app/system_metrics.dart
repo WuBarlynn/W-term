@@ -83,6 +83,29 @@ class MonitorSample {
   const MonitorSample({required this.at, this.cpuPercent, this.memoryPercent});
 }
 
+class NetworkRate {
+  final String name;
+  final double rxBytesPerSecond, txBytesPerSecond;
+  const NetworkRate({
+    required this.name,
+    required this.rxBytesPerSecond,
+    required this.txBytesPerSecond,
+  });
+
+  String get rx => formatNetworkRate(rxBytesPerSecond);
+  String get tx => formatNetworkRate(txBytesPerSecond);
+}
+
+String formatNetworkRate(double bytesPerSecond) {
+  if (bytesPerSecond >= 1024 * 1024) {
+    return '${(bytesPerSecond / (1024 * 1024)).toStringAsFixed(1)} MB/s';
+  }
+  if (bytesPerSecond >= 1024) {
+    return '${(bytesPerSecond / 1024).toStringAsFixed(1)} KB/s';
+  }
+  return '${bytesPerSecond.toStringAsFixed(0)} B/s';
+}
+
 class NetworkCounters {
   final Map<String, (int rx, int tx)> interfaces;
   const NetworkCounters(this.interfaces);
@@ -96,10 +119,7 @@ class NetworkCounters {
       if (separator <= 0) continue;
       final name = line.substring(0, separator).trim();
       if (name.isEmpty || name == 'lo') continue;
-      final fields = line
-          .substring(separator + 1)
-          .trim()
-          .split(RegExp(r'\s+'));
+      final fields = line.substring(separator + 1).trim().split(RegExp(r'\s+'));
       if (fields.length < 9) continue;
       final rx = int.tryParse(fields[0]);
       final tx = int.tryParse(fields[8]);
@@ -109,39 +129,43 @@ class NetworkCounters {
     return NetworkCounters(values);
   }
 
-  /// Returns one line per interface with positive deltas.
-  String ratesSince(NetworkCounters previous, Duration elapsed) {
+  List<NetworkRate> ratesSinceList(
+    NetworkCounters previous,
+    Duration elapsed, {
+    bool includeIdle = false,
+  }) {
     final millis = elapsed.inMilliseconds.clamp(200, 60000);
-    final lines = <String>[];
+    final rates = <NetworkRate>[];
     for (final entry in interfaces.entries) {
       final before = previous.interfaces[entry.key];
       if (before == null) continue;
       final rx = entry.value.$1 - before.$1;
       final tx = entry.value.$2 - before.$2;
-      if (rx < 0 || tx < 0 || (rx == 0 && tx == 0)) continue;
-      lines.add(
-        '${entry.key}  ↓ ${_rate(rx, millis)}  ↑ ${_rate(tx, millis)}',
+      if (rx < 0 || tx < 0 || (!includeIdle && rx == 0 && tx == 0)) continue;
+      rates.add(
+        NetworkRate(
+          name: entry.key,
+          rxBytesPerSecond: rx * 1000 / millis,
+          txBytesPerSecond: tx * 1000 / millis,
+        ),
       );
     }
-    return lines.join('\n');
+    return rates;
   }
 
-  static String _rate(int bytes, int millis) {
-    final perSecond = bytes * 1000 / millis;
-    if (perSecond >= 1024 * 1024) {
-      return '${(perSecond / (1024 * 1024)).toStringAsFixed(1)} MB/s';
-    }
-    if (perSecond >= 1024) {
-      return '${(perSecond / 1024).toStringAsFixed(1)} KB/s';
-    }
-    return '${perSecond.toStringAsFixed(0)} B/s';
-  }
+  /// Returns one line per interface with positive deltas.
+  String ratesSince(NetworkCounters previous, Duration elapsed) =>
+      ratesSinceList(
+        previous,
+        elapsed,
+      ).map((rate) => '${rate.name}  ↓ ${rate.rx}  ↑ ${rate.tx}').join('\n');
 }
 
 class HostMetrics {
   final double? load1;
   final int? diskUsedPercent;
   const HostMetrics({this.load1, this.diskUsedPercent});
+
   /// Parses `cat /proc/loadavg` or `sysctl -n vm.loadavg` plus `df -P /`.
   static HostMetrics? parse(String output) {
     double? load;
@@ -226,9 +250,9 @@ List<ProcessUsage> parseProcessUsage(String output, {int limit = 10}) {
     if (cpu == null || mem == null) continue;
     final command = tokens.sublist(1, tokens.length - 2).join(' ');
     if (command.isEmpty) continue;
-    result.add(
-      ProcessUsage(pid: pid, command: command, cpu: cpu, mem: mem),
-    );
+    final executable = command.split('/').last;
+    if (executable == 'ps') continue;
+    result.add(ProcessUsage(pid: pid, command: command, cpu: cpu, mem: mem));
     if (result.length >= limit) break;
   }
   return result;

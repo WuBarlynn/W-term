@@ -8,15 +8,18 @@ class BackgroundTerminalPanel extends StatefulWidget {
   final String connectionId;
   final bool connected;
   final BackgroundTerminal? terminal;
+  final bool active;
   const BackgroundTerminalPanel({
     super.key,
     required this.connectionId,
     this.connected = true,
     this.terminal,
+    this.active = true,
   });
 
   @override
-  State<BackgroundTerminalPanel> createState() => _BackgroundTerminalPanelState();
+  State<BackgroundTerminalPanel> createState() =>
+      _BackgroundTerminalPanelState();
 }
 
 class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
@@ -28,10 +31,44 @@ class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
   BackgroundTerminal get _terminal => widget.terminal ?? backgroundTerminal;
 
   @override
+  void initState() {
+    super.initState();
+    _terminal.addListener(_entriesChanged);
+    _markSeenIfActive();
+  }
+
+  @override
+  void didUpdateWidget(covariant BackgroundTerminalPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.terminal != widget.terminal) {
+      (oldWidget.terminal ?? backgroundTerminal).removeListener(
+        _entriesChanged,
+      );
+      _terminal.addListener(_entriesChanged);
+    }
+    if (oldWidget.connectionId != widget.connectionId ||
+        (!oldWidget.active && widget.active)) {
+      _markSeenIfActive();
+    }
+  }
+
+  @override
   void dispose() {
+    _terminal.removeListener(_entriesChanged);
     input.dispose();
     scroll.dispose();
     super.dispose();
+  }
+
+  void _entriesChanged() => _markSeenIfActive();
+
+  void _markSeenIfActive() {
+    if (!widget.active || !mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.active) {
+        _terminal.markSeen(widget.connectionId);
+      }
+    });
   }
 
   Future<void> _run() async {
@@ -77,7 +114,7 @@ class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
                   const SizedBox(width: 6),
                   const Expanded(
                     child: Text(
-                      '后台终端 · 不占用标签页',
+                      '后台终端',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -101,9 +138,7 @@ class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
                       child: Padding(
                         padding: const EdgeInsets.all(24),
                         child: Text(
-                          widget.connected
-                              ? 'AI 或手动发送到后台终端的命令会显示在这里，不占用终端标签或窗口。'
-                              : '当前会话未连接，无法在后台执行命令。',
+                          widget.connected ? '暂无后台命令' : '当前会话未连接',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 12,
@@ -128,10 +163,7 @@ class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
                   alignment: Alignment.centerLeft,
                   child: Text(
                     error!,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: colors.error,
-                    ),
+                    style: TextStyle(fontSize: 11, color: colors.error),
                   ),
                 ),
               ),
@@ -216,7 +248,11 @@ class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  entry.running ? '执行中…' : failed ? '执行失败' : '已完成',
+                  entry.running
+                      ? '执行中…'
+                      : failed
+                      ? '执行失败'
+                      : '已完成',
                   style: TextStyle(fontSize: 10, color: statusColor),
                 ),
               ),

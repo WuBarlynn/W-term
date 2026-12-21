@@ -76,6 +76,12 @@ class _SystemMonitorDialogState extends State<SystemMonitorDialog> {
     final query = filter.text.trim().toLowerCase();
     if (index != processIndex && index != portIndex) return raw;
     var lines = raw.split('\n');
+    if (index == processIndex) {
+      lines = lines.where((line) {
+        final tokens = line.trim().split(RegExp(r'\s+'));
+        return tokens.length < 3 || tokens[2] != 'ps';
+      }).toList();
+    }
     if (index == portIndex) {
       if (portProtocol != 'all') {
         lines = lines
@@ -128,9 +134,7 @@ class _SystemMonitorDialogState extends State<SystemMonitorDialog> {
               ),
               const SizedBox(height: 10),
               Text(
-                action == 'stop'
-                    ? '会立即停止该容器，可能中断正在运行的服务。'
-                    : '会重启该容器；短时服务不可用。',
+                action == 'stop' ? '会立即停止该容器，可能中断正在运行的服务。' : '会重启该容器；短时服务不可用。',
               ),
             ],
           ),
@@ -603,9 +607,8 @@ class _SystemMonitorDialogState extends State<SystemMonitorDialog> {
                         DropdownMenuItem(value: 'tcp', child: Text('TCP')),
                         DropdownMenuItem(value: 'udp', child: Text('UDP')),
                       ],
-                      onChanged: (value) => setState(
-                        () => portProtocol = value ?? 'all',
-                      ),
+                      onChanged: (value) =>
+                          setState(() => portProtocol = value ?? 'all'),
                     ),
                     FilterChip(
                       label: const Text('仅回环'),
@@ -672,14 +675,6 @@ class _SystemMonitorDialogState extends State<SystemMonitorDialog> {
                       ),
               ),
             ),
-          const SizedBox(height: 8),
-          const Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              '计时任务只通过独立 SSH 通道执行只读命令；结果受远端权限和防火墙影响。',
-              style: TextStyle(fontSize: 11),
-            ),
-          ),
         ],
       ),
     ),

@@ -1,6 +1,9 @@
 /// User-facing errors omit Rust backtraces and implementation details.
 String userFacingError(Object error) {
   var text = error.toString().split('\n\nStack backtrace:').first;
+  if (text.startsWith('Bad state: ')) {
+    text = text.substring('Bad state: '.length);
+  }
   if (text.startsWith('AnyhowException(')) {
     text = text.substring('AnyhowException('.length);
     if (text.endsWith(')')) text = text.substring(0, text.length - 1);
