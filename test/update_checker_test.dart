@@ -165,4 +165,127 @@ void main() {
         .trim();
     expect(version, '$appVersion+$appBuild');
   });
+
+  test('release Atom feed and expanded assets HTML parse fallback data', () {
+    const atom = '''<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v9.9.9</id>
+    <link rel="alternate" type="text/html" href="https://github.com/WuBarlynn/W-term/releases/tag/v9.9.9"/>
+    <title>W Term 9.9.9</title>
+    <content type="html">&lt;h1&gt;发布说明&lt;/h1&gt;&lt;p&gt;修复 &lt;code&gt;403&lt;/code&gt; 问题&lt;/p&gt;</content>
+  </entry>
+</feed>''';
+    final entry = parseUpdateReleaseAtom(
+      atom,
+      webBase: Uri.parse('https://github.com/'),
+    );
+    expect(entry, isNotNull);
+    expect(entry!.version, 'v9.9.9');
+    expect(entry.notes, contains('发布说明'));
+    expect(entry.notes, contains('403'));
+    expect(
+      entry.url,
+      'https://github.com/WuBarlynn/W-term/releases/tag/v9.9.9',
+    );
+    expect(
+      parseUpdateReleaseAtom(
+        '<feed></feed>',
+        webBase: Uri.parse('https://github.com/'),
+      ),
+      isNull,
+    );
+
+    const html = '''
+<div>
+  <a href="/WuBarlynn/W-term/releases/download/v9.9.9/wterm-macos-9.9.9-1-arm64.dmg">dmg</a>
+  <a href="/WuBarlynn/W-term/releases/download/v9.9.9/wterm-windows-9.9.9-1-setup.exe">exe</a>
+  <a href="/WuBarlynn/W-term/releases/download/v9.0.0/old.dmg">old</a>
+  <a href="/WuBarlynn/W-term/releases/download/v9.9.9/wterm-macos-9.9.9-1-arm64.dmg">dup</a>
+  <a href="https://github.com/WuBarlynn/W-term/releases/download/v9.9.9/SHA256SUMS.txt">sum</a>
+</div>
+''';
+    final assets = parseReleaseAssetsHtml(
+      html,
+      webBase: Uri.parse('https://github.com/'),
+      version: 'v9.9.9',
+    );
+    expect(assets.map((a) => a.name).toList(), [
+      'wterm-macos-9.9.9-1-arm64.dmg',
+      'wterm-windows-9.9.9-1-setup.exe',
+      'SHA256SUMS.txt',
+    ]);
+    expect(
+      assets.first.url,
+      'https://github.com/WuBarlynn/W-term/releases/download/v9.9.9/wterm-macos-9.9.9-1-arm64.dmg',
+    );
+  });
+
+  test('403 API rate limit falls back to release feed without error', () async {
+    resetUpdateCheckBackoff();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var apiCalls = 0;
+    server.listen((request) async {
+      final path = request.uri.path;
+      if (path.startsWith('/repos/')) {
+        apiCalls++;
+        request.response.statusCode = HttpStatus.forbidden;
+        request.response.write('{"message":"API rate limit exceeded"}');
+        await request.response.close();
+        return;
+      }
+      if (path.endsWith('/releases.atom')) {
+        request.response.headers.contentType = ContentType(
+          'application',
+          'atom+xml',
+        );
+        request.response.write('''<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <link rel="alternate" type="text/html" href="https://github.com/WuBarlynn/W-term/releases/tag/v9.9.9"/>
+    <content type="html">&lt;p&gt;New release&lt;/p&gt;</content>
+  </entry>
+</feed>''');
+        await request.response.close();
+        return;
+      }
+      if (path.endsWith('/releases/expanded_assets/v9.9.9')) {
+        request.response.headers.contentType = ContentType.html;
+        request.response.write(
+          '<a href="/WuBarlynn/W-term/releases/download/v9.9.9/wterm-macos-9.9.9-1-arm64.dmg">dmg</a>',
+        );
+        await request.response.close();
+        return;
+      }
+      request.response.statusCode = HttpStatus.notFound;
+      await request.response.close();
+    });
+    final base = Uri.parse('http://127.0.0.1:${server.port}/');
+    Object? error;
+    final info = await checkForUpdate(
+      apiBase: base,
+      webBase: base,
+      onError: (value) => error = value,
+    );
+    expect(error, isNull);
+    expect(info, isNotNull);
+    expect(info!.version, 'v9.9.9');
+    expect(info.notes, contains('New release'));
+    expect(
+      info.assetFor('macos', arch: 'arm64')?.name,
+      'wterm-macos-9.9.9-1-arm64.dmg',
+    );
+    expect(apiCalls, 1);
+
+    final second = await checkForUpdate(
+      apiBase: base,
+      webBase: base,
+      onError: (value) => error = value,
+    );
+    expect(second?.version, 'v9.9.9');
+    expect(apiCalls, 1);
+    expect(error, isNull);
+    resetUpdateCheckBackoff();
+  });
 }

@@ -1,6 +1,14 @@
 # 开发与验证记录
 
-更新日期：2026-12-21。当前版本：1.1.58 (191) 开发预览。修复顶部栏/Windows 旧同步按钮空白并移除重复 AI 按钮；AI 回复支持 Markdown；AI 配置改为跨平台共享同步；新增 SQLCipher AI 对话历史、分片同步与 JSON 导出导入；优化同步记录粒度与容量上限。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-21。当前版本：1.1.59 (192) 开发预览。修复检查更新匿名 GitHub API 403：新增发布 Atom 源与附件 HTML 回退通道及 30 分钟限流跳过；其余功能与 1.1.58 一致。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.59 检查更新 403 修复与发布页回退（2026-12-21）
+
+- 原因：`checkForUpdate` 直接请求未认证的 `https://api.github.com/repos/WuBarlynn/W-term/releases/latest`，GitHub 对匿名 API 按 IP 限制 60 次/小时；共享出口 IP 或频繁重启应用会触发 403，原实现直接报“GitHub 更新服务返回 403”。
+- 修复：`update_checker.dart` 在 API 非 200 或网络错误时回退到 `https://github.com/WuBarlynn/W-term/releases.atom` 解析最新版本/发布说明，再请求 `releases/expanded_assets/<tag>` HTML 解析各平台附件并生成 `UpdateAsset`；API 返回 403/429 后本次运行内暂停 API 30 分钟直接走回退；API 200 且版本不新时直接返回最新，不额外请求回退通道；附件页失败时仍返回版本信息并允许打开发布页。
+- 解析器：新增 `parseUpdateReleaseAtom`、`parseReleaseAssetsHtml`、HTML 实体解码与纯文本转换；所有平台（macOS/Windows/Linux/Android）共用检查逻辑，下载仍走 GitHub Release 重定向、SHA256SUMS 校验与原有安装流程。
+- 验证：Flutter 全量 **489 项**测试与 `flutter analyze` 通过（新增 Atom/附件 HTML 解析、本地 HTTP 模拟 API 403 回退成功、第二次检查跳过 API 的测试）；Rust 本轮未改动。
+- 发布：[v1.1.59](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.59) CI 与 9 项附件校验结果待记录。
 
 ## 1.1.58 顶部栏空白、AI Markdown、共享配置与 SQLCipher 对话历史同步（2026-12-21）
 

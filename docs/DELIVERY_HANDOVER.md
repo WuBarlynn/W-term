@@ -1,10 +1,10 @@
 # W Term 交付与继续开发交接文档
 
 更新日期：2026-12-21  
-当前正式版本：**1.1.58 (191)**
-最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.58
+当前正式版本：**1.1.59 (192)**
+最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.59
 
-本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.58.md`。
+本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.59.md`。
 
 ---
 
@@ -24,13 +24,13 @@
 ## 2. 当前交付状态
 
 - 版本常量三处必须同步：
-  - `pubspec.yaml`：`version: 1.1.58+191`
-  - `lib/app/update_checker.dart`：`appVersion = '1.1.58'`、`appBuild = '191'`
+  - `pubspec.yaml`：`version: 1.1.59+192`
+  - `lib/app/update_checker.dart`：`appVersion = '1.1.59'`、`appBuild = '192'`
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
-  - 主分支 CI [50739924055](https://github.com/WuBarlynn/W-term/actions/runs/50739924055) 全绿；标签工作流 [50743444205](https://github.com/WuBarlynn/W-term/actions/runs/50743444205) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功。
-  - Release 共 9 个条目（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android APK、Linux x64/arm64 tar.gz、SHA256SUMS.txt）；下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，`scripts/verify-release-artifacts.sh 1.1.58 191` 通过，IPA 版本 1.1.58 (191)，APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`（CI `apksigner` 固定签名校验通过）。
-  - Flutter 全量 **487 项测试**通过（新增 AI 历史编解码/分片/裁剪/导入合并、共享 AI 配置与平台设置合并、Markdown 渲染与历史列表/切换/删除测试），`flutter analyze` 无问题；Rust 核心新增 SQLCipher `conversations` 校验与共享 AI/历史同步信封测试，当前 **130 passed / 20 ignored**、fmt/clippy 校验通过。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
+  - 主分支 CI 与标签工作流结果待记录，见 `docs/STATUS.md` 顶部 1.1.59 记录。
+  - Release 共 9 个条目（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android APK、Linux x64/arm64 tar.gz、SHA256SUMS.txt）；下载后 SHA-256、IPA/APK 版本与 APK 签名指纹校验待记录。
+  - Flutter 全量 **489 项测试**通过（新增发布 Atom/附件 HTML 解析与 API 403 自动回退测试），`flutter analyze` 无问题；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
 
 ---
@@ -68,7 +68,7 @@
 | `.github/workflows/linux.yml` | Linux 专用可复用/手动工作流（Ubuntu x64 / arm64 构建、打包、可选附加到已有 Release） |
 | `scripts/package-linux.sh` | 打包 Linux tar.gz（ELF 架构、版本字符串与 bundle 结构检查） |
 | `scripts/verify-release-artifacts.sh` | 发布附件结构与 SHA256 校验（存在 Linux 包时一并校验 7/9 项） |
-| `test/` | 487 项 Flutter 测试 |
+| `test/` | 489 项 Flutter 测试 |
 | `docs/` | STATUS、功能审计、路线图、发布说明与专题文档 |
 
 ---

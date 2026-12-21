@@ -3,9 +3,10 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
-const appVersion = '1.1.58';
-const appBuild = '191';
+const appVersion = '1.1.59';
+const appBuild = '192';
 
 class UpdateAsset {
   final String name, url;
@@ -199,25 +200,255 @@ UpdateInfo? parseUpdateRelease(Map<dynamic, dynamic> value) {
   );
 }
 
+const _updateRepository = 'WuBarlynn/W-term';
+const _updateUserAgent = 'W-Term/$appVersion';
+DateTime _updateApiSuspendedUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+@visibleForTesting
+void resetUpdateCheckBackoff() {
+  _updateApiSuspendedUntil = DateTime.fromMillisecondsSinceEpoch(0);
+}
+
+String _decodeHtmlEntities(String value) {
+  const named = {
+    'amp': '&',
+    'lt': '<',
+    'gt': '>',
+    'quot': '"',
+    'apos': "'",
+    'nbsp': ' ',
+  };
+  return value.replaceAllMapped(
+    RegExp(r'&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);'),
+    (match) {
+      final entity = match.group(1)!;
+      if (entity.startsWith('#x') || entity.startsWith('#X')) {
+        final code = int.tryParse(entity.substring(2), radix: 16);
+        return code == null ? match.group(0)! : String.fromCharCode(code);
+      }
+      if (entity.startsWith('#')) {
+        final code = int.tryParse(entity.substring(1));
+        return code == null ? match.group(0)! : String.fromCharCode(code);
+      }
+      return named[entity] ?? match.group(0)!;
+    },
+  );
+}
+
+String _htmlToPlainText(String html) {
+  var text = html
+      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+      .replaceAll(
+        RegExp(r'</(p|div|li|h[1-6]|tr)>', caseSensitive: false),
+        '\n',
+      )
+      .replaceAll(RegExp(r'<li[^>]*>', caseSensitive: false), '· ')
+      .replaceAll(RegExp(r'<[^>]+>'), '');
+  text = _decodeHtmlEntities(text);
+  return text
+      .replaceAll(RegExp(r'[ \t]+'), ' ')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
+
+class UpdateReleaseFeedEntry {
+  final String version, url, notes;
+  const UpdateReleaseFeedEntry({
+    required this.version,
+    required this.url,
+    required this.notes,
+  });
+}
+
+/// Parses the first entry of `releases.atom`, which GitHub serves without the
+/// REST API rate limit.
+UpdateReleaseFeedEntry? parseUpdateReleaseAtom(
+  String xml, {
+  required Uri webBase,
+}) {
+  final entry = RegExp(r'<entry>([\s\S]*?)</entry>').firstMatch(xml)?.group(1);
+  if (entry == null) return null;
+  final link = RegExp(r'<link[^>]*href="([^"]+)"[^>]*>')
+      .firstMatch(entry)
+      ?.group(1);
+  if (link == null) return null;
+  final href = _decodeHtmlEntities(link);
+  final uri = Uri.tryParse(href);
+  if (uri == null) return null;
+  final parts = uri.pathSegments;
+  final tagIndex = parts.indexOf('tag');
+  if (tagIndex < 0 || tagIndex + 1 >= parts.length) return null;
+  final version = parts[tagIndex + 1].trim();
+  if (version.isEmpty) return null;
+  final content = RegExp(r'<content[^>]*>([\s\S]*?)</content>')
+      .firstMatch(entry)
+      ?.group(1);
+  final notes = content == null
+      ? ''
+      : _htmlToPlainText(_decodeHtmlEntities(content));
+  return UpdateReleaseFeedEntry(
+    version: version,
+    url: webBase.resolve('$_updateRepository/releases/tag/$version').toString(),
+    notes: notes,
+  );
+}
+
+/// Extracts release asset links from GitHub's `expanded_assets` fragment.
+List<UpdateAsset> parseReleaseAssetsHtml(
+  String html, {
+  required Uri webBase,
+  required String version,
+}) {
+  final assets = <UpdateAsset>[];
+  final seen = <String>{};
+  final pattern = RegExp(
+    r'''href=["']([^"']*/releases/download/[^"']+)["']''',
+    caseSensitive: false,
+  );
+  for (final match in pattern.allMatches(html)) {
+    final href = _decodeHtmlEntities(match.group(1)!);
+    final resolved = webBase.resolve(href);
+    final segments = resolved.pathSegments;
+    final downloadIndex = segments.indexOf('download');
+    if (downloadIndex < 0 ||
+        downloadIndex + 2 >= segments.length ||
+        segments[downloadIndex + 1] != version) {
+      continue;
+    }
+    final name = segments.sublist(downloadIndex + 2).join('/');
+    if (name.isEmpty || !seen.add(name)) continue;
+    assets.add(UpdateAsset(name, resolved.toString()));
+  }
+  return assets;
+}
+
+Future<String> _readUpdateResponse(
+  HttpClientResponse response, {
+  required Duration idle,
+}) => utf8.decoder.bind(response.timeout(idle)).join().timeout(idle);
+
+Future<UpdateInfo?> _checkUpdateViaApi(HttpClient client, Uri apiBase) async {
+  final request = await client
+      .getUrl(apiBase.resolve('repos/$_updateRepository/releases/latest'))
+      .timeout(const Duration(seconds: 10));
+  request.headers.set('Accept', 'application/vnd.github+json');
+  request.headers.set('X-GitHub-Api-Version', '2026-03-10');
+  request.headers.set('User-Agent', _updateUserAgent);
+  final response = await request.close().timeout(const Duration(seconds: 15));
+  final status = response.statusCode;
+  if (status != 200) {
+    await response.drain<void>().catchError((Object _) {});
+    if (status == 403 || status == 429) {
+      _updateApiSuspendedUntil = DateTime.now().add(
+        const Duration(minutes: 30),
+      );
+    }
+    throw StateError('GitHub 更新接口返回 $status');
+  }
+  final body = await _readUpdateResponse(
+    response,
+    idle: const Duration(seconds: 15),
+  );
+  final value = jsonDecode(body);
+  if (value is! Map) throw const FormatException('更新信息格式无效');
+  return parseUpdateRelease(value);
+}
+
+Future<UpdateInfo?> _checkUpdateViaReleasePage(
+  HttpClient client,
+  Uri webBase,
+) async {
+  final feedRequest = await client
+      .getUrl(webBase.resolve('$_updateRepository/releases.atom'))
+      .timeout(const Duration(seconds: 10));
+  feedRequest.headers.set('User-Agent', _updateUserAgent);
+  feedRequest.headers.set('Accept', 'application/atom+xml, application/xml');
+  final feedResponse = await feedRequest.close().timeout(
+    const Duration(seconds: 15),
+  );
+  if (feedResponse.statusCode != 200) {
+    await feedResponse.drain<void>().catchError((Object _) {});
+    throw StateError('GitHub 发布源返回 ${feedResponse.statusCode}');
+  }
+  final feedBody = await _readUpdateResponse(
+    feedResponse,
+    idle: const Duration(seconds: 15),
+  );
+  final entry = parseUpdateReleaseAtom(feedBody, webBase: webBase);
+  if (entry == null) throw const FormatException('GitHub 发布源格式无效');
+  if (!isNewerVersion(entry.version, appVersion)) return null;
+  var assets = const <UpdateAsset>[];
+  try {
+    final assetsRequest = await client
+        .getUrl(
+          webBase.resolve(
+            '$_updateRepository/releases/expanded_assets/${entry.version}',
+          ),
+        )
+        .timeout(const Duration(seconds: 10));
+    assetsRequest.headers.set('User-Agent', _updateUserAgent);
+    assetsRequest.headers.set('Accept', 'text/html');
+    final assetsResponse = await assetsRequest.close().timeout(
+      const Duration(seconds: 15),
+    );
+    if (assetsResponse.statusCode == 200) {
+      final html = await _readUpdateResponse(
+        assetsResponse,
+        idle: const Duration(seconds: 15),
+      );
+      assets = parseReleaseAssetsHtml(
+        html,
+        webBase: webBase,
+        version: entry.version,
+      );
+    } else {
+      await assetsResponse.drain<void>().catchError((Object _) {});
+    }
+  } catch (_) {
+    // Release exists; the dialog can still open the release page manually.
+  }
+  return UpdateInfo(
+    version: entry.version,
+    url: entry.url,
+    notes: entry.notes,
+    assets: assets,
+  );
+}
+
+String _shortUpdateError(Object error) {
+  final text = error.toString().replaceFirst('Bad state: ', '');
+  return text.length > 160 ? '${text.substring(0, 160)}…' : text;
+}
+
 Future<UpdateInfo?> checkForUpdate({
   void Function(Object error)? onError,
+  Uri? apiBase,
+  Uri? webBase,
 }) async {
+  final api = apiBase ?? Uri.parse('https://api.github.com/');
+  final web = webBase ?? Uri.parse('https://github.com/');
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   try {
-    final request = await client.getUrl(
-      Uri.parse(
-        'https://api.github.com/repos/WuBarlynn/W-term/releases/latest',
-      ),
-    );
-    request.headers.set('Accept', 'application/vnd.github+json');
-    request.headers.set('User-Agent', 'W-Term/$appVersion');
-    final response = await request.close().timeout(const Duration(seconds: 15));
-    if (response.statusCode != 200) {
-      throw StateError('GitHub 更新服务返回 ${response.statusCode}');
+    Object? apiError;
+    if (!DateTime.now().isBefore(_updateApiSuspendedUntil)) {
+      try {
+        return await _checkUpdateViaApi(client, api);
+      } catch (error) {
+        apiError = error;
+      }
     }
-    final value = jsonDecode(await utf8.decoder.bind(response).join());
-    if (value is! Map) throw const FormatException('更新信息格式无效');
-    return parseUpdateRelease(value);
+    try {
+      return await _checkUpdateViaReleasePage(client, web);
+    } catch (fallbackError) {
+      final error = apiError == null
+          ? fallbackError
+          : StateError(
+              'GitHub 更新服务不可用（${_shortUpdateError(apiError)}；'
+              '备用通道：${_shortUpdateError(fallbackError)}）',
+            );
+      onError?.call(error);
+      return null;
+    }
   } catch (error) {
     onError?.call(error);
     return null;
