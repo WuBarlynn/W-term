@@ -21,7 +21,7 @@ W Term 1.1.57（构建 190）提供 macOS Apple Silicon / Intel、iOS/iPadOS、W
 ## 验证
 
 - Flutter 全量 481 项测试与 `flutter analyze` 通过（新增 AI 思考内容回传与历史保留、AI Enter 发送、后台终端未读状态、tmux 列表解析与新建刷新、监控分区渐进刷新/悬停提示/网卡表格/ps 过滤等测试）；Rust 核心本轮未改动。
-- 主分支 CI 与标签工作流通过后发布，Release 附件包含 macOS arm64 / Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 / arm64 tar.gz 与 `SHA256SUMS.txt`，重新下载校验 SHA-256、IPA/APK 版本与 APK 签名指纹。
+- 主分支 CI `50719949866` 与标签工作流 `50722911621` 全部成功（validate、Windows、Android、Linux x64/arm64、apple-release、publish）；Release 附件共 9 项：macOS arm64 / Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 / arm64 tar.gz 与 `SHA256SUMS.txt`。重新下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，`scripts/verify-release-artifacts.sh 1.1.57 190` 通过，IPA 版本 1.1.57 (190)，APK 含 classes.dex 与 arm64-v8a / armeabi-v7a / x86_64 的 `libapp.so` / `libwterm_core.so`（CI `apksigner` 固定签名校验通过），Linux 两架构 bundle / ELF / 版本字符串核对通过。
 
 ## 尚未完成的验收
 

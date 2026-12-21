@@ -28,8 +28,8 @@
   - `lib/app/update_checker.dart`：`appVersion = '1.1.57'`、`appBuild = '190'`
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
-  - 主分支 CI 与标签工作流结果待记录，见 `docs/STATUS.md` 顶部 1.1.57 记录。
-  - Release 共 9 个条目（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android APK、Linux x64/arm64 tar.gz、SHA256SUMS.txt）；下载后 SHA-256、IPA/APK 版本与 APK 签名指纹校验待记录。
+  - 主分支 CI [50719949866](https://github.com/WuBarlynn/W-term/actions/runs/50719949866) 全绿；标签工作流 [50722911621](https://github.com/WuBarlynn/W-term/actions/runs/50722911621) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功。
+  - Release 共 9 个条目（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android APK、Linux x64/arm64 tar.gz、SHA256SUMS.txt）；下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，`scripts/verify-release-artifacts.sh 1.1.57 190` 通过，IPA 版本 1.1.57 (190)，APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`（CI `apksigner` 固定签名校验通过）。
   - Flutter 全量 **481 项测试**通过（新增 AI reasoning_content 回传/历史、Enter 发送、tmux 解析与新建、后台终端未读、监控渐进刷新/悬停提示/网卡对齐/ps 过滤测试），`flutter analyze` 无问题；Rust 核心未改动，CI 继续运行 **128 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
 

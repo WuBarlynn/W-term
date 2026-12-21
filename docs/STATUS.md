@@ -9,8 +9,8 @@
 - 后台终端：`BackgroundTerminal.unreadFor` / `markSeen` 记录每个连接未读数；`run` 累加未读，`clear` 与标记已读清零；`BackgroundTerminalPanel` 增加 `active`，仅活动时自动标记已读；Workspace 顶部按钮与侧栏标签改用未读数并监听未读变化。
 - 系统监控：`SystemMonitorPanel` 移除首屏 `loading` 转圈，所有卡片立即显示；`_sample` 并行执行 `_sampleMetrics` / `_sampleProcesses` / `_sampleDocker`，各分区完成即 `setState` 更新并保留旧值，错误分项显示。实时占用图增加纵轴百分比、当前 CPU/内存百分比图例和鼠标悬停时间/CPU/内存百分比提示与垂直高亮；`NetworkCounters.ratesSinceList` / `NetworkRate` 提供结构化速率，网卡流量改为对齐表头与三列表格；`parseProcessUsage` 过滤 `ps` 自身，监控命令 `head -11` 保证仍可显示 10 条真实进程；旧 `SystemMonitorDialog` 进程输出同样过滤 `ps`。移除监控底部说明、旧监控对话框底部说明，精简后台终端/AI/tmux 说明文案。
 - 侧栏悬浮拉手：`SidePanelFloatingToggle` 移除左侧边框装饰与凸出竖条，改为裁切圆角的干净悬浮拉手。
-- 验证：Flutter 全量 **481 项**测试与 `flutter analyze` 通过（新增 `tmux_sessions_test.dart`、`system_monitor_panel_test.dart` 以及 AI reasoning/历史/Enter、后台终端未读、网卡结构化速率与 ps 过滤回归）；Rust 核心未改动。
-- 发布：[v1.1.57](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.57) CI 与 9 项附件校验结果待记录。
+- 验证：Flutter 全量 **481 项**测试与 `flutter analyze` 通过（新增 `tmux_sessions_test.dart`、`system_monitor_panel_test.dart` 以及 AI reasoning/历史/Enter、后台终端未读、网卡结构化速率与 ps 过滤回归）；Rust 核心未改动，CI 的 Rust 测试/fmt/clippy 通过。
+- 发布：[v1.1.57](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.57) 完成。主分支 CI [50719949866](https://github.com/WuBarlynn/W-term/actions/runs/50719949866) 全绿；标签工作流 [50722911621](https://github.com/WuBarlynn/W-term/actions/runs/50722911621) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功。Release 共 9 个附件（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64/arm64 tar.gz 与 `SHA256SUMS.txt`）；下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，`scripts/verify-release-artifacts.sh 1.1.57 190` 通过，IPA 版本 1.1.57 (190)，APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`（CI `apksigner` 固定签名校验通过），Linux 两架构 bundle/ELF/版本字符串核对通过。
 
 ## 1.1.56 右侧统一侧栏、监控卡片、AI 后台终端与标签命名（2026-12-21）
 
