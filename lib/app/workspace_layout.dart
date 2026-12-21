@@ -11,6 +11,20 @@ String paneDragData(String sessionId) => 'pane:$sessionId';
 String? paneDragSessionId(String data) =>
     data.startsWith('pane:') ? data.substring(5) : null;
 
+/// Top tab label: custom name, aggregated split label, or host display name.
+String tabDisplayTitle({
+  String? customName,
+  required List<String> hostNames,
+  String fallback = '会话',
+}) {
+  final custom = customName?.trim() ?? '';
+  if (custom.isNotEmpty) return custom;
+  if (hostNames.length > 1) return '聚合窗口 · ${hostNames.length} 台主机';
+  if (hostNames.isEmpty) return fallback;
+  final name = hostNames.first.trim();
+  return name.isEmpty ? fallback : name;
+}
+
 /// Sessions that receive a pane's keystrokes. The source pane is excluded and
 /// only currently connected sessions are eligible.
 List<String> broadcastTargetIds({

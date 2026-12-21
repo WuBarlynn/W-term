@@ -63,7 +63,15 @@ class TerminalPane extends StatefulWidget {
   final ValueChanged<String>? onOpenDirectory;
   final VoidCallback? onToggleFiles;
   final VoidCallback? onOpenForwarding;
+  final VoidCallback? onOpenAi;
+  final VoidCallback? onOpenMonitor;
+  final VoidCallback? onOpenBackground;
+  final VoidCallback? onOpenTmux;
   final bool filesOpen;
+  final bool aiOpen;
+  final bool monitorOpen;
+  final bool backgroundOpen;
+  final bool tmuxOpen;
   final VoidCallback onActivate;
   final VoidCallback? onSplitHorizontal;
   final VoidCallback? onSplitVertical;
@@ -86,7 +94,15 @@ class TerminalPane extends StatefulWidget {
     this.onOpenDirectory,
     this.onToggleFiles,
     this.onOpenForwarding,
+    this.onOpenAi,
+    this.onOpenMonitor,
+    this.onOpenBackground,
+    this.onOpenTmux,
     this.filesOpen = false,
+    this.aiOpen = false,
+    this.monitorOpen = false,
+    this.backgroundOpen = false,
+    this.tmuxOpen = false,
     required this.onActivate,
     this.onSplitHorizontal,
     this.onSplitVertical,
@@ -2152,28 +2168,40 @@ class _TerminalPaneState extends State<TerminalPane> {
     if (value == 'reconnect') {
       widget.onReconnect?.call();
     } else if (value == 'ai') {
-      await showDialog<void>(
-        context: context,
-        builder: (_) => AiAssistantDialog(session: widget.session),
-      );
+      if (widget.onOpenAi != null) {
+        widget.onOpenAi!();
+      } else {
+        await showDialog<void>(
+          context: context,
+          builder: (_) => AiAssistantDialog(session: widget.session),
+        );
+      }
     } else if (value == 'share-image') {
       await shareImage();
     } else if (value == 'tmux') {
-      await showDialog<void>(
-        context: context,
-        builder: (_) => TmuxDialog(
-          connectionId: widget.session.connectionId,
-          title: widget.session.title,
-        ),
-      );
+      if (widget.onOpenTmux != null) {
+        widget.onOpenTmux!();
+      } else {
+        await showDialog<void>(
+          context: context,
+          builder: (_) => TmuxDialog(
+            connectionId: widget.session.connectionId,
+            title: widget.session.title,
+          ),
+        );
+      }
     } else if (value == 'monitor') {
-      await showDialog<void>(
-        context: context,
-        builder: (_) => SystemMonitorDialog(
-          connectionId: widget.session.connectionId,
-          title: widget.session.title,
-        ),
-      );
+      if (widget.onOpenMonitor != null) {
+        widget.onOpenMonitor!();
+      } else {
+        await showDialog<void>(
+          context: context,
+          builder: (_) => SystemMonitorDialog(
+            connectionId: widget.session.connectionId,
+            title: widget.session.title,
+          ),
+        );
+      }
     } else if (value == 'horizontal') {
       widget.onSplitHorizontal?.call();
     } else if (value == 'vertical') {
@@ -2500,6 +2528,51 @@ class _TerminalPaneState extends State<TerminalPane> {
                 ],
               ),
             ),
+          if (constraints.maxWidth >= 700 && widget.onOpenAi != null)
+            IconButton(
+              tooltip: widget.aiOpen ? '关闭 AI 助手' : 'AI 助手',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 30),
+              onPressed: widget.onOpenAi,
+              icon: Icon(
+                Icons.auto_awesome,
+                color: widget.aiOpen
+                    ? const Color(0xff8ecdf5)
+                    : const Color(0xffa5adba),
+                size: 17,
+              ),
+            ),
+          if (constraints.maxWidth >= 700 && widget.onOpenMonitor != null)
+            IconButton(
+              tooltip: widget.monitorOpen ? '关闭系统监控' : '系统监控',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 30),
+              onPressed: widget.onOpenMonitor,
+              icon: Icon(
+                Icons.monitor_heart_outlined,
+                color: widget.monitorOpen
+                    ? const Color(0xff8ecdf5)
+                    : const Color(0xffa5adba),
+                size: 17,
+              ),
+            ),
+          if (constraints.maxWidth >= 700 && widget.onOpenTmux != null)
+            IconButton(
+              tooltip: widget.tmuxOpen ? '关闭 tmux 面板' : 'tmux 会话',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 30),
+              onPressed: widget.onOpenTmux,
+              icon: Icon(
+                Icons.view_agenda_outlined,
+                color: widget.tmuxOpen
+                    ? const Color(0xff8ecdf5)
+                    : const Color(0xffa5adba),
+                size: 17,
+              ),
+            ),
           if (widget.onSplitBack != null)
             IconButton(
               tooltip: '拆分分屏（移到新标签）',
@@ -2638,6 +2711,14 @@ class _TerminalPaneState extends State<TerminalPane> {
                   value: 'reconnect',
                   child: Text('重新连接（回车）'),
                 ),
+              if (!widget.session.isLocal) ...[
+                if (!ended && widget.onOpenMonitor != null)
+                  const PopupMenuItem(value: 'monitor', child: Text('系统监控')),
+                if (!ended && widget.onOpenTmux != null)
+                  const PopupMenuItem(value: 'tmux', child: Text('tmux 会话')),
+                if (widget.onOpenAi != null)
+                  const PopupMenuItem(value: 'ai', child: Text('AI 助手')),
+              ],
               if (compact &&
                   (pluginSettings.showStatusBar || _showConnectionInfo))
                 const PopupMenuItem(value: 'info', child: Text('连接信息与运行状态')),
@@ -2650,8 +2731,6 @@ class _TerminalPaneState extends State<TerminalPane> {
                   ),
                 if (widget.onOpenForwarding != null)
                   const PopupMenuItem(value: 'forwarding', child: Text('端口转发')),
-                if (!ended && !widget.session.isLocal)
-                  const PopupMenuItem(value: 'monitor', child: Text('系统监控')),
                 if (!ended)
                   const PopupMenuItem(value: 'paste', child: Text('粘贴')),
                 if (widget.snippets != null && !ended)

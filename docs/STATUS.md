@@ -1,6 +1,14 @@
 # 开发与验证记录
 
-更新日期：2026-12-20。当前版本：1.1.55 (188) 开发预览。桌面同步浮窗贴紧左下角同步按钮；点击同步后在后台运行，浮窗/设置可随时关闭等待，完成后提示结果。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-21。当前版本：1.1.56 (189) 开发预览。右侧统一侧边栏接入文件、监控卡片、AI、后台终端与 tmux；系统监控新增 Top 进程与 Docker 实时卡片；AI 支持多服务商、全终端上下文、当前/后台终端执行与高危强制审批；顶部标签显示主机名称与聚合窗口。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.56 右侧统一侧栏、监控卡片、AI 后台终端与标签命名（2026-12-21）
+
+- 右侧统一侧栏：新增 `RightSidebar` / `SidePanelState`（`lib/features/right_sidebar.dart`），`_TabView` 移除 44px 文件 rail 与白色占位，改为完整隐藏 + 右边缘悬浮拉手（`side-panel-floating-toggle`）与侧栏头部隐藏按钮；面板状态通过 Offstage 保留，宽屏可拖拽调宽（280–620），窄屏占满。
+- 面板接入：文件面板保留原能力（收起即完全隐藏侧栏）；系统监控改为 `SystemMonitorPanel` 卡片（CPU/内存/负载/磁盘/SSH 延迟曲线、网卡流量、Top 进程复制/结束 PID、Docker 容器状态/CPU/内存与确认后重启/停止，5 秒刷新）；tmux 对话框支持嵌入式面板；AI 助手重构为 `AiAssistantPanel`；新增 `BackgroundTerminal` / `BackgroundTerminalPanel` 后台终端（独立 SSH 通道，不占标签页，顶部终端按钮打开查看/手动输入/清空）。
+- AI：`AiProviderPreset` 新增 OpenAI / DeepSeek / 通义千问 / Moonshot / 智谱 / Gemini（OpenAI 兼容）/ SiliconFlow / OpenRouter / Ollama 预设；默认读取全部终端内容（可切换最近行数），发送前脱敏预览；新增 `isHighRiskCommand` / `aiCommandNeedsApproval`，高危命令在所有权限模式下强制弹出审批；AI 命令可在当前终端执行或在后台终端执行并显示结果。
+- 标签与顶部按钮：`_tabTitle` 使用主机名称（自定义名优先），分屏显示“聚合窗口 · N 台主机”；顶部会话栏新增 AI 助手与后台终端按钮。
+- 验证：Flutter 全量 **473 项**测试与 `flutter analyze` 通过（新增 `right_sidebar_test.dart`、`background_terminal_test.dart`、`ai_assistant_panel_test.dart`、监控解析、AI 审批/上下文/预设与终端按钮路由测试）；Rust 核心未改动。
 
 ## 1.1.55 同步浮窗贴紧与后台同步（2026-12-20）
 

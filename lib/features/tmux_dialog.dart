@@ -8,10 +8,16 @@ import '../src/rust/api/client.dart' as native;
 
 class TmuxDialog extends StatefulWidget {
   final String connectionId, title;
+  final bool embedded;
+  final bool active;
+  final VoidCallback? onAttached;
   const TmuxDialog({
     super.key,
     required this.connectionId,
     required this.title,
+    this.embedded = false,
+    this.active = true,
+    this.onAttached,
   });
   @override
   State<TmuxDialog> createState() => _TmuxDialogState();
@@ -29,10 +35,22 @@ class _TmuxDialogState extends State<TmuxDialog> {
   @override
   void initState() {
     super.initState();
-    load();
+    if (widget.active) load();
     refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!loading && mounted) load();
+      if (widget.active && !loading && mounted) load();
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant TmuxDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.connectionId != widget.connectionId) {
+      sessions = [];
+      selected.clear();
+      load();
+    } else if (!oldWidget.active && widget.active && sessions.isEmpty) {
+      load();
+    }
   }
 
   @override
@@ -132,7 +150,12 @@ class _TmuxDialogState extends State<TmuxDialog> {
       connectionId: widget.connectionId,
       bytes: utf8.encode("tmux attach -t '$name'\n"),
     );
-    if (mounted) Navigator.pop(context);
+    if (!mounted) return;
+    if (widget.embedded) {
+      widget.onAttached?.call();
+    } else {
+      Navigator.pop(context);
+    }
   }
 
   Future<void> rename(String oldName) async {
@@ -232,120 +255,116 @@ class _TmuxDialogState extends State<TmuxDialog> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('tmux 会话 · ${widget.title}'),
-    content: SizedBox(
-      width: 560,
-      height: 420,
-      child: Column(
+  Widget _body(BuildContext context) => Column(
+    children: [
+      Row(
         children: [
-          Row(
-            children: [
-              const Text(
-                '每 5 秒自动刷新 · 勾选后可批量结束',
-                style: TextStyle(fontSize: 12),
-              ),
-              if (selected.isNotEmpty)
-                TextButton(
-                  onPressed: loading ? null : killSelected,
-                  child: Text('结束所选（${selected.length}）'),
-                ),
-              const Spacer(),
-              IconButton(
-                tooltip: '刷新',
-                onPressed: loading ? null : load,
-                icon: const Icon(Icons.refresh),
-              ),
-              FilledButton.icon(
-                onPressed: loading ? null : create,
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text('新建'),
-              ),
-            ],
-          ),
-          if (error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+          const Text('每 5 秒自动刷新 · 勾选后可批量结束', style: TextStyle(fontSize: 12)),
+          if (selected.isNotEmpty)
+            TextButton(
+              onPressed: loading ? null : killSelected,
+              child: Text('结束所选（${selected.length}）'),
             ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: loading
-                ? const Center(child: CircularProgressIndicator())
-                : sessions.isEmpty
-                ? const Center(child: Text('没有运行中的 tmux 会话'))
-                : ListView(
-                    children: [
-                      for (final (name, windows, attached) in sessions)
-                        ListTile(
-                          leading: Checkbox(
-                            value: selected.contains(name),
-                            onChanged: loading
-                                ? null
-                                : (value) => setState(() {
-                                    if (value == true) {
-                                      selected.add(name);
-                                    } else {
-                                      selected.remove(name);
-                                    }
-                                  }),
-                          ),
-                          title: Row(
-                            children: [
-                              Icon(
-                                attached ? Icons.link : Icons.link_off,
-                                size: 16,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(name),
-                            ],
-                          ),
-                          subtitle: Text(
-                            '$windows 个窗口${attached ? ' · 已连接' : ''}',
-                          ),
-                          onTap: () => attach(name),
-                          trailing: PopupMenuButton<String>(
-                            tooltip: '会话操作',
-                            onSelected: (value) {
-                              if (value == 'attach') attach(name);
-                              if (value == 'detach') {
-                                _run(
-                                  "tmux detach-client -s '$name' 2>/dev/null || true",
-                                  '已分离 tmux 客户端',
-                                );
-                              }
-                              if (value == 'rename') rename(name);
-                              if (value == 'kill') kill(name);
-                            },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(value: 'attach', child: Text('进入')),
-                              PopupMenuItem(
-                                value: 'detach',
-                                child: Text('分离客户端'),
-                              ),
-                              PopupMenuItem(
-                                value: 'rename',
-                                child: Text('重命名'),
-                              ),
-                              PopupMenuItem(value: 'kill', child: Text('结束会话')),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
+          const Spacer(),
+          IconButton(
+            tooltip: '刷新',
+            onPressed: loading ? null : load,
+            icon: const Icon(Icons.refresh),
+          ),
+          FilledButton.icon(
+            onPressed: loading ? null : create,
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('新建'),
           ),
         ],
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('关闭'),
+      if (error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+      const SizedBox(height: 8),
+      Expanded(
+        child: loading
+            ? const Center(child: CircularProgressIndicator())
+            : sessions.isEmpty
+            ? const Center(child: Text('没有运行中的 tmux 会话'))
+            : ListView(
+                children: [
+                  for (final (name, windows, attached) in sessions)
+                    ListTile(
+                      leading: Checkbox(
+                        value: selected.contains(name),
+                        onChanged: loading
+                            ? null
+                            : (value) => setState(() {
+                                if (value == true) {
+                                  selected.add(name);
+                                } else {
+                                  selected.remove(name);
+                                }
+                              }),
+                      ),
+                      title: Row(
+                        children: [
+                          Icon(
+                            attached ? Icons.link : Icons.link_off,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(name),
+                        ],
+                      ),
+                      subtitle: Text('$windows 个窗口${attached ? ' · 已连接' : ''}'),
+                      onTap: () => attach(name),
+                      trailing: PopupMenuButton<String>(
+                        tooltip: '会话操作',
+                        onSelected: (value) {
+                          if (value == 'attach') attach(name);
+                          if (value == 'detach') {
+                            _run(
+                              "tmux detach-client -s '$name' 2>/dev/null || true",
+                              '已分离 tmux 客户端',
+                            );
+                          }
+                          if (value == 'rename') rename(name);
+                          if (value == 'kill') kill(name);
+                        },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'attach', child: Text('进入')),
+                          PopupMenuItem(value: 'detach', child: Text('分离客户端')),
+                          PopupMenuItem(value: 'rename', child: Text('重命名')),
+                          PopupMenuItem(value: 'kill', child: Text('结束会话')),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
       ),
     ],
   );
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.embedded) {
+      return Material(
+        key: const ValueKey('tmux-panel'),
+        color: Colors.transparent,
+        child: _body(context),
+      );
+    }
+    return AlertDialog(
+      title: Text('tmux 会话 · ${widget.title}'),
+      content: SizedBox(width: 560, height: 420, child: _body(context)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
 }

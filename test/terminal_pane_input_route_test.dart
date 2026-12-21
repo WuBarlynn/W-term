@@ -198,6 +198,49 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('terminal tools route to right sidebar panels', (tester) async {
+    tester.view.physicalSize = const Size(1000, 520);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final session = _LiveSession();
+    var ai = 0, monitor = 0, tmux = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TerminalPane(
+            session: session,
+            active: true,
+            onActivate: () {},
+            onOpenAi: () => ai++,
+            onOpenMonitor: () => monitor++,
+            onOpenTmux: () => tmux++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byTooltip('AI 助手'), findsOneWidget);
+    expect(find.byTooltip('系统监控'), findsOneWidget);
+    expect(find.byTooltip('tmux 会话'), findsOneWidget);
+    await tester.tap(find.byTooltip('AI 助手'));
+    await tester.tap(find.byTooltip('系统监控'));
+    await tester.tap(find.byTooltip('tmux 会话'));
+    await tester.pump();
+    expect(ai, 1);
+    expect(monitor, 1);
+    expect(tmux, 1);
+    await tester.tap(find.byTooltip('窗格操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI 助手'), findsWidgets);
+    expect(find.text('系统监控'), findsWidgets);
+    expect(find.text('tmux 会话'), findsWidgets);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('connection details stay behind one toolbar action', (
     tester,
   ) async {

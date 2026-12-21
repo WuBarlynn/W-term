@@ -2,7 +2,7 @@
 
 W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持 macOS、iOS / iPadOS、Windows、Android 与 Ubuntu Linux（x64 / arm64）。界面使用 Flutter，连接、认证、终端流、传输与本地保险库由 Rust 核心处理。
 
-当前版本：**1.1.55 (188)**。
+当前版本：**1.1.56 (189)**。
 
 ## 功能
 
@@ -33,6 +33,10 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - 命令补全、命令历史、固定命令条与宽屏右侧 Dock。
 - 本地 PTY 终端。
 - macOS / Windows / Linux 独立终端窗口与收回。
+- 右侧统一侧边栏：文件、系统监控、AI 助手、后台终端与 tmux 面板；右侧隐藏按钮与边缘悬浮拉手可完全隐藏/恢复，不再保留收起后的文件侧栏占位。
+- 系统监控侧栏卡片：CPU/内存/负载/磁盘/SSH 延迟、实时曲线、网卡流量、Top 进程（PID/CPU/内存）与 Docker 容器实时状态/CPU/内存占用。
+- AI 助手侧栏与顶部入口：支持 OpenAI 兼容多服务商（OpenAI / DeepSeek / 通义 / Kimi / 智谱 / Gemini / SiliconFlow / OpenRouter / Ollama 等）；读取全部终端内容（可切换最近行数）；可在当前终端执行或在后台终端执行，后台终端不占用标签页，可通过顶部终端按钮打开查看与手动输入；高危操作强制审批。
+- 顶部标签显示主机名称（自定义名称优先），分屏标签显示“聚合窗口 · N 台主机”；用户名与地址仍在终端工具栏显示。
 
 ### 文件与传输
 

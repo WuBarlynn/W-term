@@ -197,3 +197,99 @@ List<String> dockerContainerNames(String output) {
   }
   return names;
 }
+
+class ProcessUsage {
+  final int pid;
+  final String command;
+  final double cpu;
+  final double mem;
+  const ProcessUsage({
+    required this.pid,
+    required this.command,
+    required this.cpu,
+    required this.mem,
+  });
+}
+
+/// Parses `ps -eo pid,comm,%cpu,%mem --sort=-%cpu` rows.
+List<ProcessUsage> parseProcessUsage(String output, {int limit = 10}) {
+  final result = <ProcessUsage>[];
+  for (final raw in output.split('\n')) {
+    final line = raw.trim();
+    if (line.isEmpty) continue;
+    final tokens = line.split(RegExp(r'\s+'));
+    if (tokens.length < 4) continue;
+    final pid = int.tryParse(tokens.first);
+    if (pid == null) continue;
+    final cpu = double.tryParse(tokens[tokens.length - 2]);
+    final mem = double.tryParse(tokens[tokens.length - 1]);
+    if (cpu == null || mem == null) continue;
+    final command = tokens.sublist(1, tokens.length - 2).join(' ');
+    if (command.isEmpty) continue;
+    result.add(
+      ProcessUsage(pid: pid, command: command, cpu: cpu, mem: mem),
+    );
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
+class DockerContainerInfo {
+  final String name, image, status, cpu, memoryUsage, memoryPercent;
+  const DockerContainerInfo({
+    required this.name,
+    required this.image,
+    required this.status,
+    this.cpu = '',
+    this.memoryUsage = '',
+    this.memoryPercent = '',
+  });
+}
+
+/// Merges `docker ps --format "{{.Names}}\t{{.Image}}\t{{.Status}}"` with
+/// `docker stats --no-stream --format "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}"`.
+List<DockerContainerInfo> parseDockerContainers(
+  String psOutput, {
+  String statsOutput = '',
+}) {
+  final stats = <String, (String, String, String)>{};
+  for (final raw in statsOutput.split('\n')) {
+    final line = raw.trim();
+    if (line.isEmpty) continue;
+    final parts = line.split('\t');
+    if (parts.length < 4) continue;
+    final name = parts[0].trim();
+    if (name.isEmpty) continue;
+    stats[name] = (parts[1].trim(), parts[2].trim(), parts[3].trim());
+  }
+  final result = <DockerContainerInfo>[];
+  final seen = <String>{};
+  for (final raw in psOutput.split('\n')) {
+    final line = raw.trim();
+    if (line.isEmpty) continue;
+    final parts = line.contains('\t')
+        ? line.split('\t')
+        : line.split(RegExp(r'\s{2,}'));
+    if (parts.length < 3) continue;
+    final name = parts[0].trim();
+    if (name.isEmpty ||
+        name.toUpperCase() == 'NAMES' ||
+        !RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$').hasMatch(name)) {
+      continue;
+    }
+    if (!seen.add(name)) continue;
+    final stat = stats[name];
+    result.add(
+      DockerContainerInfo(
+        name: name,
+        image: parts[1].trim(),
+        status: parts[2].trim(),
+        cpu: stat?.$1 ?? '',
+        memoryUsage: stat?.$2 ?? '',
+        memoryPercent: stat?.$3 ?? '',
+      ),
+    );
+    if (result.length >= 30) break;
+  }
+  return result;
+}

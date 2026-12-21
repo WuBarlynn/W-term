@@ -125,6 +125,53 @@ void main() {
     expect(accumulator.toolCalls.single.toJson()['type'], 'function');
   });
 
+  test('AI provider presets cover common OpenAI-compatible services', () {
+    expect(aiProviderPresets, isNotEmpty);
+    expect(
+      aiProviderPresets.map((p) => p.id).toSet().length,
+      aiProviderPresets.length,
+    );
+    final ids = aiProviderPresets.map((p) => p.id).toSet();
+    expect(
+      ids,
+      containsAll(['openai', 'deepseek', 'qwen', 'moonshot', 'ollama']),
+    );
+    for (final preset in aiProviderPresets) {
+      expect(Uri.tryParse(preset.baseUrl)?.isScheme('http'), isNotNull);
+      expect(preset.defaultModel, isNotEmpty);
+    }
+  });
+
+  test('high-risk commands always require approval', () {
+    expect(isHighRiskCommand('rm -rf /tmp/x'), isTrue);
+    expect(isHighRiskCommand('docker restart web'), isTrue);
+    expect(isHighRiskCommand('sudo systemctl stop nginx'), isTrue);
+    expect(isHighRiskCommand('uptime'), isFalse);
+    expect(isHighRiskCommand('docker ps'), isFalse);
+    expect(aiCommandNeedsApproval('uptime', AiPermission.full), isFalse);
+    expect(aiCommandNeedsApproval('rm -rf /', AiPermission.full), isTrue);
+    expect(
+      aiCommandNeedsApproval('echo hi > /tmp/a', AiPermission.full),
+      isTrue,
+    );
+    expect(aiCommandNeedsApproval('uptime', AiPermission.readOnly), isFalse);
+    expect(
+      aiCommandNeedsApproval('cat /etc/passwd', AiPermission.readOnly),
+      isTrue,
+    );
+    expect(aiCommandNeedsApproval('uptime', AiPermission.ask), isTrue);
+  });
+
+  test('AI terminal context can include the entire scrollback', () {
+    final lines = [for (var i = 0; i < 300; i++) 'line $i'];
+    final all = buildAiTerminalContext(lines);
+    expect(all, contains('line 0'));
+    expect(all, contains('line 299'));
+    final recent = buildAiTerminalContext(lines, contextLines: 5);
+    expect(recent, isNot(contains('line 0')));
+    expect(recent, contains('line 299'));
+  });
+
   test('AI settings round-trip permission and bounds', () {
     final settings = const AiSettings(
       baseUrl: 'https://example.com/v1',

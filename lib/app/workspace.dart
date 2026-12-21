@@ -38,6 +38,11 @@ import 'sync_status.dart';
 import 'synced_settings.dart';
 import '../features/sync_dialog.dart';
 import '../features/sync_status_popover.dart';
+import '../features/right_sidebar.dart';
+import '../features/system_monitor_panel.dart';
+import '../features/ai_assistant_dialog.dart';
+import '../features/background_terminal_panel.dart';
+import 'background_terminal.dart';
 import '../features/snippets_dialog.dart';
 import '../features/command_history_dialog.dart';
 import '../features/host_editor.dart';
@@ -74,6 +79,7 @@ import '../features/connect_dialog.dart';
 import '../features/files_pane.dart';
 import '../features/transfer_status_button.dart';
 import '../features/terminal_pane.dart';
+import '../features/tmux_dialog.dart';
 import '../src/rust/api/client.dart' as native;
 import '../src/rust/api/proxy.dart' show ProxyProfile;
 import 'trust_store.dart';
@@ -136,6 +142,9 @@ class _WorkspaceState extends State<Workspace>
   final scaffoldKey = GlobalKey<ScaffoldState>();
   final hostPanelKey = GlobalKey<HostsPageState>();
   final FolderExpansionState _folderExpansion = FolderExpansionState();
+  final Map<String, SidePanelState> _sidePanels = {};
+  SidePanelState _sidePanelFor(String tabId) =>
+      _sidePanels.putIfAbsent(tabId, SidePanelState.new);
   bool showIdentities = false, sidebarCollapsed = false, focusMode = false;
   double sidebarWidth = 256;
   int identitiesEpoch = 0;
@@ -271,6 +280,10 @@ class _WorkspaceState extends State<Workspace>
     pendingDeepLink.removeListener(_deepLinkReceived);
     _syncRunState.removeListener(_syncRunStateChanged);
     _syncRunState.dispose();
+    for (final panel in _sidePanels.values) {
+      panel.dispose();
+    }
+    _sidePanels.clear();
     const MethodChannel('dev.wterm/biometrics').setMethodCallHandler(null);
     if (Platform.isWindows || Platform.isLinux) {
       unawaited(
@@ -926,12 +939,17 @@ class _WorkspaceState extends State<Workspace>
       tabs.where((tab) => containsSession(tab.root, sessionId)).firstOrNull;
 
   String _tabTitle(WorkspaceTab tab) {
-    final custom = tab.customName?.trim() ?? '';
-    if (custom.isNotEmpty) return custom;
-    final active =
-        _sessionById(tab.activeSessionId) ??
-        _sessionById(firstSession(tab.root) ?? '');
-    return active?.host ?? '会话';
+    final names = <String>[];
+    for (final id in sessionIdsOrdered(tab.root)) {
+      final session = _sessionById(id);
+      final profileName = session?.profile?.name.trim() ?? '';
+      names.add(profileName.isNotEmpty ? profileName : (session?.host ?? ''));
+    }
+    return tabDisplayTitle(
+      customName: tab.customName,
+      hostNames: names,
+      fallback: '会话',
+    );
   }
 
   Future<void> _handleZmodemOffer(ZModemOffer offer) async {
@@ -4357,6 +4375,7 @@ class _WorkspaceState extends State<Workspace>
     onDropTab: _handleTabDrop,
     onLayoutCommitted: _scheduleLayoutSave,
     focusMode: focusMode,
+    sidePanel: _sidePanelFor(tab.id),
   );
 
   bool _pointerOverTab(Offset position) {
@@ -4445,6 +4464,54 @@ class _WorkspaceState extends State<Workspace>
     _emptyTabDragging = false;
   }
 
+  List<Widget> _panelQuickButtons() {
+    final tab = selected >= 0 && selected < tabs.length ? tabs[selected] : null;
+    if (tab == null) return const [];
+    final active =
+        _sessionById(tab.activeSessionId) ??
+        _sessionById(firstSession(tab.root) ?? '');
+    if (active == null || active.terminal.isLocal) return const [];
+    final panel = _sidePanelFor(tab.id);
+    return [
+      ListenableBuilder(
+        listenable: panel,
+        builder: (context, _) {
+          final open = panel.open && panel.panel == RightSidebarPanel.ai;
+          return IconButton(
+            key: const ValueKey('top-ai-button'),
+            tooltip: open ? '关闭 AI 助手' : 'AI 助手',
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.auto_awesome,
+              size: 18,
+              color: open ? Theme.of(context).colorScheme.primary : null,
+            ),
+            onPressed: () => panel.toggle(RightSidebarPanel.ai),
+          );
+        },
+      ),
+      ListenableBuilder(
+        listenable: backgroundTerminal,
+        builder: (context, _) {
+          final count = backgroundTerminal.countFor(active.id);
+          return IconButton(
+            key: const ValueKey('top-background-terminal-button'),
+            tooltip: '后台终端${count > 0 ? '（$count）' : ''}',
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            icon: Badge.count(
+              count: count,
+              isLabelVisible: count > 0,
+              child: const Icon(Icons.terminal_rounded, size: 18),
+            ),
+            onPressed: () => panel.toggle(RightSidebarPanel.background),
+          );
+        },
+      ),
+    ];
+  }
+
   Widget sessionBar(bool wide) => LayoutBuilder(
     builder: (context, constraints) {
       final tight = constraints.maxWidth < 430;
@@ -4488,6 +4555,7 @@ class _WorkspaceState extends State<Workspace>
               ),
             ),
             const TransferStatusButton(),
+            ..._panelQuickButtons(),
             if (tight) ...[
               if (showFavorites) _sessionOverflowMenu(),
             ] else ...[
@@ -5013,6 +5081,7 @@ class _TabView extends StatefulWidget {
   onDropTab;
   final VoidCallback onLayoutCommitted;
   final bool focusMode;
+  final SidePanelState sidePanel;
   const _TabView({
     super.key,
     required this.tab,
@@ -5033,6 +5102,7 @@ class _TabView extends StatefulWidget {
     required this.onClosePane,
     required this.onDropTab,
     required this.onLayoutCommitted,
+    required this.sidePanel,
     this.focusMode = false,
   });
   @override
@@ -5040,10 +5110,11 @@ class _TabView extends StatefulWidget {
 }
 
 class _TabViewState extends State<_TabView> {
-  bool files = false, openedFiles = false;
+  final Set<RightSidebarPanel> _visitedPanels = {};
   bool _compactFilesLayout = false;
-  double filePaneWidth = 340;
+  double sidePanelWidth = 360;
   final _filesKeys = <String, GlobalKey<FilesPaneState>>{};
+
   _Session? _byId(String id) =>
       widget.sessions.where((session) => session.id == id).firstOrNull;
 
@@ -5053,16 +5124,71 @@ class _TabViewState extends State<_TabView> {
   bool _hasSftpCapability(_Session session) =>
       !session.terminal.isLocal && session.connected;
 
+  @override
+  void initState() {
+    super.initState();
+    widget.sidePanel.addListener(_sidePanelChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TabView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sidePanel != widget.sidePanel) {
+      oldWidget.sidePanel.removeListener(_sidePanelChanged);
+      widget.sidePanel.addListener(_sidePanelChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.sidePanel.removeListener(_sidePanelChanged);
+    super.dispose();
+  }
+
+  void _sidePanelChanged() {
+    if (widget.sidePanel.open) _visitedPanels.add(widget.sidePanel.panel);
+    if (mounted) setState(() {});
+  }
+
+  void _showPanel(RightSidebarPanel panel, {String? sessionId}) {
+    if (sessionId != null && widget.tab.activeSessionId != sessionId) {
+      widget.onActivate(sessionId);
+    }
+    _visitedPanels.add(panel);
+    widget.sidePanel.show(panel);
+  }
+
+  bool _panelAvailable(_Session active, RightSidebarPanel panel) =>
+      switch (panel) {
+        RightSidebarPanel.files ||
+        RightSidebarPanel.monitor ||
+        RightSidebarPanel.tmux ||
+        RightSidebarPanel.background => _hasSftpCapability(active),
+        RightSidebarPanel.ai => !active.terminal.isLocal,
+      };
+
+  void _openDefaultPanel(_Session active) {
+    final preferred = widget.sidePanel.lastPanel;
+    final order = [
+      preferred,
+      RightSidebarPanel.files,
+      RightSidebarPanel.monitor,
+      RightSidebarPanel.ai,
+      RightSidebarPanel.background,
+      RightSidebarPanel.tmux,
+    ];
+    for (final panel in order) {
+      if (_panelAvailable(active, panel)) {
+        _showPanel(panel);
+        return;
+      }
+    }
+  }
+
   void _openFilesAt(String sessionId, String path) {
     final target = _byId(sessionId);
     if (target == null || !_hasSftpCapability(target)) return;
-    if (widget.tab.activeSessionId != sessionId) {
-      widget.onActivate(sessionId);
-    }
-    setState(() {
-      files = true;
-      openedFiles = true;
-    });
+    _showPanel(RightSidebarPanel.files, sessionId: sessionId);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _filesKeys[sessionId]?.currentState?.showDirectory(path);
     });
@@ -5071,19 +5197,22 @@ class _TabViewState extends State<_TabView> {
   void _openFilesFor(String sessionId, {bool open = true}) {
     final target = _byId(sessionId);
     if (target == null || !_hasSftpCapability(target)) return;
-    if (widget.tab.activeSessionId != sessionId) {
-      widget.onActivate(sessionId);
+    if (!open) {
+      if (widget.sidePanel.open &&
+          widget.sidePanel.panel == RightSidebarPanel.files) {
+        widget.sidePanel.hide();
+      }
+      return;
     }
     final cwd = target.terminal.currentDirectory;
-    final wasOpened = openedFiles;
-    setState(() {
-      files = open;
-      openedFiles = true;
-    });
-    if (open && _compactFilesLayout) {
+    final wasOpen =
+        widget.sidePanel.open &&
+        widget.sidePanel.panel == RightSidebarPanel.files;
+    if (_compactFilesLayout) {
       FocusManager.instance.primaryFocus?.unfocus();
     }
-    if (!open || !wasOpened || cwd == null || cwd.isEmpty) return;
+    _showPanel(RightSidebarPanel.files, sessionId: sessionId);
+    if (wasOpen || cwd == null || cwd.isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final state = _filesKeys[sessionId]?.currentState;
@@ -5094,7 +5223,12 @@ class _TabViewState extends State<_TabView> {
   }
 
   void _toggleFilesFor(String sessionId) {
-    _openFilesFor(sessionId, open: !files);
+    if (widget.sidePanel.open &&
+        widget.sidePanel.panel == RightSidebarPanel.files) {
+      widget.sidePanel.hide();
+    } else {
+      _openFilesFor(sessionId, open: true);
+    }
   }
 
   void _openForwardingFor(String sessionId) {
@@ -5116,53 +5250,12 @@ class _TabViewState extends State<_TabView> {
     );
   }
 
-  void _fileRailAction(String action, String sessionId) {
-    setState(() {
-      files = true;
-      openedFiles = true;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final state = _filesKeys[sessionId]?.currentState;
-      if (action == 'upload') state?.upload();
-      if (action == 'refresh') state?.refresh();
-    });
-  }
-
-  Widget _fileRail(String sessionId) => Container(
-    width: 44,
-    decoration: BoxDecoration(
-      border: Border(
-        left: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-      ),
-    ),
-    child: Column(
-      children: [
-        const SizedBox(height: 4),
-        IconButton(
-          tooltip: '显示文件',
-          icon: const Icon(Icons.folder_open, size: 18),
-          onPressed: () => setState(() => files = true),
-        ),
-        IconButton(
-          tooltip: '上传文件',
-          icon: const Icon(Icons.upload_file, size: 18),
-          onPressed: () => _fileRailAction('upload', sessionId),
-        ),
-        IconButton(
-          tooltip: '刷新文件列表',
-          icon: const Icon(Icons.refresh, size: 18),
-          onPressed: () => _fileRailAction('refresh', sessionId),
-        ),
-      ],
-    ),
-  );
-
-  Widget _fileResizeHandle() => MouseRegion(
+  Widget _sidePanelResizeHandle() => MouseRegion(
     cursor: SystemMouseCursors.resizeColumn,
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onHorizontalDragUpdate: (details) => setState(() {
-        filePaneWidth = (filePaneWidth - details.delta.dx).clamp(240, 560);
+        sidePanelWidth = (sidePanelWidth - details.delta.dx).clamp(280, 620);
       }),
       child: SizedBox(
         width: 6,
@@ -5193,6 +5286,108 @@ class _TabViewState extends State<_TabView> {
       builder: (context, size) {
         final split = size.maxWidth >= 850;
         _compactFilesLayout = !split;
+        final panelOpen = widget.sidePanel.open;
+        final requestedPanel = widget.sidePanel.panel;
+        final fileAvailable = _hasSftpCapability(active);
+        final items = <RightSidebarItem>[
+          if (fileAvailable)
+            RightSidebarItem(
+              panel: RightSidebarPanel.files,
+              title: '文件',
+              icon: Icons.folder_outlined,
+              child: _visitedPanels.contains(RightSidebarPanel.files)
+                  ? ValueListenableBuilder<String?>(
+                      valueListenable: active.terminal.currentDirectoryNotifier,
+                      builder: (context, cwd, _) => FilesPane(
+                        key: _filesKey(active.id),
+                        connectionId: active.id,
+                        hostId: active.hostId,
+                        endpointKey:
+                            '${active.host}:${active.profile?.port ?? 22}'
+                            ':${active.username}'
+                            ':${active.profile?.identityId ?? ''}'
+                            ':${active.profile?.jumpHostIds.join(',') ?? ''}',
+                        dropActive:
+                            widget.active &&
+                            panelOpen &&
+                            requestedPanel == RightSidebarPanel.files &&
+                            active.connected,
+                        followedPath: cwd,
+                        onCollapse: widget.sidePanel.hide,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          if (fileAvailable)
+            RightSidebarItem(
+              panel: RightSidebarPanel.monitor,
+              title: '监控',
+              icon: Icons.monitor_heart_outlined,
+              child: _visitedPanels.contains(RightSidebarPanel.monitor)
+                  ? SystemMonitorPanel(
+                      connectionId: active.id,
+                      title: active.terminal.title,
+                      active:
+                          widget.active &&
+                          panelOpen &&
+                          requestedPanel == RightSidebarPanel.monitor,
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          if (!active.terminal.isLocal)
+            RightSidebarItem(
+              panel: RightSidebarPanel.ai,
+              title: 'AI',
+              icon: Icons.auto_awesome,
+              child: _visitedPanels.contains(RightSidebarPanel.ai)
+                  ? AiAssistantPanel(
+                      session: active.terminal,
+                      backgroundTerminal: backgroundTerminal,
+                      onOpenBackground: () => _showPanel(
+                        RightSidebarPanel.background,
+                        sessionId: active.id,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          if (fileAvailable)
+            RightSidebarItem(
+              panel: RightSidebarPanel.background,
+              title: '后台',
+              icon: Icons.terminal_rounded,
+              badge: backgroundTerminal.countFor(active.id) > 0,
+              child: _visitedPanels.contains(RightSidebarPanel.background)
+                  ? BackgroundTerminalPanel(
+                      connectionId: active.id,
+                      connected: active.connected,
+                      terminal: backgroundTerminal,
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          if (fileAvailable)
+            RightSidebarItem(
+              panel: RightSidebarPanel.tmux,
+              title: 'tmux',
+              icon: Icons.view_agenda_outlined,
+              child: _visitedPanels.contains(RightSidebarPanel.tmux)
+                  ? TmuxDialog(
+                      connectionId: active.id,
+                      title: active.terminal.title,
+                      embedded: true,
+                      active:
+                          widget.active &&
+                          panelOpen &&
+                          requestedPanel == RightSidebarPanel.tmux,
+                      onAttached: widget.sidePanel.hide,
+                    )
+                  : const SizedBox.shrink(),
+            ),
+        ];
+        final hasPanels = items.isNotEmpty;
+        final availablePanels = items.map((item) => item.panel).toSet();
+        final effectivePanel = availablePanels.contains(requestedPanel)
+            ? requestedPanel
+            : (hasPanels ? items.first.panel : null);
         final panes = _PaneTree(
           node: widget.tab.root,
           tab: widget.tab,
@@ -5217,46 +5412,69 @@ class _TabViewState extends State<_TabView> {
           onOpenDirectoryAt: _openFilesAt,
           onToggleFiles: _toggleFilesFor,
           onOpenForwarding: _openForwardingFor,
-          filesOpen: files,
+          onOpenAi: (id) => _showPanel(RightSidebarPanel.ai, sessionId: id),
+          onOpenMonitor: (id) =>
+              _showPanel(RightSidebarPanel.monitor, sessionId: id),
+          onOpenBackground: (id) =>
+              _showPanel(RightSidebarPanel.background, sessionId: id),
+          onOpenTmux: (id) => _showPanel(RightSidebarPanel.tmux, sessionId: id),
+          filesOpen: panelOpen && effectivePanel == RightSidebarPanel.files,
+          openSidePanel: panelOpen ? effectivePanel : null,
           onLayoutChanged: () {
             if (mounted) setState(() {});
           },
           onLayoutCommitted: widget.onLayoutCommitted,
         );
-        if (widget.focusMode && !files) return panes;
-        final filesPane = ValueListenableBuilder<String?>(
-          valueListenable: active.terminal.currentDirectoryNotifier,
-          builder: (context, cwd, _) => FilesPane(
-            key: _filesKey(active.id),
-            connectionId: active.id,
-            hostId: active.hostId,
-            endpointKey:
-                '${active.host}:${active.profile?.port ?? 22}:${active.username}'
-                ':${active.profile?.identityId ?? ''}'
-                ':${active.profile?.jumpHostIds.join(',') ?? ''}',
-            dropActive: widget.active && files && active.connected,
-            followedPath: cwd,
-            onCollapse: () => setState(() => files = false),
-          ),
+        if (widget.focusMode && !panelOpen) return panes;
+        if (!hasPanels) return panes;
+        final sidebar = RightSidebar(
+          selected: effectivePanel ?? items.first.panel,
+          items: items,
+          onSelected: (panel) => _showPanel(panel),
+          onHide: widget.sidePanel.hide,
         );
-        return Row(
+        final floating = SidePanelFloatingToggle(
+          onPressed: () => _openDefaultPanel(active),
+        );
+        if (!split) {
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: Offstage(offstage: panelOpen, child: panes),
+              ),
+              Positioned.fill(
+                child: Offstage(offstage: !panelOpen, child: sidebar),
+              ),
+              if (!panelOpen) Positioned(right: 0, top: 48, child: floating),
+            ],
+          );
+        }
+        return Stack(
           children: [
-            Expanded(
-              child: Stack(
-                children: [
-                  Offstage(offstage: files && !split, child: panes),
-                  if (openedFiles && !split)
-                    Offstage(offstage: !files, child: filesPane),
-                ],
+            Positioned.fill(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  right: panelOpen ? sidePanelWidth + 6 : 0,
+                ),
+                child: panes,
               ),
             ),
-            if (!active.terminal.isLocal && openedFiles && split) ...[
-              if (files) _fileResizeHandle(),
-              if (files)
-                SizedBox(width: filePaneWidth, child: filesPane)
-              else
-                _fileRail(active.id),
-            ],
+            if (panelOpen)
+              Positioned(
+                right: sidePanelWidth,
+                top: 0,
+                bottom: 0,
+                width: 6,
+                child: _sidePanelResizeHandle(),
+              ),
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: sidePanelWidth,
+              child: Offstage(offstage: !panelOpen, child: sidebar),
+            ),
+            if (!panelOpen) Positioned(right: 0, top: 48, child: floating),
           ],
         );
       },
@@ -5293,6 +5511,11 @@ class _PaneTree extends StatelessWidget {
   final void Function(String sessionId, String path)? onOpenDirectoryAt;
   final ValueChanged<String>? onToggleFiles;
   final ValueChanged<String>? onOpenForwarding;
+  final ValueChanged<String>? onOpenAi;
+  final ValueChanged<String>? onOpenMonitor;
+  final ValueChanged<String>? onOpenBackground;
+  final ValueChanged<String>? onOpenTmux;
+  final RightSidebarPanel? openSidePanel;
   final bool filesOpen;
   final VoidCallback onLayoutChanged;
   final VoidCallback onLayoutCommitted;
@@ -5320,6 +5543,11 @@ class _PaneTree extends StatelessWidget {
     this.onOpenDirectoryAt,
     this.onToggleFiles,
     this.onOpenForwarding,
+    this.onOpenAi,
+    this.onOpenMonitor,
+    this.onOpenBackground,
+    this.onOpenTmux,
+    this.openSidePanel,
     this.filesOpen = false,
     required this.onLayoutChanged,
     required this.onLayoutCommitted,
@@ -5386,7 +5614,31 @@ class _PaneTree extends StatelessWidget {
       onOpenForwarding: canSftp && onOpenForwarding != null
           ? () => onOpenForwarding!(session.id)
           : null,
+      onOpenAi: !session.terminal.isLocal && onOpenAi != null
+          ? () => onOpenAi!(session.id)
+          : null,
+      onOpenMonitor: canSftp && onOpenMonitor != null
+          ? () => onOpenMonitor!(session.id)
+          : null,
+      onOpenBackground: canSftp && onOpenBackground != null
+          ? () => onOpenBackground!(session.id)
+          : null,
+      onOpenTmux: canSftp && onOpenTmux != null
+          ? () => onOpenTmux!(session.id)
+          : null,
       filesOpen: filesOpen && tab.activeSessionId == session.id,
+      aiOpen:
+          openSidePanel == RightSidebarPanel.ai &&
+          tab.activeSessionId == session.id,
+      monitorOpen:
+          openSidePanel == RightSidebarPanel.monitor &&
+          tab.activeSessionId == session.id,
+      backgroundOpen:
+          openSidePanel == RightSidebarPanel.background &&
+          tab.activeSessionId == session.id,
+      tmuxOpen:
+          openSidePanel == RightSidebarPanel.tmux &&
+          tab.activeSessionId == session.id,
       onActivate: () => onActivate(session.id),
       onSplitHorizontal: () => onSplit(session.id, Axis.horizontal),
       onSplitVertical: () => onSplit(session.id, Axis.vertical),
@@ -5450,6 +5702,11 @@ class _PaneTree extends StatelessWidget {
             onOpenDirectoryAt: onOpenDirectoryAt,
             onToggleFiles: onToggleFiles,
             onOpenForwarding: onOpenForwarding,
+            onOpenAi: onOpenAi,
+            onOpenMonitor: onOpenMonitor,
+            onOpenBackground: onOpenBackground,
+            onOpenTmux: onOpenTmux,
+            openSidePanel: openSidePanel,
             filesOpen: filesOpen,
             onLayoutChanged: onLayoutChanged,
             onLayoutCommitted: onLayoutCommitted,
@@ -5481,6 +5738,11 @@ class _PaneTree extends StatelessWidget {
             onOpenDirectoryAt: onOpenDirectoryAt,
             onToggleFiles: onToggleFiles,
             onOpenForwarding: onOpenForwarding,
+            onOpenAi: onOpenAi,
+            onOpenMonitor: onOpenMonitor,
+            onOpenBackground: onOpenBackground,
+            onOpenTmux: onOpenTmux,
+            openSidePanel: openSidePanel,
             filesOpen: filesOpen,
             onLayoutChanged: onLayoutChanged,
             onLayoutCommitted: onLayoutCommitted,

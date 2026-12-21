@@ -7,6 +7,75 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 enum AiPermission { ask, readOnly, full }
 
+class AiProviderPreset {
+  final String id, name, baseUrl, defaultModel, hint;
+  const AiProviderPreset({
+    required this.id,
+    required this.name,
+    required this.baseUrl,
+    required this.defaultModel,
+    this.hint = '',
+  });
+}
+
+const aiProviderPresets = <AiProviderPreset>[
+  AiProviderPreset(
+    id: 'openai',
+    name: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+  ),
+  AiProviderPreset(
+    id: 'deepseek',
+    name: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+  ),
+  AiProviderPreset(
+    id: 'qwen',
+    name: '通义千问（兼容模式）',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen-plus',
+  ),
+  AiProviderPreset(
+    id: 'moonshot',
+    name: 'Moonshot / Kimi',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    defaultModel: 'moonshot-v1-8k',
+  ),
+  AiProviderPreset(
+    id: 'zhipu',
+    name: '智谱 GLM',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    defaultModel: 'glm-4-flash',
+  ),
+  AiProviderPreset(
+    id: 'siliconflow',
+    name: 'SiliconFlow',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'deepseek-ai/DeepSeek-V3',
+  ),
+  AiProviderPreset(
+    id: 'gemini',
+    name: 'Google Gemini（OpenAI 兼容）',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.0-flash',
+  ),
+  AiProviderPreset(
+    id: 'openrouter',
+    name: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+  ),
+  AiProviderPreset(
+    id: 'ollama',
+    name: 'Ollama（本机）',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    defaultModel: 'qwen2.5:7b',
+    hint: '本机 Ollama 可直接留空 API Key',
+  ),
+];
+
 class AiSettings {
   final String baseUrl, model, apiKey, systemPrompt;
   final int contextLines, timeoutSeconds;
@@ -15,7 +84,7 @@ class AiSettings {
     this.baseUrl = 'https://api.openai.com/v1',
     this.model = 'gpt-4o-mini',
     this.apiKey = '',
-    this.contextLines = 120,
+    this.contextLines = 0,
     this.timeoutSeconds = 60,
     this.permission = AiPermission.ask,
     this.systemPrompt =
@@ -57,9 +126,9 @@ class AiSettings {
     for (final candidate in AiPermission.values) {
       if (candidate.name == value['permission']) permission = candidate;
     }
-    int positive(Object? raw, int fallback, int max) {
+    int bounded(Object? raw, int fallback, int min, int max) {
       final number = raw is int ? raw : int.tryParse('$raw');
-      return number == null ? fallback : number.clamp(1, max);
+      return number == null ? fallback : number.clamp(min, max);
     }
 
     return AiSettings(
@@ -68,8 +137,8 @@ class AiSettings {
       apiKey: '${value['apiKey'] ?? ''}',
       systemPrompt:
           '${value['systemPrompt'] ?? const AiSettings().systemPrompt}',
-      contextLines: positive(value['contextLines'], 120, 1000),
-      timeoutSeconds: positive(value['timeoutSeconds'], 60, 300),
+      contextLines: bounded(value['contextLines'], 0, 0, 5000),
+      timeoutSeconds: bounded(value['timeoutSeconds'], 60, 5, 300),
       permission: permission,
     );
   }
@@ -275,6 +344,74 @@ bool isReadOnlyCommand(String command) {
   }
 }
 
+/// Commands that always require explicit approval, even in full-access mode.
+bool isHighRiskCommand(String command) {
+  final value = command.trim();
+  if (value.isEmpty) return false;
+  final lower = value.toLowerCase();
+  final patterns = <String>[
+    r'\brm\b',
+    r'\bmkfs',
+    r'\bdd\b',
+    r'\b(shutdown|reboot|halt|poweroff)\b',
+    r'\binit\s+[06]\b',
+    r'\b(p?kill|killall)\b',
+    r'\bch(mod|own|grp)\b',
+    r'\btruncate\b',
+    r'\bsystemctl\s+(stop|restart|disable|mask|reboot|poweroff|halt|kill)\b',
+    r'\bservice\s+\S+\s+(stop|restart)\b',
+    r'\b(docker|podman|nerdctl)\s+(rm|rmi|stop|kill|restart|down|prune|system)\b',
+    r'\b(apt|apt-get|yum|dnf|zypper|apk)\s+(remove|purge|erase|del|autoremove)\b',
+    r'\bpip3?\s+uninstall\b',
+    r'\bnpm\s+uninstall\b',
+    r'\b(useradd|userdel|usermod|groupdel|passwd|visudo)\b',
+    r'\b(mount|umount|swapoff|swapon)\b',
+    r'\b(fdisk|parted|wipefs)\b',
+    r'\b(iptables|ip6tables|nft|ufw)\b',
+    r'\b(crontab|at)\b',
+    r'\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|push\s+--force|push\s+-f)\b',
+    r'\b(curl|wget)\b.*\|\s*(sh|bash|zsh)\b',
+    r'\b(sudo|doas)\b',
+    r'\bsu\s',
+    r'>',
+    r'\|',
+    r'&&',
+    r';',
+  ];
+  return patterns.any(
+    (pattern) => RegExp(pattern, caseSensitive: false).hasMatch(lower),
+  );
+}
+
+bool aiCommandNeedsApproval(String command, AiPermission permission) {
+  if (isHighRiskCommand(command)) return true;
+  if (permission == AiPermission.full) return false;
+  if (permission == AiPermission.readOnly && isReadOnlyCommand(command)) {
+    return false;
+  }
+  return true;
+}
+
+/// Builds the terminal context sent to the model. `contextLines == 0` sends
+/// the entire scrollback (capped only by a large safety limit).
+String buildAiTerminalContext(
+  List<String> lines, {
+  int contextLines = 0,
+  int maxChars = 512 * 1024,
+}) {
+  final start = contextLines > 0
+      ? (lines.length - contextLines).clamp(0, lines.length)
+      : 0;
+  final buffer = StringBuffer();
+  for (var i = start; i < lines.length; i++) {
+    buffer.writeln(lines[i]);
+  }
+  final value = buffer.toString();
+  return value.length > maxChars
+      ? value.substring(value.length - maxChars)
+      : value;
+}
+
 /// Last-line redaction before terminal/file content is sent to a model or
 /// shown as an AI tool result. It is intentionally conservative and does not
 /// claim to recognize every possible secret.
@@ -418,8 +555,8 @@ class AiService {
       'function': {
         'name': 'run_command',
         'description':
-            '在当前 SSH 主机上执行一条只读诊断命令并返回输出。'
-            '仅在需要实时状态时使用；禁止修改系统、删除数据或读取密钥。',
+            '在当前 SSH 主机的独立后台通道执行命令并返回输出；后台终端不占用标签页。'
+            '优先使用只读诊断命令；高风险或修改操作必须由用户审批后才能执行。',
         'parameters': {
           'type': 'object',
           'properties': {

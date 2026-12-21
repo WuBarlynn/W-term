@@ -1,10 +1,10 @@
 # W Term 交付与继续开发交接文档
 
-更新日期：2026-12-20  
-当前正式版本：**1.1.55 (188)**
-最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.55
+更新日期：2026-12-21  
+当前正式版本：**1.1.56 (189)**
+最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.56
 
-本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.55.md`。
+本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.56.md`。
 
 ---
 
@@ -24,13 +24,12 @@
 ## 2. 当前交付状态
 
 - 版本常量三处必须同步：
-  - `pubspec.yaml`：`version: 1.1.55+188`
-  - `lib/app/update_checker.dart`：`appVersion = '1.1.55'`、`appBuild = '188'`
+  - `pubspec.yaml`：`version: 1.1.56+189`
+  - `lib/app/update_checker.dart`：`appVersion = '1.1.56'`、`appBuild = '189'`
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
-  - 主分支 CI [50645876114](https://github.com/WuBarlynn/W-term/actions/runs/50645876114) 全绿；标签工作流 [50648400558](https://github.com/WuBarlynn/W-term/actions/runs/50648400558) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功。
-  - Release 共 9 个条目：macOS arm64 DMG、macOS Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 tar.gz、Linux arm64 tar.gz、SHA256SUMS.txt；下载后 SHA-256 全部通过，`scripts/verify-release-artifacts.sh 1.1.55 188` 通过，IPA 版本为 1.1.55 (188)，APK 由 `apksigner` 核对固定签名指纹且含 classes.dex 与三 ABI `libwterm_core.so`。
-  - Flutter 全量 **462 项测试**通过（新增同步浮窗锚定、关闭浮窗/设置后台继续同步、完成提示与取消测试），`flutter analyze` 无问题；Rust 核心未改动，CI 继续运行 **128 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
+  - 1.1.56 的主分支/标签工作流与 9 项附件校验结果见 `docs/STATUS.md` 顶部记录；附件为 macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android APK、Linux x64/arm64 tar.gz 与 SHA256SUMS.txt。
+  - Flutter 全量 **473 项测试**通过（新增右侧栏、监控卡片、AI 多服务商/全上下文/高危审批、后台终端与标签命名测试），`flutter analyze` 无问题；Rust 核心未改动，CI 继续运行 **128 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
 
 ---
@@ -52,6 +51,9 @@
 | `lib/app/share_archive.dart` | 移动端文件夹 ZIP 打包 |
 | `lib/features/detached_terminal.dart` | 独立终端窗口（Windows 标题栏/拖动/控制） |
 | `lib/features/sync_status_popover.dart` | 主页同步状态浮动弹窗（状态、立即同步/恢复/冲突/历史、取消与设置入口） |
+| `lib/features/right_sidebar.dart` | 右侧统一侧边栏、面板状态与右边缘悬浮拉手 |
+| `lib/features/system_monitor_panel.dart` | 侧栏监控卡片（CPU/内存/延迟/Top 进程/Docker 实时状态） |
+| `lib/features/background_terminal_panel.dart` / `lib/app/background_terminal.dart` | 后台终端日志面板与独立 SSH 后台执行通道 |
 | `lib/features/sync_dialog.dart` | 设置内的 GitHub 同步配置/恢复码/轮换/冲突/历史界面 |
 | `rust/src/api/client.rs` | SSH/SFTP/传输/取消/状态采样等核心 API |
 | `rust/src/session.rs` | 会话、认证与连接生命周期 |
@@ -64,7 +66,7 @@
 | `.github/workflows/linux.yml` | Linux 专用可复用/手动工作流（Ubuntu x64 / arm64 构建、打包、可选附加到已有 Release） |
 | `scripts/package-linux.sh` | 打包 Linux tar.gz（ELF 架构、版本字符串与 bundle 结构检查） |
 | `scripts/verify-release-artifacts.sh` | 发布附件结构与 SHA256 校验（存在 Linux 包时一并校验 7/9 项） |
-| `test/` | 462 项 Flutter 测试 |
+| `test/` | 473 项 Flutter 测试 |
 | `docs/` | STATUS、功能审计、路线图、发布说明与专题文档 |
 
 ---
@@ -136,6 +138,7 @@ flutter build ios --debug --simulator --no-codesign
 - 文件/传输：SFTP 浏览/编辑/权限、上传/下载队列、取消与重试、目录递归、ZMODEM、移动端分享面板、iOS/Android 文件夹上传、Android SAF 导入取消、移动端文件夹 ZIP 打包、临时文件延迟清理。
 - 预览：文本/Markdown/图片/PDF/OOXML；SVG 内嵌；AVIF/HEIC/HEIF 通过 Apple ImageIO 与 Android BitmapFactory 解码为 PNG 内嵌，解码不可用回退系统应用/分享。
 - 安全：SQLCipher 保险库、iOS/macOS/Windows/Android 快速解锁、Android 隐私遮罩、命令历史加密与敏感输入排除、AI 只读白名单与上下文脱敏、更新包 SHA256 与架构选择。
+- 终端/侧栏：右侧统一侧栏（文件/监控/AI/后台终端/tmux），顶部 AI 与后台终端按钮；终端工具栏与窗格菜单打开侧栏面板而非弹窗；顶部标签显示主机名，分屏显示聚合窗口；AI 支持 OpenAI 兼容多服务商、全终端上下文、当前/后台终端执行与高危命令强制审批。
 - 同步：GitHub 私有仓库端到端加密同步、冲突审阅、密钥轮换、自动同步、版本历史恢复；左下角同步按钮打开紧贴按钮的浮动状态弹窗，完整同步设置在 设置 → 同步 → GitHub 同步设置；自动与手动同步共用后台单任务，浮窗/设置可随时关闭等待，完成后提示结果。
 - 最近 1.1.33–1.1.44 重点：
   - 标签/主机单击移除双击判定延迟；双击统一系统 300 ms；

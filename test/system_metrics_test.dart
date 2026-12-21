@@ -54,7 +54,8 @@ Cached:           200 kB
   });
 
   test('host metrics parse Linux load and disk usage', () {
-    const output = '0.42 0.38 0.35 1/234 5678\n'
+    const output =
+        '0.42 0.38 0.35 1/234 5678\n'
         '/dev/disk1s1 488245288 302794220 183932068 63% /\n';
     final metrics = HostMetrics.parse(output);
     expect(metrics, isNotNull);
@@ -63,7 +64,8 @@ Cached:           200 kB
   });
 
   test('host metrics parse macOS load average and reject garbage', () {
-    const output = '{ 1.23 1.45 1.67 }\n'
+    const output =
+        '{ 1.23 1.45 1.67 }\n'
         'Filesystem 1024-blocks Used Available Capacity Mounted on\n'
         '/dev/disk3s1 971350180 174843032 634721320 22% /\n';
     final metrics = HostMetrics.parse(output);
@@ -85,10 +87,7 @@ eth0: 3048 2 0 0 0 0 0 0 1224 2 0 0 0 0 0 0
     final first = NetworkCounters.parse(before);
     final second = NetworkCounters.parse(after);
     expect(first.interfaces.keys, ['eth0']);
-    final rates = second.ratesSince(
-      first,
-      const Duration(milliseconds: 1000),
-    );
+    final rates = second.ratesSince(first, const Duration(milliseconds: 1000));
     expect(rates, contains('eth0'));
     expect(rates, contains('2.0 KB/s'));
     expect(rates, contains('1.0 KB/s'));
@@ -96,11 +95,42 @@ eth0: 3048 2 0 0 0 0 0 0 1224 2 0 0 0 0 0 0
   });
 
   test('docker container names are parsed and validated', () {
-    const output = 'NAMES\tIMAGE\tSTATUS\n'
+    const output =
+        'NAMES\tIMAGE\tSTATUS\n'
         'web-1\tnginx:latest\tUp 2 hours\n'
         'db.primary\tpostgres:16\tUp 2 hours\n'
         'bad;name\timage\tUp\n';
     expect(dockerContainerNames(output), ['web-1', 'db.primary']);
-    expect(dockerContainerNames('Cannot connect to the Docker daemon'), isEmpty);
+    expect(
+      dockerContainerNames('Cannot connect to the Docker daemon'),
+      isEmpty,
+    );
+  });
+
+  test('top processes and docker stats are parsed for cards', () {
+    const processes =
+        '  PID COMMAND         %CPU %MEM\n'
+        ' 1234 nginx           12.5  3.2\n'
+        '  987 postgres        4.0   8.1\n'
+        'bad line\n';
+    final parsed = parseProcessUsage(processes);
+    expect(parsed, hasLength(2));
+    expect(parsed.first.pid, 1234);
+    expect(parsed.first.command, 'nginx');
+    expect(parsed.first.cpu, 12.5);
+    expect(parsed.first.mem, 3.2);
+    const ps =
+        'NAMES\tIMAGE\tSTATUS\n'
+        'web-1\tnginx:latest\tUp 2 hours\n'
+        'db\tpostgres:16\tExited (1) 5 minutes ago\n';
+    const stats = 'web-1\t1.25%\t120MiB / 2GiB\t5.86%\n';
+    final containers = parseDockerContainers(ps, statsOutput: stats);
+    expect(containers, hasLength(2));
+    expect(containers.first.name, 'web-1');
+    expect(containers.first.status, 'Up 2 hours');
+    expect(containers.first.cpu, '1.25%');
+    expect(containers.first.memoryUsage, '120MiB / 2GiB');
+    expect(containers.last.name, 'db');
+    expect(containers.last.cpu, isEmpty);
   });
 }
