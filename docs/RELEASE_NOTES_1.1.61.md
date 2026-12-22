@@ -20,7 +20,7 @@ W Term 1.1.61（构建 194）提供 macOS Apple Silicon / Intel、iOS/iPadOS、W
 ## 验证
 
 - Flutter 全量 498 项测试与 `flutter analyze` 通过（新增外部 SSH 链接解析与桌面参数测试、MCP 工具/确认令牌单次使用与参数绑定/无需审批模式/stub 测试扩展）；Rust 核心本轮未改动。
-- 主分支 CI 与标签工作流通过后发布，Release 附件包含 macOS arm64 / Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 / arm64 tar.gz 与 `SHA256SUMS.txt`，重新下载校验 SHA-256、IPA/APK 版本与 APK 签名指纹。
+- 主分支 CI [50952715658](https://github.com/WuBarlynn/W-term/actions/runs/50952715658) 全绿；标签工作流 [50956570975](https://github.com/WuBarlynn/W-term/actions/runs/50956570975) 的所有构建任务成功，publish 因 macOS runner 容量被取消后按回退流程使用该次构建产物本地校验并发布。Release 附件包含 macOS arm64 / Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 / arm64 tar.gz 与 `SHA256SUMS.txt`，重新下载校验 SHA-256、`scripts/verify-release-artifacts.sh 1.1.61 194`、IPA/APK 版本与 APK 签名校验均通过。
 
 ## 尚未完成的验收
 
