@@ -1125,6 +1125,36 @@ class _WorkspaceState extends State<Workspace>
     'startupCommand': host.startupCommand,
   };
 
+  String _mcpBackgroundPreview(_Session session) {
+    final commands = backgroundTerminal
+        .entriesFor(session.id)
+        .where(
+          (entry) => entry.source == 'AI' || entry.source.startsWith('MCP'),
+        )
+        .toList(growable: false);
+    final recentCommands = commands.reversed
+        .take(2)
+        .toList()
+        .reversed
+        .map((entry) {
+          final status = entry.running
+              ? ' · 执行中'
+              : entry.error != null
+              ? ' · 失败'
+              : '';
+          return '[${entry.source}] \$ ${entry.command}$status';
+        })
+        .toList(growable: false);
+    final terminalTail = redactAiSensitive(
+      session.terminal.readBufferText(tail: 2),
+    ).trim().split(RegExp(r'\r?\n')).where((line) => line.trim().isNotEmpty);
+    final lines = <String>[
+      ...recentCommands,
+      if (terminalTail.isNotEmpty) terminalTail.last,
+    ];
+    return redactAiSensitive(lines.join('\n')).trim();
+  }
+
   List<McpBackgroundTerminalView> _mcpBackgroundViews() {
     return [
       for (final session in _mcpBackgroundSessions)
@@ -1136,8 +1166,7 @@ class _WorkspaceState extends State<Workspace>
             client: session.mcpClient ?? 'MCP',
             host: session.host,
             username: session.username,
-            preview: redactAiSensitive(session.terminal.readBufferText(tail: 3))
-                .trim(),
+            preview: _mcpBackgroundPreview(session),
             connected: session.connected,
             foreground: info['foreground'] as bool,
             active: info['active'] as bool,
@@ -1540,9 +1569,10 @@ class _WorkspaceState extends State<Workspace>
     if (utf8.encode(trimmed).length > 16 * 1024) {
       throw StateError('命令超过 16 KiB 上限');
     }
-    final output = await native.runCommand(
-      connectionId: session.terminal.connectionId,
-      command: trimmed,
+    final output = await backgroundTerminal.run(
+      session.terminal.connectionId,
+      trimmed,
+      source: 'MCP',
     );
     return {..._mcpSessionInfo(session), 'output': output};
   }
@@ -1699,9 +1729,10 @@ class _WorkspaceState extends State<Workspace>
     String? sessionId,
   }) async {
     final session = _requireConnectedMcpSession(sessionId);
-    final raw = await native.runCommand(
-      connectionId: session.terminal.connectionId,
-      command: "sh -c 'ps -eo pid,comm,%cpu,%mem --sort=-%cpu 2>/dev/null | head -11'",
+    final raw = await backgroundTerminal.run(
+      session.terminal.connectionId,
+      "sh -c 'ps -eo pid,comm,%cpu,%mem --sort=-%cpu 2>/dev/null | head -11'",
+      source: 'MCP',
     );
     return [
       for (final process in parseProcessUsage(raw))
@@ -1723,14 +1754,16 @@ class _WorkspaceState extends State<Workspace>
         "sh -c 'docker ps --format \"{{.Names}}\t{{.Image}}\t{{.Status}}\" 2>/dev/null | head -20'";
     const statsCommand =
         "sh -c 'docker stats --no-stream --format \"{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\" 2>/dev/null | head -20'";
-    final raw = await native.runCommand(
-      connectionId: session.terminal.connectionId,
-      command: listCommand,
+    final raw = await backgroundTerminal.run(
+      session.terminal.connectionId,
+      listCommand,
+      source: 'MCP',
     );
     if (raw.trim().isEmpty) return const [];
-    final stats = await native.runCommand(
-      connectionId: session.terminal.connectionId,
-      command: statsCommand,
+    final stats = await backgroundTerminal.run(
+      session.terminal.connectionId,
+      statsCommand,
+      source: 'MCP',
     );
     return [
       for (final container in parseDockerContainers(raw, statsOutput: stats))
@@ -1750,9 +1783,10 @@ class _WorkspaceState extends State<Workspace>
     final session = _requireConnectedMcpSession(sessionId);
     const command =
         "sh -c 'head -1 /proc/stat; grep -E \"^(MemTotal|MemAvailable|MemFree|Buffers|Cached):\" /proc/meminfo; cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; df -P / 2>/dev/null | tail -1; cat /proc/net/dev 2>/dev/null'";
-    final raw = await native.runCommand(
-      connectionId: session.terminal.connectionId,
-      command: command,
+    final raw = await backgroundTerminal.run(
+      session.terminal.connectionId,
+      command,
+      source: 'MCP',
     );
     final snapshot = ProcSnapshot.parse(raw);
     final host = HostMetrics.parse(raw);
@@ -1992,9 +2026,10 @@ class _WorkspaceState extends State<Workspace>
     if (!allowedSignals.contains(normalized)) {
       throw StateError('不支持的信号：$signal');
     }
-    final output = await native.runCommand(
-      connectionId: session.terminal.connectionId,
-      command: 'kill -$normalized $pid',
+    final output = await backgroundTerminal.run(
+      session.terminal.connectionId,
+      'kill -$normalized $pid',
+      source: 'MCP',
     );
     return {
       'sessionId': session.id,
@@ -2021,9 +2056,10 @@ class _WorkspaceState extends State<Workspace>
     if (!actions.contains(normalizedAction)) {
       throw StateError('不支持的容器操作：$action');
     }
-    final output = await native.runCommand(
-      connectionId: session.terminal.connectionId,
-      command: "sh -c 'docker $normalizedAction -- $name'",
+    final output = await backgroundTerminal.run(
+      session.terminal.connectionId,
+      "sh -c 'docker $normalizedAction -- $name'",
+      source: 'MCP',
     );
     return {
       'sessionId': session.id,
@@ -2041,9 +2077,10 @@ class _WorkspaceState extends State<Workspace>
     String command,
   ) async {
     final session = _requireConnectedMcpSession(sessionId);
-    final output = await native.runCommand(
-      connectionId: session.terminal.connectionId,
-      command: command,
+    final output = await backgroundTerminal.run(
+      session.terminal.connectionId,
+      command,
+      source: 'MCP',
     );
     return (session: session, output: output);
   }
@@ -4359,8 +4396,12 @@ class _WorkspaceState extends State<Workspace>
           return;
         }
         if (Platform.isMacOS) {
-          await Process.run('open', [file.path]);
-          message('安装包已下载并打开：${file.path}');
+          await clearMacUpdateQuarantine(file.path);
+          final opened = await Process.run('/usr/bin/open', [file.path]);
+          if (opened.exitCode != 0) {
+            throw StateError('无法打开更新安装包，请前往发布页手动下载');
+          }
+          message('更新包已打开；将 W Term 拖入 Applications 替换后重新打开。');
         } else if (Platform.isLinux) {
           await Process.run('xdg-open', [file.parent.path]);
           message('更新包已下载：${file.path}');

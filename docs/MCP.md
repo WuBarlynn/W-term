@@ -129,3 +129,4 @@ W Term 桌面端（macOS / Windows / Linux）在保险库解锁后启动本地 M
 - 高危操作通过调用方 AI 向用户确认的 `confirmation_token` 流程控制，可由用户显式切换为无需审批模式；W Term 不提供工具侧确认对话框。
 - 写文件限制 256 KiB 且已有文件使用乐观冲突检查；读取文件最多 1 MiB；进程信号、Docker 操作、tmux 目标、端口转发规则 ID 与同步版本格式均做白名单/格式校验。
 - `read_terminal` 默认脱敏可识别凭据，仅显式 `redact=false` 才返回原始缓冲。
+- **命令可见性**：MCP 的 `run_command`、`kill_process`、`docker_action`、监控采样（进程/Docker/指标）与 tmux 操作通过工作区 `BackgroundTerminal` 执行并记录（来源 `MCP`）；终端窗格右上角可折叠的 **AI / MCP 执行记录** 浮层显示来源、命令、状态与输出预览，右侧后台面板保留完整记录（最多 100 条）；命令通过独立 SSH 通道执行，不向当前交互式 shell 提示符注入字符。

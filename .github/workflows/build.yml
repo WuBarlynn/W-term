@@ -237,7 +237,10 @@ jobs:
           toolchain: '1.98.1'
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-darwin
       - run: flutter pub get --enforce-lockfile
-      - name: Create ephemeral self-signed signing identity
+      - name: Prepare macOS signing identity
+        env:
+          MACOS_SIGNING_CERT_P12: ${{ secrets.MACOS_SIGNING_CERT_P12 }}
+          MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
         run: |
           set -euo pipefail
           keychain=build.keychain
@@ -245,7 +248,25 @@ jobs:
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
-          cat > cert.cnf <<'EOF'
+          if [[ -n "${MACOS_SIGNING_CERT_P12:-}" ]]; then
+            printf '%s' "$MACOS_SIGNING_CERT_P12" | base64 --decode > cert.p12
+            security import cert.p12 -k "$keychain" \
+              -P "${MACOS_SIGNING_CERT_PASSWORD:-}" -T /usr/bin/codesign
+            security find-certificate -c "W Term Vault Code Signing" \
+              -p "$keychain" > cert.pem
+            actual="$(
+              openssl x509 -in cert.pem -noout -fingerprint -sha256 |
+                cut -d= -f2 | tr -d '\r\n'
+            )"
+            expected="$(tr -d '[:space:]' < scripts/macos-signing-fingerprint.txt)"
+            if [[ "$actual" != "$expected" ]]; then
+              printf 'Unexpected macOS signing certificate fingerprint: %s\n' "$actual" >&2
+              exit 1
+            fi
+            printf 'Using stable macOS signing identity: %s\n' "$actual"
+          else
+            printf '%s\n' 'MACOS_SIGNING_CERT_P12 secret is not set; falling back to an ephemeral self-signed identity.' >&2
+            cat > cert.cnf <<'EOF'
           [req]
           distinguished_name=dn
           x509_extensions=ext
@@ -257,13 +278,15 @@ jobs:
           extendedKeyUsage=critical,codeSigning
           basicConstraints=critical,CA:false
           EOF
-          openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
-            -keyout key.pem -out cert.pem -config cert.cnf
-          openssl pkcs12 -export -out cert.p12 -inkey key.pem -in cert.pem \
-            -passout pass:"$password"
-          security import cert.p12 -k "$keychain" -P "$password" \
-            -T /usr/bin/codesign
-          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain cert.pem
+            openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+              -keyout key.pem -out cert.pem -config cert.cnf
+            openssl pkcs12 -export -out cert.p12 -inkey key.pem -in cert.pem \
+              -passout pass:"$password"
+            security import cert.p12 -k "$keychain" -P "$password" \
+              -T /usr/bin/codesign
+          fi
+          sudo security add-trusted-cert -d -r trustRoot \
+            -k /Library/Keychains/System.keychain cert.pem
           security set-key-partition-list -S apple-tool:,apple: -s \
             -k "$password" "$keychain"
           security default-keychain -s "$keychain"

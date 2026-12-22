@@ -1,6 +1,16 @@
 # 开发与验证记录
 
-更新日期：2026-12-22。当前版本：1.1.61 (194) 开发预览。MCP 危险操作确认改为返回 `confirmation_token` 给调用方 AI 向用户确认后重试，并新增持久化无需审批模式；MCP 工具扩展至文件读写/删除、片段、进程信号、Docker、tmux、端口转发、主机与同步管理及 prompts；新增 `ssh://`、Xshell、iTerm2 外部 SSH 链接解析与一次性凭据临时连接，注册 macOS/Windows/Linux 协议处理器。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-22。当前版本：1.1.62 (195) 开发预览。修复 macOS 更新下载 DMG 带隔离属性且临时自签名证书导致替换后 Gatekeeper 拒绝打开；新增稳定签名证书 CI Secret 支持与指纹校验；AI/MCP 执行的命令在终端右上角可折叠执行记录浮层及后台终端面板中显示，MCP 命令也进入后台记录。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.62 macOS 更新隔离/稳定签名与 AI/MCP 命令显示（2026-12-22）
+
+- 问题定位：本机复现显示用户通过 Edge/应用内更新下载的 `wterm-macos-1.1.61-194-arm64.dmg` 被 macOS 写入 `com.apple.quarantine`（应用内下载的临时 DMG 同样带 `com.apple.quarantine ...;W Term;`），复制到 `/Applications/W Term.app` 后继承隔离属性；同时 CI 每次构建都用 `openssl req` 生成仅 2 天有效的新临时自签名证书（每次 leaf 指纹不同，v1.1.60 与 v1.1.61 的 designated requirement 不同），系统日志出现 `amfid ... adhoc signed or signed by an unknown certificate chain` 与 `syspolicyd Prompt shown`，Gatekeeper 拒绝启动并提示无法打开/需要手动批准，且每次版本变化都重置证书信任与钥匙串 ACL。
+- 更新安装：`update_checker.dart` 新增 `clearMacUpdateQuarantine`（macOS 原生 `dev.wterm/window.removeQuarantine` 调用 `removexattr` 移除 `com.apple.quarantine`，失败回退 `/usr/bin/xattr -d`）；`Workspace` 在验证 SHA256 后、`open` 更新 DMG 前调用并检查 `open` 退出码，随后提示将 W Term 拖入 Applications 替换；不再让新替换的 App 继承隔离属性。
+- 稳定签名支持：`build.yml` 的 Apple release 签名步骤优先读取 `MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD` 并导入临时 keychain，校验 `scripts/macos-signing-fingerprint.txt` 中的证书 SHA-256 指纹 `47:D1:8B:00:81:17:BF:2A:CB:77:A7:7C:22:92:85:3A:94:25:A8:A9:46:EC:E8:34:BC:0E:72:11:38:07:11:6C` 后使用 `W Term Vault Code Signing` 稳定身份；未配置 Secret 时保留原临时自签名回退。
+- AI/MCP 命令显示：新增 `lib/features/terminal_command_overlay.dart`，在终端窗格右上角显示可折叠的 **AI / MCP 执行记录**（来源标签、命令、执行中/完成/失败状态、输出预览，支持隐藏与打开后台终端输出）；`TerminalPane` 接入该浮层，按当前会话 connectionId 显示，前台终端与已提升到前台的后台 MCP 终端均可见，不向交互式 shell 提示符注入字符。
+- MCP/AI 记录统一：`Workspace.mcpRunCommand`、`mcpKillProcess`、`mcpDockerAction`、`mcpListProcesses`/`mcpListDockerContainers`/`mcpGetMetrics` 监控命令与 `_mcpRunRemote`（tmux 操作与读取）改为通过 `backgroundTerminal.run(..., source: 'MCP')` 执行，进入后台终端面板与终端浮层；应用内 AI 的 `runTool` 与“后台终端执行”统一为 `source: 'AI'`；手动后台命令仍为 `手动`，共用 100 条上限与未读计数。
+- 验证：Flutter 全量 **499 项**测试与 `flutter analyze` 通过（新增 `terminal_command_overlay_test` 用例覆盖 AI/MCP 来源显示、展开输出、隐藏后新命令重现与过滤手动条目；`background_terminal_test.dart` 4 项通过）；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。
+- 发布：[v1.1.62](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.62) CI 与 9 项附件校验结果待记录。
 
 ## 1.1.61 MCP 调用方确认、无需审批模式与外部 SSH 链接（2026-12-22）
 

@@ -44,6 +44,7 @@ import '../app/workspace_layout.dart';
 import '../app/native_image.dart';
 import '../app/shell_prompt.dart';
 import '../app/temporary_directory.dart';
+import 'terminal_command_overlay.dart';
 
 /// A view over a [TerminalSession]. Multiple panes never own the SSH session;
 /// disposing or moving this widget never disconnects the connection.
@@ -3313,6 +3314,14 @@ class _TerminalPaneState extends State<TerminalPane> {
                         right: 0,
                         child: _pinnedDock(pins),
                       ),
+                    Positioned(
+                      top: 10,
+                      right: dock ? 66 : 10,
+                      child: TerminalCommandOverlay(
+                        connectionId: widget.session.connectionId,
+                        onOpenBackground: widget.onOpenBackground,
+                      ),
+                    ),
                   ],
                 );
               },

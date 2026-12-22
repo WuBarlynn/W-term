@@ -205,6 +205,15 @@ class MainFlutterWindow: NSWindow {
       case "endDrag":
         self?.windowDragActive = false
         result(nil)
+      case "removeQuarantine":
+        guard let path = call.arguments as? String, !path.isEmpty else {
+          result(false)
+          return
+        }
+        let status = path.withCString {
+          removexattr($0, "com.apple.quarantine", 0)
+        }
+        result(status == 0 || errno == ENOATTR)
       default:
         result(FlutterMethodNotImplemented)
       }

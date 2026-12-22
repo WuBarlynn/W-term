@@ -54,3 +54,17 @@ bash scripts/test-macos-signing.sh 'build/macos-signed/Build/Products/Release/W 
 source scripts/env.sh
 flutter test test/quick_unlock_signing_test.dart test/vault_gate_test.dart
 ```
+
+## CI 稳定签名证书与更新隔离（1.1.62 起）
+
+- 原因：每次标签构建用 `openssl req` 生成的新临时自签名证书（有效期 2 天）都会改变 designated requirement 与证书 leaf 指纹；更新后的 App 继承下载 DMG 的 `com.apple.quarantine` 时，Gatekeeper 记录 `unknown certificate chain` 并拒绝/要求手动批准，且旧版本钥匙串 ACL 不匹配。
+- 修复：应用内更新下载 DMG 后、`open` 前通过 `dev.wterm/window.removeQuarantine`（`removexattr`，失败回退 `xattr -d`）移除 `com.apple.quarantine`，避免 App 复制后继承隔离属性。
+- 稳定签名 Secret：在 GitHub 仓库 Secrets 配置 `MACOS_SIGNING_CERT_P12`（P12 的 Base64）与 `MACOS_SIGNING_CERT_PASSWORD`。Apple release 工作流会导入该身份到临时 keychain，校验证书 SHA-256 指纹等于 `scripts/macos-signing-fingerprint.txt`（当前 `47:D1:8B:00:81:17:BF:2A:CB:77:A7:7C:22:92:85:3A:94:25:A8:A9:46:EC:E8:34:BC:0E:72:11:38:07:11:6C`），然后在标签构建中始终使用同一 `W Term Vault Code Signing` 身份；未配置 Secret 时保留临时自签名回退（不推荐用于发布）。
+- 导出与配置示例（在拥有该身份的 Mac 上，用 Keychain Access 导出 `W Term Vault Code Signing` 的 P12，或使用已有导出文件）：
+
+```bash
+base64 < "W Term Vault Code Signing.p12" | gh secret set MACOS_SIGNING_CERT_P12
+gh secret set MACOS_SIGNING_CERT_PASSWORD
+```
+
+- 自签名证书仍需在首次安装时由用户信任或允许打开；稳定证书可避免同一台 Mac 每次更新都重新要求授权，并保持钥匙串 ACL 连续。浏览器手动下载的 DMG 如仍被 Gatekeeper 拦截，可使用应用内更新，或在确认来自本仓库 Release 后执行 `xattr -dr com.apple.quarantine "/Applications/W Term.app"`。

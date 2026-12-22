@@ -4,9 +4,10 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/services.dart';
 
-const appVersion = '1.1.61';
-const appBuild = '194';
+const appVersion = '1.1.62';
+const appBuild = '195';
 
 class UpdateAsset {
   final String name, url;
@@ -506,6 +507,30 @@ String? parseUpdateChecksum(String content, String fileName) {
     if (listed == target) return match.group(1)!.toLowerCase();
   }
   return null;
+}
+
+/// Removes the macOS quarantine flag from an update package downloaded by the
+/// app. Without this, apps copied from the mounted DMG inherit the flag and
+/// Gatekeeper blocks self-signed builds when W Term is relaunched.
+Future<bool> clearMacUpdateQuarantine(String path) async {
+  if (!Platform.isMacOS || path.isEmpty) return false;
+  try {
+    final removed = await const MethodChannel('dev.wterm/window')
+        .invokeMethod<bool>('removeQuarantine', path);
+    if (removed == true) return true;
+  } catch (_) {
+    // Fall through to xattr for older builds or missing channel support.
+  }
+  try {
+    final result = await Process.run('/usr/bin/xattr', [
+      '-d',
+      'com.apple.quarantine',
+      path,
+    ]);
+    return result.exitCode == 0;
+  } catch (_) {
+    return false;
+  }
 }
 
 Future<bool> verifyUpdateDownload(File file, UpdateInfo info) async {

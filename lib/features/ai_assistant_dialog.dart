@@ -1167,11 +1167,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     if (command == null || !await _allowed(command)) return;
     setState(() => busy = true);
     try {
-      await _background.run(
-        widget.session.connectionId,
-        command,
-        source: '后台终端',
-      );
+      await _background.run(widget.session.connectionId, command, source: 'AI');
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(

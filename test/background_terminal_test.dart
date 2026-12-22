@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/background_terminal.dart';
 import 'package:wterm/features/background_terminal_panel.dart';
+import 'package:wterm/features/terminal_command_overlay.dart';
 
 void main() {
   test('background terminal records AI and manual command output', () async {
@@ -105,4 +106,83 @@ void main() {
       expect(terminal.unreadFor('c1'), 0);
     },
   );
+
+  testWidgets('terminal command overlay shows AI and MCP commands', (
+    tester,
+  ) async {
+    final terminal = BackgroundTerminal(
+      executor: (connectionId, command) async => 'output of $command',
+    );
+    await terminal.run('c1', 'uptime', source: 'AI');
+    var opened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 500,
+            height: 400,
+            child: Stack(
+              children: [
+                TerminalCommandOverlay(
+                  connectionId: 'c1',
+                  terminal: terminal,
+                  onOpenBackground: () => opened++,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('terminal-command-overlay')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('\$ uptime'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey('terminal-command-overlay-toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('AI / MCP 执行记录'), findsOneWidget);
+    expect(find.textContaining('output of uptime'), findsOneWidget);
+
+    await terminal.run('c1', 'uname -a', source: 'MCP');
+    await tester.pumpAndSettle();
+    expect(find.text('MCP'), findsOneWidget);
+    expect(find.textContaining('\$ uname -a'), findsWidgets);
+
+    await tester.tap(
+      find.byKey(const ValueKey('terminal-command-overlay-close')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('terminal-command-overlay')),
+      findsNothing,
+    );
+
+    await terminal.run('c1', 'df -h', source: 'AI');
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('terminal-command-overlay')),
+      findsOneWidget,
+    );
+
+    await terminal.run('c1', 'whoami', source: '手动');
+    await tester.pump();
+    expect(find.textContaining('\$ whoami'), findsNothing);
+
+    expect(
+      find.byKey(const ValueKey('terminal-command-overlay-open-background')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('terminal-command-overlay-open-background')),
+    );
+    await tester.pump();
+    expect(opened, 1);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
 }
