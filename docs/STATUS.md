@@ -1,6 +1,6 @@
 # 开发与验证记录
 
-更新日期：2026-12-22。当前版本：1.1.62 (195) 开发预览。修复 macOS 更新下载 DMG 带隔离属性且临时自签名证书导致替换后 Gatekeeper 拒绝打开；新增稳定签名证书 CI Secret 支持与指纹校验；AI/MCP 执行的命令在终端右上角可折叠执行记录浮层及后台终端面板中显示，MCP 命令也进入后台记录。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-22。当前版本：1.1.62 (195)。修复 macOS 更新下载 DMG 带隔离属性且临时自签名证书导致替换后 Gatekeeper 拒绝打开；新增稳定签名证书 CI Secret 支持与指纹校验；AI/MCP 执行的命令在终端右上角可折叠执行记录浮层及后台终端面板中显示，MCP 命令也进入后台记录。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
 
 ## 1.1.62 macOS 更新隔离/稳定签名与 AI/MCP 命令显示（2026-12-22）
 
@@ -11,7 +11,7 @@
 - MCP/AI 记录统一：`Workspace.mcpRunCommand`、`mcpKillProcess`、`mcpDockerAction`、`mcpListProcesses`/`mcpListDockerContainers`/`mcpGetMetrics` 监控命令与 `_mcpRunRemote`（tmux 操作与读取）改为通过 `backgroundTerminal.run(..., source: 'MCP')` 执行，进入后台终端面板与终端浮层；应用内 AI 的 `runTool` 与“后台终端执行”统一为 `source: 'AI'`；手动后台命令仍为 `手动`，共用 100 条上限与未读计数。
 - 顶部入口：按用户要求移除会话栏右上角的普通后台终端快捷按钮（原 `top-background-terminal-button`，terminal 图标），右侧栏“后台”标签、AI 面板“打开后台终端”与终端浮层入口保留；顶部仅保留 `top-mcp-background-button` 用于 MCP 后台终端列表/接管。
 - 验证：Flutter 全量 **499 项**测试与 `flutter analyze` 通过（新增 `terminal_command_overlay_test` 用例覆盖 AI/MCP 来源显示、展开输出、隐藏后新命令重现与过滤手动条目；`background_terminal_test.dart` 4 项通过）；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。
-- 发布：[v1.1.62](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.62) CI 与 9 项附件校验结果待记录。
+- 发布：[v1.1.62](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.62) 完成。主分支 CI [50986530784](https://github.com/WuBarlynn/W-term/actions/runs/50986530784) 全绿；标签工作流 [50990929899](https://github.com/WuBarlynn/W-term/actions/runs/50990929899) 的 validate、windows、android、linux x64/arm64、apple-release 全部成功，publish 排队期间取消自动发布以避免发布临时签名 DMG，使用本次 CI 的 iOS IPA/Windows/Android/Linux 产物与本机 `W Term Vault Code Signing` 稳定证书签名的 macOS arm64/Intel DMG 在本地组装并通过 `scripts/verify-release-artifacts.sh 1.1.62 195` 后创建/公开 Release。下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，9 个附件齐全；IPA 版本 1.1.62 (195)，APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`（CI `apksigner` 固定签名校验通过），Linux 两架构含 `wterm.desktop`；两个 macOS DMG 内 App 均满足 `codesign --verify --deep --strict` 且 designated requirement leaf 为 `df8e0619fa950313da156675f69c72e0f54f76a9`（本机受信任的 `W Term Vault Code Signing` 证书，SHA-256 `47:D1:8B:00:81:17:BF:2A:CB:77:A7:7C:22:92:85:3A:94:25:A8:A9:46:EC:E8:34:BC:0E:72:11:38:07:11:6C`）。
 
 ## 1.1.61 MCP 调用方确认、无需审批模式与外部 SSH 链接（2026-12-22）
 

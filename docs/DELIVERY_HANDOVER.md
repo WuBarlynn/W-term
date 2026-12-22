@@ -2,7 +2,7 @@
 
 更新日期：2026-12-22
 当前产品版本：**1.1.62 (195)**
-最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.61
+最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.62
 
 本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.62.md`。
 
@@ -29,8 +29,8 @@
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
   - 1.1.61 主分支 CI [50952715658](https://github.com/WuBarlynn/W-term/actions/runs/50952715658) 全绿；标签工作流 [50956570975](https://github.com/WuBarlynn/W-term/actions/runs/50956570975) 的 validate/windows/android/linux/apple-release 全部成功，publish 因 macOS runner 容量取消后按回退流程本地校验并发布，9 项附件重新下载复核通过（详见 `docs/STATUS.md` 1.1.60 / 1.1.61 记录）。
-  - 1.1.62 主分支 CI 与标签工作流结果待记录；macOS 更新需在应用内下载时移除 `com.apple.quarantine`，并使用稳定签名证书 Secret（`MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD`）以保持 Gatekeeper/钥匙串连续性，配置方法见 `docs/MACOS_SIGNING.md`。
-  - Release 共 9 个条目（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android APK、Linux x64/arm64 tar.gz、SHA256SUMS.txt）；下载后 SHA-256、IPA/APK 版本与 APK 签名指纹校验待记录。
+  - 1.1.62 主分支 CI [50986530784](https://github.com/WuBarlynn/W-term/actions/runs/50986530784) 全绿；标签工作流 [50990929899](https://github.com/WuBarlynn/W-term/actions/runs/50990929899) 的 validate/windows/android/linux/apple-release 全部成功，publish 排队期间取消自动发布，使用 CI 非 macOS 产物与本机 `W Term Vault Code Signing` 稳定证书签名的 macOS DMG 本地组装校验后发布，9 项附件重新下载复核通过（macOS leaf `df8e0619...` / 证书 SHA-256 `47:D1:8B...`）。后续自动化标签发布需配置 `MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD` Secret 保持同一稳定签名，配置方法见 `docs/MACOS_SIGNING.md`。
+  - Release 共 9 个条目（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android APK、Linux x64/arm64 tar.gz、SHA256SUMS.txt）；1.1.62 下载后 SHA-256、`verify-release-artifacts.sh`、IPA/APK 版本、APK 签名与 macOS 稳定证书签名均已复核。
   - Flutter 全量 **499 项测试**通过（新增 AI/MCP 终端命令记录浮层测试；MCP 确认令牌、无需审批模式、工具/prompts、HTTP 认证、后台终端弹窗、外部 SSH 链接、终端缓冲 tail/visible 等），`flutter analyze` 无问题；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
 
