@@ -20,7 +20,7 @@
 - 前台接管：`bring_terminal_to_front` 与顶部 `top-mcp-background-button`（徽标数量）打开 `McpBackgroundDialog`（`lib/features/mcp_background_dialog.dart`）实时列出后台终端客户端/主机/状态/输出预览；点击“打开到前台”调用 `_promoteMcpSession`，复用同一 `_Session`/`TerminalSession` 与连接、保留缓冲、设置 `background=false`、创建/聚焦标签并退出聚焦模式；原会话 ID 不变，MCP 侧继续读写；关闭前台会话需 `mcpConfirm` 界面确认。
 - 工具与安全：提供 `list_files`/`read_file`、`list_snippets`、`list_processes`/`list_docker_containers`/`get_metrics`、`sync_status`、`list_background_terminals`、`close_terminal`；高危 `send_terminal`/`run_command` 在界面弹窗确认；不返回任何密钥/令牌/恢复码；设置 → 常规新增“MCP 服务”入口显示地址/令牌并可复制连接信息；完整说明见 `docs/MCP.md`。
 - 验证：Flutter 全量 **493 项**测试与 `flutter analyze` 通过（新增 `mcp_server_test.dart` 3 项：协议工具/资源、HTTP 401/200、后台终端弹窗实时列表/打开/关闭；`terminal_session_offline_test.dart` 新增缓冲 tail/visible 读取测试）；Rust 核心未改动。
-- 发布：[v1.1.60](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.60) CI 与 9 项附件校验结果待记录。
+- 发布：[v1.1.60](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.60) 完成。主分支 CI [50948214449](https://github.com/WuBarlynn/W-term/actions/runs/50948214449) 全绿；标签工作流 [50952679717](https://github.com/WuBarlynn/W-term/actions/runs/50952679717) 的 validate、windows、android、linux x64/arm64、apple-release、publish 全部成功。Release 共 9 个附件（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64/arm64 tar.gz 与 `SHA256SUMS.txt`）；下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，`scripts/verify-release-artifacts.sh 1.1.60 193` 通过，IPA 版本 1.1.60 (193)，APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`（CI `apksigner` 固定签名校验通过），Linux 两架构 bundle/ELF/版本字符串核对通过。
 
 ## 1.1.59 检查更新 403 修复与发布页回退（2026-12-21）
 

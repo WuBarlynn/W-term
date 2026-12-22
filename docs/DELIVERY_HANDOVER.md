@@ -28,7 +28,7 @@
   - `lib/app/update_checker.dart`：`appVersion = '1.1.61'`、`appBuild = '194'`
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
-  - 1.1.61 主分支 CI 与标签工作流结果待记录，见 `docs/STATUS.md` 顶部 1.1.60 / 1.1.61 记录。
+  - 1.1.60 主分支与标签工作流已通过并完成 9 项附件校验（见 `docs/STATUS.md` 1.1.60 记录）；1.1.61 主分支 CI 与标签工作流结果待记录。
   - Release 共 9 个条目（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android APK、Linux x64/arm64 tar.gz、SHA256SUMS.txt）；下载后 SHA-256、IPA/APK 版本与 APK 签名指纹校验待记录。
   - Flutter 全量 **498 项测试**通过（MCP 确认令牌单次使用/参数绑定/无需审批模式、MCP 工具与 prompts、HTTP 认证、后台终端弹窗，外部 SSH 链接与启动参数解析，终端缓冲 tail/visible 读取等），`flutter analyze` 无问题；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
