@@ -42,8 +42,13 @@ import '../features/right_sidebar.dart';
 import '../features/system_monitor_panel.dart';
 import '../features/ai_assistant_dialog.dart';
 import '../features/background_terminal_panel.dart';
+import '../features/mcp_background_dialog.dart';
 import 'background_terminal.dart';
 import 'ai_history.dart';
+import 'ai_assistant.dart';
+import 'mcp_server.dart';
+import 'system_metrics.dart';
+import 'vault_store.dart';
 import '../features/snippets_dialog.dart';
 import '../features/command_history_dialog.dart';
 import '../features/host_editor.dart';
@@ -105,6 +110,9 @@ class _Session {
   final String id, host, username, hostId;
   final TerminalSession terminal;
   final HostProfile? profile;
+  final String? mcpClient;
+  final String? mcpTitle;
+  bool background;
   _Session(
     this.id,
     this.host,
@@ -112,8 +120,24 @@ class _Session {
     this.hostId,
     this.terminal, {
     this.profile,
+    this.mcpClient,
+    this.mcpTitle,
+    this.background = false,
   });
   bool get connected => !terminal.ended;
+}
+
+class _McpConnectRequest {
+  final bool background;
+  final String client;
+  final String? title;
+  final Completer<_Session> completer;
+  const _McpConnectRequest({
+    required this.background,
+    required this.client,
+    required this.title,
+    required this.completer,
+  });
 }
 
 enum _ConnectIntent { temporary, createSaved }
@@ -135,7 +159,8 @@ class _RouteHop {
 }
 
 class _WorkspaceState extends State<Workspace>
-    with WidgetsBindingObserver, WindowListener {
+    with WidgetsBindingObserver, WindowListener
+    implements McpWorkspaceBridge {
   late final Future<void> Function() _appCloseHandler = _confirmWindowClose;
   late final TrustStore trust = widget.trustStore ?? KeychainTrustStore();
   late final HostStore hostStore = widget.hostStore ?? KeychainHostStore();
@@ -178,11 +203,16 @@ class _WorkspaceState extends State<Workspace>
   String status = '';
   String? pending;
   String? activeOperationId, connectionRootId;
+  _McpConnectRequest? _pendingMcpConnect;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     appWindowCloseHandler = _appCloseHandler;
+    if ((Platform.isMacOS || Platform.isWindows || Platform.isLinux) &&
+        hostStore is VaultSession) {
+      unawaited(mcpServer.attach(this));
+    }
     unawaited(_loadCommandHistory());
     unawaited(pruneStalePreviewFiles());
     unawaited(_loadFavorites());
@@ -263,6 +293,7 @@ class _WorkspaceState extends State<Workspace>
 
   @override
   void dispose() {
+    if (mcpServer.attached) mcpServer.detach(this);
     WidgetsBinding.instance.removeObserver(this);
     if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
       windowManager.removeListener(this);
@@ -532,7 +563,15 @@ class _WorkspaceState extends State<Workspace>
     _Session? replace,
     _ConnectIntent intent = _ConnectIntent.createSaved,
   ]) async {
-    if (connecting) return;
+    if (connecting) {
+      final pending = _pendingMcpConnect;
+      if (pending != null && !pending.completer.isCompleted) {
+        pending.completer.completeError(StateError('已有连接正在进行，请稍后重试'));
+      }
+      return;
+    }
+    final mcpConnect = _pendingMcpConnect;
+    _pendingMcpConnect = null;
     final currentAttempt = ++attempt;
     bool active() => mounted && currentAttempt == attempt;
     final operationId = HostProfile.newId();
@@ -567,6 +606,11 @@ class _WorkspaceState extends State<Workspace>
           return;
         }
         profile = latest;
+      }
+      if (mcpConnect != null &&
+          mcpConnect.background &&
+          (profile == null || profile.identityId.trim().isEmpty)) {
+        throw StateError('MCP 连接需要在 W Term 中为该主机保存身份（密码或密钥）');
       }
       final prepared = await prepareConnection(
         profile,
@@ -857,6 +901,7 @@ class _WorkspaceState extends State<Workspace>
           );
         },
       );
+      final backgroundMcp = mcpConnect?.background ?? false;
       final session = _Session(
         connectedId,
         hops.last.host,
@@ -864,6 +909,9 @@ class _WorkspaceState extends State<Workspace>
         hops.last.hostId,
         terminal,
         profile: sessionProfile,
+        mcpClient: mcpConnect?.client,
+        mcpTitle: mcpConnect?.title,
+        background: backgroundMcp,
       );
       _bindInputRouting(session);
       final replacedTab = replace == null ? null : _tabForSession(replace.id);
@@ -880,6 +928,8 @@ class _WorkspaceState extends State<Workspace>
             replacedTab.activeSessionId = session.id;
           }
           selected = tabs.indexOf(replacedTab);
+        } else if (backgroundMcp) {
+          sessions.add(session);
         } else {
           sessions.add(session);
           tabs.add(
@@ -903,14 +953,23 @@ class _WorkspaceState extends State<Workspace>
       if (sessionProfile != null && sessionProfile.id.isNotEmpty) {
         unawaited(_recordRecentHost(sessionProfile.id));
       }
-      _scheduleLayoutSave();
+      if (!backgroundMcp) _scheduleLayoutSave();
+      if (mcpConnect != null && !mcpConnect.completer.isCompleted) {
+        mcpConnect.completer.complete(session);
+      }
       handedOff = true;
       activeOperationId = null;
       connectionRootId = null;
       pending = null;
     } catch (e) {
+      if (mcpConnect != null && !mcpConnect.completer.isCompleted) {
+        mcpConnect.completer.completeError(e);
+      }
       if (active()) message('连接失败：${userFacingError(e)}');
     } finally {
+      if (mcpConnect != null && !mcpConnect.completer.isCompleted) {
+        mcpConnect.completer.completeError(StateError('连接已取消或未完成'));
+      }
       cleanup?.clearSecrets();
       pending = null;
       activeOperationId = null;
@@ -938,6 +997,805 @@ class _WorkspaceState extends State<Workspace>
 
   WorkspaceTab? _tabForSession(String sessionId) =>
       tabs.where((tab) => containsSession(tab.root, sessionId)).firstOrNull;
+
+  List<_Session> get _mcpBackgroundSessions => [
+    for (final session in sessions)
+      if (session.background && session.mcpClient != null) session,
+  ];
+
+  _Session? get _activeSession {
+    final index = _activeTabIndex;
+    if (index < 0) return null;
+    final tab = tabs[index];
+    return _sessionById(tab.activeSessionId) ??
+        _sessionById(firstSession(tab.root) ?? '');
+  }
+
+  _Session? get _singleActiveSession {
+    final session = _activeSession;
+    if (session != null) return session;
+    final foreground = sessions.where((item) => !item.background).firstOrNull;
+    if (foreground != null) return foreground;
+    return sessions.length == 1 ? sessions.first : null;
+  }
+
+  _Session _requireMcpSession(String? id) {
+    final session = id == null || id.trim().isEmpty
+        ? _singleActiveSession
+        : _sessionById(id.trim());
+    if (session == null) {
+      throw StateError(
+        id == null || id.trim().isEmpty ? '当前没有活动终端会话' : '终端会话不存在：$id',
+      );
+    }
+    return session;
+  }
+
+  _Session _requireConnectedMcpSession(String? id) {
+    final session = _requireMcpSession(id);
+    if (!session.connected) throw StateError('终端会话已断开：${session.id}');
+    return session;
+  }
+
+  Map<String, Object?> _mcpSessionInfo(_Session session) {
+    final tab = _tabForSession(session.id);
+    final activeTab = _activeTabIndex >= 0 ? tabs[selected] : null;
+    final active =
+        tab != null &&
+        identical(tab, activeTab) &&
+        tab.activeSessionId == session.id;
+    final profileName = session.profile?.name.trim() ?? '';
+    final title = session.mcpTitle?.trim().isNotEmpty == true
+        ? session.mcpTitle!.trim()
+        : profileName.isNotEmpty
+        ? profileName
+        : session.host;
+    return {
+      'id': session.id,
+      'title': title,
+      'host': session.host,
+      'username': session.username,
+      'hostId': session.hostId,
+      'connected': session.connected,
+      'background': session.background,
+      'foreground': tab != null,
+      'active': active,
+      'origin': session.mcpClient != null ? 'mcp' : 'user',
+      'mcpClient': session.mcpClient,
+      'tabId': tab?.id,
+      'windowId': 'main',
+    };
+  }
+
+  Map<String, Object?> _mcpHostInfo(HostProfile host) => {
+    'id': host.id,
+    'name': host.name,
+    'host': host.host,
+    'port': host.port,
+    'username': host.username,
+    'group': host.group,
+    'tags': host.tags,
+    'favorite': host.favorite,
+    'identityConfigured': host.identityId.trim().isNotEmpty,
+    'jumpHostIds': host.jumpHostIds,
+    'startupCommand': host.startupCommand,
+  };
+
+  List<McpBackgroundTerminalView> _mcpBackgroundViews() {
+    return [
+      for (final session in _mcpBackgroundSessions)
+        () {
+          final info = _mcpSessionInfo(session);
+          return McpBackgroundTerminalView(
+            id: session.id,
+            title: info['title'] as String,
+            client: session.mcpClient ?? 'MCP',
+            host: session.host,
+            username: session.username,
+            preview: redactAiSensitive(session.terminal.readBufferText(tail: 3))
+                .trim(),
+            connected: session.connected,
+            foreground: info['foreground'] as bool,
+            active: info['active'] as bool,
+          );
+        }(),
+    ];
+  }
+
+  Future<void> _promoteMcpSession(_Session session) async {
+    if (!mounted) return;
+    final existing = _tabForSession(session.id);
+    if (existing != null) {
+      setState(() {
+        session.background = false;
+        focusMode = false;
+        existing.activeSessionId = session.id;
+        selected = tabs.indexOf(existing);
+      });
+    } else {
+      final customTitle = session.mcpTitle?.trim() ?? '';
+      final tab = WorkspaceTab(
+        id: HostProfile.newId(),
+        root: SessionPane(session.id),
+        activeSessionId: session.id,
+        customName: customTitle.isEmpty ? null : customTitle,
+      );
+      setState(() {
+        session.background = false;
+        focusMode = false;
+        tabs.add(tab);
+        selected = tabs.length - 1;
+      });
+    }
+    _scheduleLayoutSave();
+  }
+
+  Future<void> _openMcpBackgroundDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => McpBackgroundDialog(
+        entries: _mcpBackgroundViews,
+        onOpen: (id) async {
+          final session = _sessionById(id);
+          if (session == null) {
+            message('MCP 后台终端已不存在');
+            return;
+          }
+          await _promoteMcpSession(session);
+          if (mounted) message('已打开 MCP 后台终端，可直接接管输入；MCP 会话保持有效');
+        },
+        onClose: (id) async {
+          await mcpCloseTerminal(id, client: 'W Term 界面');
+        },
+        onShowInfo: () {
+          Navigator.of(dialogContext).pop();
+          unawaited(_showMcpInfoDialog());
+        },
+      ),
+    );
+  }
+
+  Future<void> _showMcpInfoDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('mcp-info-dialog'),
+        title: const Row(
+          children: [
+            Icon(Icons.hub_outlined, size: 20),
+            SizedBox(width: 8),
+            Text('MCP 服务'),
+          ],
+        ),
+        content: SizedBox(
+          width: (MediaQuery.sizeOf(context).width - 48).clamp(300.0, 560.0),
+          child: ListenableBuilder(
+            listenable: mcpServer,
+            builder: (context, _) {
+              final colors = Theme.of(context).colorScheme;
+              const mono = TextStyle(
+                fontFamily: 'monospace',
+                fontFamilyFallback: monoFontFallback,
+                fontSize: 11,
+              );
+              return SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: mcpServer.running
+                                ? colors.primary
+                                : colors.error,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          mcpServer.running ? '本地 MCP 服务运行中' : '本地 MCP 服务未运行',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (mcpServer.error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          mcpServer.error!,
+                          style: TextStyle(fontSize: 11, color: colors.error),
+                        ),
+                      ),
+                    if (mcpServer.running) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Streamable HTTP',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      SelectableText(mcpServer.streamableEndpoint, style: mono),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'SSE（兼容旧客户端）',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      SelectableText(mcpServer.sseEndpoint, style: mono),
+                      const SizedBox(height: 10),
+                      const Text(
+                        '访问令牌',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      SelectableText(mcpServer.token, style: mono),
+                      const SizedBox(height: 10),
+                      Text(
+                        '请求头：Authorization: Bearer <访问令牌>。'
+                        '仅监听本机回环地址；保险库锁定或应用退出后服务自动停止。',
+                        style: TextStyle(
+                          fontSize: 11,
+                          height: 1.5,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '当前 MCP 后台终端：${_mcpBackgroundSessions.length} 个；'
+                        '支持当前窗口终端、后台 AI 终端与前台接管。',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ] else
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          'MCP 服务仅在桌面端解锁保险库后启动。',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          if (mcpServer.running)
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(
+                  ClipboardData(
+                    text:
+                        'URL: ${mcpServer.streamableEndpoint}\n'
+                        'SSE: ${mcpServer.sseEndpoint}\n'
+                        'Authorization: Bearer ${mcpServer.token}',
+                  ),
+                );
+                if (mounted) message('已复制 MCP 连接信息');
+              },
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('复制连接信息'),
+            ),
+          if (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
+            TextButton.icon(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                unawaited(_openMcpBackgroundDialog());
+              },
+              icon: const Icon(Icons.smart_toy_outlined, size: 16),
+              label: const Text('后台终端'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpAppInfo() async => {
+    'version': appVersion,
+    'build': appBuild,
+    'platform': Platform.operatingSystem,
+    'windowId': 'main',
+    'windowTitle': 'W Term',
+    'vaultUnlocked': true,
+    'backgroundMcpTerminals': _mcpBackgroundSessions.length,
+  };
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListWindows() async {
+    final active = _activeSession;
+    final activeTab = _activeTabIndex >= 0 ? tabs[selected] : null;
+    return [
+      {
+        'id': 'main',
+        'title': 'W Term',
+        'active': true,
+        'tabCount': tabs.length,
+        'activeTabId': activeTab?.id,
+        'activeTabTitle': activeTab == null ? null : _tabTitle(activeTab),
+        'activeSessionId': active?.id,
+        'backgroundMcpTerminals': _mcpBackgroundSessions.length,
+        'windowType': 'main',
+      },
+    ];
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListHosts() async {
+    final hosts = await hostStore.read();
+    return [for (final host in hosts) _mcpHostInfo(host)];
+  }
+
+  @override
+  Future<Map<String, Object?>?> mcpGetHost(String hostId) async {
+    final hosts = await hostStore.read();
+    final host = hosts.where((item) => item.id == hostId).firstOrNull;
+    return host == null ? null : _mcpHostInfo(host);
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListSessions() async => [
+    for (final session in sessions) _mcpSessionInfo(session),
+  ];
+
+  @override
+  Future<Map<String, Object?>> mcpActiveContext() async {
+    final active = _activeSession;
+    final activeTab = _activeTabIndex >= 0 ? tabs[selected] : null;
+    final panes = activeTab == null
+        ? const <Map<String, Object?>>[]
+        : [
+            for (final id in sessionIdsOrdered(activeTab.root))
+              if (_sessionById(id) case final session?)
+                _mcpSessionInfo(session),
+          ];
+    return {
+      'windowId': 'main',
+      'windowTitle': 'W Term',
+      'activeTabId': activeTab?.id,
+      'activeTabTitle': activeTab == null ? null : _tabTitle(activeTab),
+      'activeSession': active == null ? null : _mcpSessionInfo(active),
+      'panes': panes,
+      'backgroundMcpTerminals': _mcpBackgroundSessions.length,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpOpenTerminal({
+    required String hostId,
+    required bool background,
+    String? title,
+    required String client,
+  }) async {
+    final hosts = await hostStore.read();
+    final host = hosts.where((item) => item.id == hostId).firstOrNull;
+    if (host == null) throw StateError('主机不存在或已删除：$hostId');
+    if (host.identityId.trim().isEmpty) {
+      throw StateError('该主机未保存身份，请先在 W Term 中编辑主机并保存密码或私钥');
+    }
+    if (connecting) throw StateError('已有连接正在进行，请稍后重试');
+    final completer = Completer<_Session>();
+    _pendingMcpConnect = _McpConnectRequest(
+      background: background,
+      client: client.trim().isEmpty ? 'MCP' : client.trim(),
+      title: title?.trim().isEmpty == true ? null : title?.trim(),
+      completer: completer,
+    );
+    unawaited(connect(host));
+    final session = await completer.future.timeout(
+      const Duration(minutes: 3),
+      onTimeout: () => throw StateError('连接超时或等待确认超时'),
+    );
+    return _mcpSessionInfo(session);
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpReadTerminal({
+    String? sessionId,
+    required int tail,
+    required bool visibleOnly,
+    required bool redact,
+  }) async {
+    final session = _requireMcpSession(sessionId);
+    var text = session.terminal.readBufferText(
+      tail: tail,
+      visibleOnly: visibleOnly,
+    );
+    if (redact) text = redactAiSensitive(text);
+    return {
+      ..._mcpSessionInfo(session),
+      'text': text,
+      'redacted': redact,
+      'scope': visibleOnly ? 'visible' : 'scrollback',
+      'tail': tail,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpSendTerminal({
+    required String sessionId,
+    required String text,
+    required bool enter,
+    required String client,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    if (text.isEmpty) throw StateError('输入不能为空');
+    if (utf8.encode(text).length > 16 * 1024) {
+      throw StateError('输入超过 16 KiB 上限');
+    }
+    if (enter) {
+      final command = text.trim();
+      if (command.isNotEmpty && isHighRiskCommand(command)) {
+        final allowed = await mcpConfirm(
+          title: '高危命令需要审批',
+          message: '$client 请求向终端注入高危命令（${session.host}）：',
+          command: command,
+        );
+        if (!allowed) throw StateError('用户拒绝了该高危命令');
+      }
+      session.terminal.sendCommandToCurrentSession(text, record: true);
+    } else {
+      session.terminal.sendToCurrentSession(text, record: false);
+    }
+    return {
+      ..._mcpSessionInfo(session),
+      'sent': true,
+      'bytes': utf8.encode(text).length,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpRunCommand({
+    String? sessionId,
+    required String command,
+    required String client,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    final trimmed = command.trim();
+    if (trimmed.isEmpty) throw StateError('命令不能为空');
+    if (utf8.encode(trimmed).length > 16 * 1024) {
+      throw StateError('命令超过 16 KiB 上限');
+    }
+    if (isHighRiskCommand(trimmed)) {
+      final allowed = await mcpConfirm(
+        title: '高危命令需要审批',
+        message: '$client 请求在 ${session.host} 上执行高危命令：',
+        command: trimmed,
+      );
+      if (!allowed) throw StateError('用户拒绝了该高危命令');
+    }
+    final output = await native.runCommand(
+      connectionId: session.terminal.connectionId,
+      command: trimmed,
+    );
+    return {..._mcpSessionInfo(session), 'output': output};
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListBackgroundTerminals({
+    required int tail,
+  }) async => [
+    for (final session in _mcpBackgroundSessions)
+      {
+        ..._mcpSessionInfo(session),
+        'preview': redactAiSensitive(
+          session.terminal.readBufferText(tail: tail),
+        ),
+      },
+  ];
+
+  @override
+  Future<Map<String, Object?>> mcpFocusTerminal(String sessionId) async {
+    final session = _requireMcpSession(sessionId);
+    await _promoteMcpSession(session);
+    return {..._mcpSessionInfo(session), 'foreground': true, 'focused': true};
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpCloseTerminal(
+    String sessionId, {
+    required String client,
+  }) async {
+    final session = _sessionById(sessionId);
+    if (session == null) throw StateError('终端会话不存在：$sessionId');
+    if (session.connected && !session.background) {
+      final allowed = await mcpConfirm(
+        title: 'MCP 请求关闭终端会话',
+        message: '$client 请求关闭前台终端 ${session.host}。关闭后连接将断开：',
+      );
+      if (!allowed) throw StateError('用户拒绝了关闭会话');
+    }
+    final tab = _tabForSession(session.id);
+    if (tab != null) {
+      final activeId = _activeTabIndex >= 0 ? tabs[selected].id : null;
+      setState(() {
+        sessions.remove(session);
+        final remaining = removeSession(tab.root, session.id);
+        if (remaining == null) {
+          tabs.remove(tab);
+        } else {
+          tab.root = remaining;
+          if (tab.activeSessionId == session.id) {
+            tab.activeSessionId = firstSession(remaining)!;
+          }
+        }
+        final index = activeId == null
+            ? -1
+            : tabs.indexWhere((item) => item.id == activeId);
+        selected = tabs.isEmpty
+            ? -1
+            : index >= 0
+            ? index
+            : tabs.length - 1;
+      });
+      _scheduleLayoutSave();
+    } else {
+      setState(() => sessions.remove(session));
+    }
+    if (_broadcastSessions.remove(session.id)) _pruneBroadcastState();
+    discardFilePaneState(session.id);
+    await session.terminal.close();
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => session.terminal.dispose(),
+    );
+    return {'sessionId': session.id, 'closed': true};
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpListFiles({
+    required String sessionId,
+    required String path,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    final target = path.trim().isEmpty ? '.' : path.trim();
+    if (target.contains('\x00')) throw StateError('路径包含控制字符');
+    final listing = await native.listDirectory(
+      connectionId: session.terminal.connectionId,
+      path: target,
+    );
+    return {
+      'sessionId': session.id,
+      'path': listing.path,
+      'entries': [
+        for (final entry in listing.entries.take(500))
+          {
+            'name': entry.name,
+            'path': entry.path,
+            'isDirectory': entry.isDirectory,
+            'isSymlink': entry.isSymlink,
+            'size': entry.size,
+            'modifiedAt': entry.modifiedAt,
+          },
+      ],
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpReadFile({
+    required String sessionId,
+    required String path,
+    required int maxBytes,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    final target = path.trim();
+    if (target.isEmpty || target.contains('\x00')) {
+      throw StateError('文件路径无效');
+    }
+    final directory = await Directory.systemTemp.createTemp('wterm-mcp-file-');
+    try {
+      final localPath = '${directory.path}/file';
+      await native.downloadFile(
+        connectionId: session.terminal.connectionId,
+        remotePath: target,
+        localPath: localPath,
+      );
+      final file = File(localPath);
+      final size = await file.length();
+      if (size > maxBytes) {
+        throw StateError('文件大小 $size 字节超过 $maxBytes 字节上限');
+      }
+      final bytes = await file.readAsBytes();
+      return {
+        'sessionId': session.id,
+        'path': target,
+        'bytes': bytes.length,
+        'text': utf8.decode(bytes, allowMalformed: true),
+      };
+    } finally {
+      try {
+        await directory.delete(recursive: true);
+      } on FileSystemException {
+        // Temporary directory may already be gone.
+      }
+    }
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListSnippets() async {
+    if (hostStore is! SnippetStore) return const [];
+    final snippets = await (hostStore as SnippetStore).readSnippets();
+    return [
+      for (final snippet in snippets)
+        {
+          'id': snippet.id,
+          'name': snippet.name,
+          'command': snippet.command,
+          'tags': snippet.tags,
+        },
+    ];
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListProcesses({
+    String? sessionId,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    final raw = await native.runCommand(
+      connectionId: session.terminal.connectionId,
+      command: "sh -c 'ps -eo pid,comm,%cpu,%mem --sort=-%cpu 2>/dev/null | head -11'",
+    );
+    return [
+      for (final process in parseProcessUsage(raw))
+        {
+          'pid': process.pid,
+          'command': process.command,
+          'cpuPercent': process.cpu,
+          'memoryPercent': process.mem,
+        },
+    ];
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListDockerContainers({
+    String? sessionId,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    const listCommand =
+        "sh -c 'docker ps --format \"{{.Names}}\t{{.Image}}\t{{.Status}}\" 2>/dev/null | head -20'";
+    const statsCommand =
+        "sh -c 'docker stats --no-stream --format \"{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\" 2>/dev/null | head -20'";
+    final raw = await native.runCommand(
+      connectionId: session.terminal.connectionId,
+      command: listCommand,
+    );
+    if (raw.trim().isEmpty) return const [];
+    final stats = await native.runCommand(
+      connectionId: session.terminal.connectionId,
+      command: statsCommand,
+    );
+    return [
+      for (final container in parseDockerContainers(raw, statsOutput: stats))
+        {
+          'name': container.name,
+          'image': container.image,
+          'status': container.status,
+          'cpu': container.cpu,
+          'memoryUsage': container.memoryUsage,
+          'memoryPercent': container.memoryPercent,
+        },
+    ];
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpGetMetrics({String? sessionId}) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    const command =
+        "sh -c 'head -1 /proc/stat; grep -E \"^(MemTotal|MemAvailable|MemFree|Buffers|Cached):\" /proc/meminfo; cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; df -P / 2>/dev/null | tail -1; cat /proc/net/dev 2>/dev/null'";
+    final raw = await native.runCommand(
+      connectionId: session.terminal.connectionId,
+      command: command,
+    );
+    final snapshot = ProcSnapshot.parse(raw);
+    final host = HostMetrics.parse(raw);
+    final counters = NetworkCounters.parse(raw);
+    return {
+      'sessionId': session.id,
+      'host': session.host,
+      'memoryUsedPercent': snapshot?.memoryUsedPercent,
+      'memoryTotalKb': snapshot?.memTotalKb,
+      'memoryAvailableKb': snapshot?.memAvailableKb,
+      'load1': host?.load1,
+      'diskUsedPercent': host?.diskUsedPercent,
+      'interfaces': [
+        for (final entry in counters.interfaces.entries)
+          {
+            'name': entry.key,
+            'rxBytes': entry.value.$1,
+            'txBytes': entry.value.$2,
+          },
+      ],
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpSyncStatus() async {
+    final profile = _syncProfile;
+    return {
+      'configured': profile?.configured ?? false,
+      'tokenSaved': profile?.tokenSaved ?? false,
+      'initialized': profile?.initialized ?? false,
+      'recoveryConfirmed': profile?.recoveryConfirmed ?? false,
+      'pending': profile?.pending ?? false,
+      'conflicts': _syncConflicts,
+      'owner': profile?.owner ?? '',
+      'repository': profile?.repository ?? '',
+      'branch': profile?.branch ?? 'main',
+      'revision': profile?.revision ?? '',
+      'running': _syncRunState.value.running,
+    };
+  }
+
+  Future<bool> mcpConfirm({
+    required String title,
+    required String message,
+    String? command,
+  }) async {
+    if (!mounted) return false;
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(message),
+              if (command != null) ...[
+                const SizedBox(height: 10),
+                SelectableText(
+                  command,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontFamilyFallback: monoFontFallback,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('拒绝'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('允许'),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
 
   String _tabTitle(WorkspaceTab tab) {
     final names = <String>[];
@@ -3590,6 +4448,13 @@ class _WorkspaceState extends State<Workspace>
         ),
         SettingsEntry(action: 'sessions', title: '已打开终端', icon: Icons.list_alt),
         SettingsEntry(action: 'history', title: '命令历史', icon: Icons.history),
+        if (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
+          SettingsEntry(
+            action: 'mcp',
+            title: 'MCP 服务',
+            subtitle: '外部 AI 接入、当前窗口与后台终端接管',
+            icon: Icons.hub_outlined,
+          ),
       ],
     ),
     SettingsSection(
@@ -3745,6 +4610,8 @@ class _WorkspaceState extends State<Workspace>
               builder: (_) => const WorkspaceSettingsDialog(),
             );
             if (mounted) setState(() {});
+          } else if (action == 'mcp') {
+            await _showMcpInfoDialog();
           } else {
             await sidebarAction(action, false);
           }
@@ -4497,6 +5364,29 @@ class _WorkspaceState extends State<Workspace>
           );
         },
       ),
+      if (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
+        ListenableBuilder(
+          listenable: mcpServer,
+          builder: (context, _) {
+            final count = _mcpBackgroundSessions.length;
+            if (!mcpServer.running && count == 0) {
+              return const SizedBox.shrink();
+            }
+            return IconButton(
+              key: const ValueKey('top-mcp-background-button'),
+              tooltip: 'MCP 后台终端${count > 0 ? '（$count）' : ''}',
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              icon: Badge.count(
+                count: count,
+                isLabelVisible: count > 0,
+                child: const Icon(Icons.smart_toy_outlined, size: 18),
+              ),
+              onPressed: () => unawaited(_openMcpBackgroundDialog()),
+            );
+          },
+        ),
     ];
   }
 

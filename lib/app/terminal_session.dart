@@ -315,10 +315,35 @@ class TerminalSession extends ChangeNotifier {
   String? get error => _error;
   String get title => username.isEmpty ? host : '$username@$host';
 
-  String _bufferText() {
+  String _bufferText() => readBufferText();
+
+  /// Merges soft-wrapped rows into logical lines. [tail] limits the result to
+  /// the newest logical lines and [visibleOnly] starts at the viewport.
+  String readBufferText({int? tail, bool visibleOnly = false}) {
+    final buffer = terminal.buffer;
+    final total = buffer.lines.length;
+    var end = total;
+    while (end > 0 && buffer.lines[end - 1].getText().trimRight().isEmpty) {
+      end--;
+    }
+    var start = visibleOnly ? (end - terminal.viewHeight).clamp(0, end) : 0;
+    if (tail != null && tail > 0) {
+      var count = 0;
+      var tailStart = 0;
+      for (var index = end - 1; index >= 0; index--) {
+        if (!buffer.lines[index].isWrapped) {
+          count++;
+          if (count == tail) {
+            tailStart = index;
+            break;
+          }
+        }
+      }
+      if (tailStart > start) start = tailStart;
+    }
     final lines = <String>[];
-    for (var i = 0; i < terminal.buffer.lines.length; i++) {
-      final line = terminal.buffer.lines[i];
+    for (var i = start; i < end; i++) {
+      final line = buffer.lines[i];
       if (line.isWrapped && lines.isNotEmpty) {
         lines[lines.length - 1] += line.getText();
       } else {

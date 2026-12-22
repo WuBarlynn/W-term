@@ -13,6 +13,7 @@ const Map<String, String> settingsSearchKeywords = {
   'snippets': '命令片段 片段 代码',
   'temporary': '临时连接 临时终端',
   'sync': 'github 同步 同步设置 状态 仓库 恢复码 冲突 弹窗',
+  'mcp': 'mcp 外部 ai 终端 后台 接管 服务',
   'auto-sync': '自动同步 同步',
   'vault': '备份 保险箱 保险库 主密码 密码 导出 恢复',
   'lock': '锁定 保险库 退出',

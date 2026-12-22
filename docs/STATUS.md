@@ -1,6 +1,16 @@
 # 开发与验证记录
 
-更新日期：2026-12-21。当前版本：1.1.59 (192) 开发预览。修复检查更新匿名 GitHub API 403：新增发布 Atom 源与附件 HTML 回退通道及 30 分钟限流跳过；其余功能与 1.1.58 一致。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-21。当前版本：1.1.60 (193) 开发预览。新增桌面端本地 MCP 服务（Streamable HTTP/SSE + 令牌）、当前窗口终端读取、MCP 后台 AI 终端、顶部后台终端按钮与前台接管；高危命令与前台关闭仍审批；其余功能与 1.1.59 一致。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.60 本地 MCP 服务、当前/后台终端与前台接管（2026-12-21）
+
+- 本地 MCP Server：新增 `lib/app/mcp_server.dart`，桌面端解锁后由 Workspace 挂载在 `127.0.0.1`（默认 18765，占用自动顺延）；支持 Streamable HTTP `/mcp`（JSON-RPC `initialize`/`tools/list`/`tools/call`/`resources/list`/`resources/templates/list`/`resources/read`/`ping`）与兼容 SSE `/sse` + `/messages`；Bearer token / `X-WTerm-MCP-Token` / `token` 查询参数认证，令牌存系统安全存储；`detach` 关闭监听与 SSE 客户端。
+- 当前窗口能力：`get_active_context`、`read_terminal`（`tail`/`scope=visible`/`redact`）、`send_terminal`、`run_command`、`list_windows`、`list_hosts`/`get_host`、`list_sessions` 与资源 `wterm://windows/main/active-terminal`、`wterm://sessions/{id}/terminal` 等；`TerminalSession.readBufferText` 合并软换行、裁剪尾部空视口行并支持 tail/visible 高效读取。
+- 后台 MCP 终端：`_Session` 增加 `background`/`mcpClient`/`mcpTitle` 元数据；`connect` 通过 `_pendingMcpConnect` 支持不创建标签页的后台 SSH 会话（需要已保存身份，未知指纹/认证仍走原生确认），`open_terminal` 默认 background=true；会话由 Workspace `sessions` 持久持有，MCP HTTP 断开不影响。
+- 前台接管：`bring_terminal_to_front` 与顶部 `top-mcp-background-button`（徽标数量）打开 `McpBackgroundDialog`（`lib/features/mcp_background_dialog.dart`）实时列出后台终端客户端/主机/状态/输出预览；点击“打开到前台”调用 `_promoteMcpSession`，复用同一 `_Session`/`TerminalSession` 与连接、保留缓冲、设置 `background=false`、创建/聚焦标签并退出聚焦模式；原会话 ID 不变，MCP 侧继续读写；关闭前台会话需 `mcpConfirm` 界面确认。
+- 工具与安全：提供 `list_files`/`read_file`、`list_snippets`、`list_processes`/`list_docker_containers`/`get_metrics`、`sync_status`、`list_background_terminals`、`close_terminal`；高危 `send_terminal`/`run_command` 在界面弹窗确认；不返回任何密钥/令牌/恢复码；设置 → 常规新增“MCP 服务”入口显示地址/令牌并可复制连接信息；完整说明见 `docs/MCP.md`。
+- 验证：Flutter 全量 **493 项**测试与 `flutter analyze` 通过（新增 `mcp_server_test.dart` 3 项：协议工具/资源、HTTP 401/200、后台终端弹窗实时列表/打开/关闭；`terminal_session_offline_test.dart` 新增缓冲 tail/visible 读取测试）；Rust 核心未改动。
+- 发布：[v1.1.60](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.60) CI 与 9 项附件校验结果待记录。
 
 ## 1.1.59 检查更新 403 修复与发布页回退（2026-12-21）
 
