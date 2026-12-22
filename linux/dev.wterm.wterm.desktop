@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=W Term
+Comment=SSH/SFTP workspace
+Exec=wterm %u
+Icon=wterm
+Terminal=false
+Categories=Network;RemoteAccess;
+MimeType=x-scheme-handler/wterm;x-scheme-handler/ssh;x-scheme-handler/xshell;x-scheme-handler/iterm2;

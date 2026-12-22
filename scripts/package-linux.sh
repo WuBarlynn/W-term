@@ -52,6 +52,7 @@ name="wterm-$version-$build-$arch"
 mkdir -p "$stage/$name"
 cp -a "$bundle/." "$stage/$name/"
 cp LICENSE "$stage/$name/LICENSE"
+cp linux/dev.wterm.wterm.desktop "$stage/$name/wterm.desktop"
 cat > "$stage/$name/README-linux.txt" <<EOF
 W Term $version ($build) for Ubuntu Linux ($arch)
 
@@ -65,8 +66,11 @@ Ubuntu runtime packages:
 The bundle resolves its libraries relative to the executable; keep the
 directory intact when moving or updating it.
 
-Deep links (wterm://connect?...): pass the URL as the launch argument, or
-register a desktop entry with MimeType=x-scheme-handler/wterm;.
+Deep links (wterm://, ssh://, xshell://, iterm2:): pass the URL as the launch
+argument, or install wterm.desktop with an absolute Exec path into
+~/.local/share/applications and run:
+  xdg-mime default wterm.desktop x-scheme-handler/wterm x-scheme-handler/ssh x-scheme-handler/xshell x-scheme-handler/iterm2
+  update-desktop-database ~/.local/share/applications
 EOF
 
 dist="${WTERM_LINUX_DIST:-$PWD/build/linux/dist}"

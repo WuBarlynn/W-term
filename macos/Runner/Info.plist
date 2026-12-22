@@ -26,6 +26,9 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>wterm</string>
+				<string>ssh</string>
+				<string>xshell</string>
+				<string>iterm2</string>
 			</array>
 		</dict>
 	</array>

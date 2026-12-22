@@ -34,6 +34,15 @@ LicenseFile=..\LICENSE
 Root: HKCU; Subkey: "Software\Classes\wterm"; ValueType: string; ValueName: ""; ValueData: "URL:W Term"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\wterm"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\wterm\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\ssh"; ValueType: string; ValueName: ""; ValueData: "URL:SSH Connection"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ssh"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\ssh\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\xshell"; ValueType: string; ValueName: ""; ValueData: "URL:Xshell Connection"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\xshell"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\xshell\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\iterm2"; ValueType: string; ValueName: ""; ValueData: "URL:iTerm2"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\iterm2"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\iterm2\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

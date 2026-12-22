@@ -2,7 +2,7 @@
 
 W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持 macOS、iOS / iPadOS、Windows、Android 与 Ubuntu Linux（x64 / arm64）。界面使用 Flutter，连接、认证、终端流、传输与本地保险库由 Rust 核心处理。
 
-当前版本：**1.1.60 (193)**。
+当前版本：**1.1.61 (194)**。
 
 ## 功能
 
@@ -16,6 +16,7 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - 本地 `-L`、远程 `-R`、动态 SOCKS5 `-D` 端口转发与设备本地规则。
 - 主机文件夹（支持拖拽移动、与 Cloud Term 一致的内置/在线图标）、标签、收藏、搜索、备注、启动命令与环境变量（连接时静默 SSH env 请求，失败回退 shell 导出）。
 - CSV/TSV、PuTTY、SecureCRT、MobaXterm、Xshell、Excel 主机导入。
+- 外部 SSH 链接协议：支持浏览器/堡垒机传入 `ssh://`、Xshell（`xshell://` / `xshell://open?url=...`）与 iTerm2（`iterm2:/command?c=ssh ...` / `iterm2://ssh://...`）链接；解析主机、端口、用户名与一次性密码/Token（仅内存，不自动保存），匹配已保存主机身份或弹窗确认后以临时连接建立会话。macOS、Windows 安装器与 Linux 桌面项注册对应协议处理器。
 
 ### 终端与工作区
 
@@ -54,7 +55,7 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - 加密命令片段、标签筛选、内置精选命令与在线市场。
 - 固定命令按主机或主机标签绑定。
 - 全屏设置工作区，终端外观、插件、固定命令、关键词高亮、AI 配置与 AI 对话历史随 GitHub 加密同步。
-- 桌面端内置本地 MCP 服务（Streamable HTTP / SSE，仅回环地址 + Bearer 令牌）：外部 AI 可读取当前窗口终端、创建后台 MCP AI 终端、从顶部按钮打开到前台接管（同一会话保持有效），并使用主机、SFTP 只读、片段与基础监控工具；高危命令与前台关闭仍需界面确认。详见 `docs/MCP.md`。
+- 桌面端内置本地 MCP 服务（Streamable HTTP / SSE，仅回环地址 + Bearer 令牌）：外部 AI 可读取当前窗口终端、创建后台 MCP AI 终端、从顶部按钮打开到前台接管（同一会话保持有效），并使用主机、SFTP 读写（写文件等需确认）、命令片段、tmux、端口转发、基础监控与 GitHub 同步管理工具。危险操作不在 W Term 弹窗，而是返回 `requiresConfirmation` 与一次性 `confirmation_token` 给调用方 AI，由其向用户确认后以相同参数重试；设置中可切换无需审批模式。详见 `docs/MCP.md`。
 - 首次启动五步引导、收藏连接菜单与数字快捷键、终端路径 Cmd/Ctrl+点击预览（支持引号包裹的含空格路径）。
 - 工作区偏好：紧凑标签栏、收藏连接菜单开关、点击标签定位连接、启动恢复布局、会话与机器信息显示。
 - 分享为图片支持终端窗口、渐变卡片、极简纯色模板，以及行号、水印和自定义标题。
@@ -77,7 +78,7 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - 外观设置：内置配色、自定义终端 16 色主题、字号、行高、字重、界面 / 终端 / CJK 字体；支持上传背景图创建自定义皮肤（底色、主色、色罩、终端主题），随 GitHub 设置同步。
 - 内置 JetBrains Mono、Noto Sans SC，支持系统字体枚举、本地字体导入与 URL 安装。
 - 插件开关：JSON 格式化（按选区自动识别，可复制缩进或单行压缩结果）、IP 归属查询（ASN/经纬度、内网本地判定、24 小时缓存与断网回退）、文件预览、命令补全、任务通知；可选远端动态补全（默认关闭），在 git 分支操作与 docker 容器操作中通过固定只读查询提示远端分支/容器名，缓存 30 秒。
-- `wterm://connect` 深链接（Linux 作为启动参数）、桌面托盘（保存连接、设置与同步入口）、全局显示快捷键（macOS / Windows）；Windows/Linux 关闭时询问是否保留布局。
+- `wterm://connect` 与外部 SSH 协议链接（Linux 作为启动参数）、桌面托盘（保存连接、设置与同步入口）、全局显示快捷键（macOS / Windows）；Windows/Linux 关闭时询问是否保留布局。详见 `docs/EXTERNAL_SSH_LINKS.md`。
 
 ### 安全与同步
 
@@ -160,6 +161,8 @@ flutter_rust_bridge_codegen generate
 ## 文档
 
 - [交付与继续开发交接](docs/DELIVERY_HANDOVER.md)
+- [MCP 服务](docs/MCP.md)
+- [外部 SSH 链接协议](docs/EXTERNAL_SSH_LINKS.md)
 - [功能审计](docs/CLOUDTERM_FEATURE_AUDIT.md)
 - [项目状态](docs/STATUS.md)
 - [工作区与分屏](docs/WORKSPACE_TABS.md)

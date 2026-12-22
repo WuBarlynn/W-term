@@ -1,6 +1,16 @@
 # 开发与验证记录
 
-更新日期：2026-12-21。当前版本：1.1.60 (193) 开发预览。新增桌面端本地 MCP 服务（Streamable HTTP/SSE + 令牌）、当前窗口终端读取、MCP 后台 AI 终端、顶部后台终端按钮与前台接管；高危命令与前台关闭仍审批；其余功能与 1.1.59 一致。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-22。当前版本：1.1.61 (194) 开发预览。MCP 危险操作确认改为返回 `confirmation_token` 给调用方 AI 向用户确认后重试，并新增持久化无需审批模式；MCP 工具扩展至文件读写/删除、片段、进程信号、Docker、tmux、端口转发、主机与同步管理及 prompts；新增 `ssh://`、Xshell、iTerm2 外部 SSH 链接解析与一次性凭据临时连接，注册 macOS/Windows/Linux 协议处理器。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.61 MCP 调用方确认、无需审批模式与外部 SSH 链接（2026-12-22）
+
+- MCP 确认返回调用方：`mcp_server.dart` 移除工具侧确认依赖，`tools/call` 在默认确认模式下对危险工具或高危 `send_terminal`（`enter` 不为 false）/`run_command` 不执行，而是返回 `structuredContent.requiresConfirmation=true`、`confirmationToken`、`summary` 与 120 秒有效期，并在 `content[0].text` 说明由调用方 AI 向用户确认后以相同工具与参数附带 `confirmation_token` 重试；令牌绑定工具名与规范化参数、单次使用、过期/参数变化/重复使用返回新的确认要求；`tools/list` 为相关工具 schema 注入 `confirmation_token`，`initialize` 指令与工具描述同步说明。
+- 无需审批模式：`McpServer.requireConfirmation` 默认开启，持久化到安全存储 `wterm.mcp.approval.v1`（`required` / `none`）；MCP 服务弹窗新增 `mcp-require-confirmation-switch` 开关，切换时清理未用确认令牌；关闭后危险工具直接执行，`app_status` 返回 `requiresConfirmation` 当前模式；主机指纹确认与交互式认证仍保留 W Term 原生安全边界。
+- MCP 工具扩展：新增远程文件 `write_file`（256 KiB、已有文件乐观冲突检查）/`make_directory`/`rename_path`/`delete_path`，片段 `save_snippet`/`delete_snippet`，监控操作 `kill_process`（信号白名单）/`docker_action`（动作白名单），tmux `list_tmux_sessions`/`capture_tmux_pane`/`create_tmux_session`/`rename_tmux_session`/`kill_tmux_session`，转发 `list_forwardings`/`start_forward`/`stop_forward`，工作区 `list_tabs`/`list_identities`/`list_folders`，主机 `save_host`（仅元数据，保留未传入的 environment/icon）/`delete_host`，同步 `run_sync`/`list_sync_history`/`list_sync_conflicts`/`resolve_sync_conflict`/`restore_sync_revision`，以及 `prompts/list`/`prompts/get`（3 个提示词）；Workspace 实现全部分支并做参数/路径/ID 校验；`save_host` 更新已有主机时保留 `environment` 与 `icon`。
+- 外部 SSH 链接：`deep_links.dart` 新增 `ExternalSshRequest` 与 `parseExternalSshUri`/`parseExternalSshLink`，支持标准 `ssh://`（主机/端口/用户名/一次性密码或 Token/名称）、Xshell（`xshell://` 嵌套 `ssh://`、`url`/`target`/命令/host 查询参数）与 iTerm2（`iterm2:/command?c=ssh ...` 仅允许 `-p`/`-l`/`-4`/`-6`/`-v`/`-q`，拒绝元字符与未知选项、`iterm2://ssh://...`）；拒绝百分号编码/控制字符主机、非法端口与显式 `:0`，支持 IPv6 方括号，异常链接安全返回 null。Workspace `_deepLinkReceived` 处理外部链接，`_openExternalSsh` 优先匹配已保存主机身份（无链接密钥时），否则弹出 `external-ssh-dialog` 预填用户名与一次性密码/Token（仅内存，不写入主机库），通过 `_pendingExternalSsh` 以临时连接意图建立会话并在取消/报错/结束时清空密钥；补上 Workspace 初始 `pendingDeepLink` 冷启动消费。
+- 桌面协议注册：`macos/Runner/Info.plist` 增加 `ssh`/`xshell`/`iterm2` URL Scheme；Windows `installer/wterm.iss` 写入 HKCU URL Protocol，`windows/runner/main.cpp` 调用 app_links `SendAppLinkToInstance()` 把新链接转发到已运行窗口；新增 `linux/dev.wterm.wterm.desktop`，`scripts/package-linux.sh` 打包为 `wterm.desktop` 并附 `xdg-mime` 注册说明；文档新增 `docs/EXTERNAL_SSH_LINKS.md`。
+- 验证：Flutter 全量 **498 项**测试与 `flutter analyze` 通过（新增 `deep_links_test.dart` 3 项：外部 SSH 凭据与安全字段、Xshell/iTerm2 包装解析、桌面启动参数；`mcp_server_test.dart` 扩展至 5 项：工具/资源/prompts、HTTP 认证、确认令牌单次使用与参数绑定、无需审批模式、后台终端弹窗）；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。
+- 发布：[v1.1.61](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.61) CI 与 9 项附件校验结果待记录。
 
 ## 1.1.60 本地 MCP 服务、当前/后台终端与前台接管（2026-12-21）
 

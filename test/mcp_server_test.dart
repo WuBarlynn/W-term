@@ -159,6 +159,152 @@ class _FakeBridge implements McpWorkspaceBridge {
     'configured': true,
     'pending': false,
   };
+  @override
+  Future<Map<String, Object?>> mcpWriteFile({
+    required String sessionId,
+    required String path,
+    required String text,
+    required String client,
+  }) async {
+    calls.add('write:$path:$client');
+    return {'sessionId': sessionId, 'path': path, 'bytes': text.length};
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpMakeDirectory({
+    required String sessionId,
+    required String path,
+    required String client,
+  }) async => {'path': path, 'created': true};
+  @override
+  Future<Map<String, Object?>> mcpRenamePath({
+    required String sessionId,
+    required String path,
+    required String name,
+    required String client,
+  }) async => {'path': path, 'name': name};
+  @override
+  Future<Map<String, Object?>> mcpDeletePath({
+    required String sessionId,
+    required String path,
+    required String client,
+  }) async => {'path': path, 'deleted': true};
+  @override
+  Future<Map<String, Object?>> mcpSaveSnippet({
+    required String id,
+    required String name,
+    required String command,
+    required List<String> tags,
+    required String client,
+  }) async => {'id': id.isEmpty ? 'sn-new' : id, 'name': name, 'saved': true};
+  @override
+  Future<Map<String, Object?>> mcpDeleteSnippet(
+    String id, {
+    required String client,
+  }) async => {'id': id, 'deleted': true};
+  @override
+  Future<Map<String, Object?>> mcpKillProcess({
+    String? sessionId,
+    required int pid,
+    required String signal,
+    required String client,
+  }) async => {'pid': pid, 'signal': signal};
+  @override
+  Future<Map<String, Object?>> mcpDockerAction({
+    String? sessionId,
+    required String container,
+    required String action,
+    required String client,
+  }) async => {'container': container, 'action': action};
+  @override
+  Future<List<Map<String, Object?>>> mcpListTmuxSessions({
+    String? sessionId,
+  }) async => [
+    {'name': 'work', 'windows': 2, 'attached': false},
+  ];
+  @override
+  Future<Map<String, Object?>> mcpCaptureTmuxPane({
+    String? sessionId,
+    required String target,
+    required int tail,
+  }) async => {'target': target, 'text': 'pane-$tail'};
+  @override
+  Future<Map<String, Object?>> mcpCreateTmuxSession({
+    String? sessionId,
+    required String name,
+    required String client,
+  }) async => {'name': name, 'created': true};
+  @override
+  Future<Map<String, Object?>> mcpRenameTmuxSession({
+    String? sessionId,
+    required String oldName,
+    required String newName,
+    required String client,
+  }) async => {'oldName': oldName, 'newName': newName};
+  @override
+  Future<Map<String, Object?>> mcpKillTmuxSession({
+    String? sessionId,
+    required String name,
+    required String client,
+  }) async => {'name': name, 'killed': true};
+  @override
+  Future<Map<String, Object?>> mcpListForwardings({
+    String? sessionId,
+    String? hostId,
+  }) async => {'rules': [], 'active': []};
+  @override
+  Future<Map<String, Object?>> mcpStartForward({
+    String? sessionId,
+    required String ruleId,
+    required String client,
+  }) async => {'id': 'forward-1', 'ruleId': ruleId};
+  @override
+  Future<Map<String, Object?>> mcpStopForward({
+    String? sessionId,
+    required String forwardId,
+    required String client,
+  }) async => {'forwardId': forwardId, 'stopped': true};
+  @override
+  Future<List<Map<String, Object?>>> mcpListTabs() async => [
+    {'id': 'tab-1', 'title': 'Prod'},
+  ];
+  @override
+  Future<List<Map<String, Object?>>> mcpListIdentities() async => [
+    {'id': 'id-1', 'name': 'Ops', 'username': 'ops', 'kind': 'password'},
+  ];
+  @override
+  Future<List<String>> mcpListFolders() async => ['Production'];
+  @override
+  Future<Map<String, Object?>> mcpSaveHost(
+    Map<String, Object?> input, {
+    required String client,
+  }) async => {'id': 'h-new', 'name': input['name']};
+  @override
+  Future<Map<String, Object?>> mcpDeleteHost(
+    String hostId, {
+    required String client,
+  }) async => {'id': hostId, 'deleted': true};
+  @override
+  Future<Map<String, Object?>> mcpRunSync({required String client}) async => {
+    'message': '同步完成',
+  };
+  @override
+  Future<List<Map<String, Object?>>> mcpListSyncHistory() async => [
+    {'revision': 'a' * 40, 'message': 'W Term encrypted sync'},
+  ];
+  @override
+  Future<Map<String, Object?>?> mcpSyncConflicts() async => null;
+  @override
+  Future<Map<String, Object?>> mcpResolveSyncConflict({
+    required String reviewId,
+    required List<Map<String, String>> choices,
+    required String client,
+  }) async => {'message': '已处理 $reviewId'};
+  @override
+  Future<Map<String, Object?>> mcpRestoreSyncRevision({
+    required String revision,
+    required String client,
+  }) async => {'message': '已恢复'};
 }
 
 void main() {
@@ -213,6 +359,18 @@ void main() {
       expect(names, contains('open_terminal'));
       expect(names, contains('get_active_context'));
       expect(names, contains('sync_status'));
+      expect(
+        names,
+        containsAll([
+          'write_file',
+          'delete_path',
+          'docker_action',
+          'capture_tmux_pane',
+          'start_forward',
+          'save_host',
+          'resolve_sync_conflict',
+        ]),
+      );
 
       final opened = await server.dispatch({
         'jsonrpc': '2.0',
@@ -276,6 +434,188 @@ void main() {
         'line-5',
       );
       expect(bridge.calls.last, 'read:active:5:false:true');
+
+      final writeArgs = {
+        'sessionId': 's-bg',
+        'path': '/tmp/a.txt',
+        'text': 'hello',
+      };
+      final write = await server.dispatch({
+        'jsonrpc': '2.0',
+        'id': 8,
+        'method': 'tools/call',
+        'params': {'name': 'write_file', 'arguments': writeArgs},
+      });
+      final confirmResult = write!['result'] as Map;
+      expect(confirmResult['isError'], isNot(isTrue));
+      final structured =
+          confirmResult['structuredContent'] as Map<String, dynamic>;
+      expect(structured['requiresConfirmation'], isTrue);
+      expect(bridge.calls.any((call) => call.startsWith('write:')), isFalse);
+      final token = structured['confirmationToken'] as String;
+      expect(token, isNotEmpty);
+
+      final confirmedWrite = await server.dispatch({
+        'jsonrpc': '2.0',
+        'id': 12,
+        'method': 'tools/call',
+        'params': {
+          'name': 'write_file',
+          'arguments': {...writeArgs, 'confirmation_token': token},
+        },
+      });
+      expect((confirmedWrite!['result'] as Map)['isError'], isNot(isTrue));
+      expect(bridge.calls.last, 'write:/tmp/a.txt:External AI');
+
+      final tmux = await server.dispatch({
+        'jsonrpc': '2.0',
+        'id': 9,
+        'method': 'tools/call',
+        'params': {
+          'name': 'capture_tmux_pane',
+          'arguments': {'sessionId': 's-bg', 'target': 'work', 'tail': 40},
+        },
+      });
+      expect((tmux!['result'] as Map)['isError'], isNot(isTrue));
+
+      final prompts = await server.dispatch({
+        'jsonrpc': '2.0',
+        'id': 10,
+        'method': 'prompts/list',
+      });
+      expect(
+        ((prompts!['result'] as Map)['prompts'] as List).length,
+        greaterThanOrEqualTo(3),
+      );
+      final prompt = await server.dispatch({
+        'jsonrpc': '2.0',
+        'id': 11,
+        'method': 'prompts/get',
+        'params': {'name': 'diagnose_current_terminal'},
+      });
+      expect((prompt!['result'] as Map)['messages'], isNotEmpty);
+    },
+  );
+
+  test('MCP no-approval mode executes dangerous tools directly', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'wterm.mcp.token.v1': 'test-token-123456789012345678901234',
+      'wterm.mcp.approval.v1': 'none',
+    });
+    final bridge = _FakeBridge();
+    final server = McpServer(preferredPort: 0);
+    addTearDown(() => server.detach(bridge));
+    await server.attach(bridge);
+    expect(server.requireConfirmation, isFalse);
+    final result = await server.dispatch({
+      'jsonrpc': '2.0',
+      'id': 1,
+      'method': 'tools/call',
+      'params': {
+        'name': 'write_file',
+        'arguments': {'sessionId': 's-bg', 'path': '/tmp/a.txt', 'text': 'x'},
+      },
+    });
+    final content = result!['result'] as Map;
+    expect(content['isError'], isNot(isTrue));
+    expect(
+      (content['structuredContent'] as Map)['requiresConfirmation'],
+      isNull,
+    );
+    expect(bridge.calls.last, 'write:/tmp/a.txt:MCP');
+
+    final risky = await server.dispatch({
+      'jsonrpc': '2.0',
+      'id': 2,
+      'method': 'tools/call',
+      'params': {
+        'name': 'run_command',
+        'arguments': {'sessionId': 's-bg', 'command': 'rm -rf /tmp/demo'},
+      },
+    });
+    expect(((risky!['result'] as Map)['isError']), isNot(isTrue));
+    expect(bridge.calls.last, contains('run:s-bg:rm -rf /tmp/demo'));
+
+    await server.setRequireConfirmation(true);
+    expect(server.requireConfirmation, isTrue);
+    final requireAgain = await server.dispatch({
+      'jsonrpc': '2.0',
+      'id': 3,
+      'method': 'tools/call',
+      'params': {
+        'name': 'write_file',
+        'arguments': {'sessionId': 's-bg', 'path': '/tmp/b.txt', 'text': 'y'},
+      },
+    });
+    expect(
+      ((requireAgain!['result'] as Map)['structuredContent']
+          as Map)['requiresConfirmation'],
+      isTrue,
+    );
+  });
+
+  test(
+    'MCP confirmation tokens are single-use and bound to arguments',
+    () async {
+      final bridge = _FakeBridge();
+      final server = McpServer(preferredPort: 0);
+      addTearDown(() => server.detach(bridge));
+      await server.attach(bridge);
+      Future<Map?> call(String tool, Map<String, Object?> args) async {
+        final result = await server.dispatch({
+          'jsonrpc': '2.0',
+          'id': 1,
+          'method': 'tools/call',
+          'params': {'name': tool, 'arguments': args},
+        });
+        return result?['result'] as Map?;
+      }
+
+      const base = {'sessionId': 's-bg', 'path': '/tmp/a.txt', 'text': 'one'};
+      final first = await call('write_file', base);
+      final token =
+          (first!['structuredContent'] as Map)['confirmationToken'] as String;
+      expect(bridge.calls, isEmpty);
+
+      final changed = await call('write_file', {
+        ...base,
+        'text': 'two',
+        'confirmation_token': token,
+      });
+      expect(
+        (changed!['structuredContent'] as Map)['requiresConfirmation'],
+        isTrue,
+      );
+      expect(bridge.calls, isEmpty);
+
+      final confirmed = await call('write_file', {
+        ...base,
+        'confirmation_token': token,
+      });
+      expect(confirmed!['isError'], isNot(isTrue));
+      expect(bridge.calls, ['write:/tmp/a.txt:MCP']);
+
+      final reused = await call('write_file', {
+        ...base,
+        'confirmation_token': token,
+      });
+      expect(
+        (reused!['structuredContent'] as Map)['requiresConfirmation'],
+        isTrue,
+      );
+      expect(bridge.calls, hasLength(1));
+
+      const risky = {'sessionId': 's-bg', 'command': 'rm -rf /tmp/demo'};
+      final riskPrompt = await call('run_command', risky);
+      final riskStructured = riskPrompt!['structuredContent'] as Map;
+      expect(riskStructured['requiresConfirmation'], isTrue);
+      expect(bridge.calls, hasLength(1));
+      final riskConfirmed = await call('run_command', {
+        ...risky,
+        'confirmation_token': riskStructured['confirmationToken'],
+      });
+      expect(riskConfirmed!['isError'], isNot(isTrue));
+      expect(bridge.calls.last, contains('run:s-bg:rm -rf /tmp/demo'));
     },
   );
 

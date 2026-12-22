@@ -1,10 +1,10 @@
 # W Term 交付与继续开发交接文档
 
-更新日期：2026-12-21  
-当前正式版本：**1.1.60 (193)**
+更新日期：2026-12-22
+当前产品版本：**1.1.61 (194)**（发布状态见 [STATUS.md](STATUS.md) 顶部）
 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.60
 
-本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.60.md`。
+本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.61.md`。
 
 ---
 
@@ -24,13 +24,13 @@
 ## 2. 当前交付状态
 
 - 版本常量三处必须同步：
-  - `pubspec.yaml`：`version: 1.1.60+193`
-  - `lib/app/update_checker.dart`：`appVersion = '1.1.60'`、`appBuild = '193'`
+  - `pubspec.yaml`：`version: 1.1.61+194`
+  - `lib/app/update_checker.dart`：`appVersion = '1.1.61'`、`appBuild = '194'`
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
-  - 主分支 CI 与标签工作流结果待记录，见 `docs/STATUS.md` 顶部 1.1.60 记录。
+  - 1.1.61 主分支 CI 与标签工作流结果待记录，见 `docs/STATUS.md` 顶部 1.1.60 / 1.1.61 记录。
   - Release 共 9 个条目（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android APK、Linux x64/arm64 tar.gz、SHA256SUMS.txt）；下载后 SHA-256、IPA/APK 版本与 APK 签名指纹校验待记录。
-  - Flutter 全量 **493 项测试**通过（新增 MCP 协议工具/资源、HTTP 认证、后台终端弹窗与终端缓冲 tail/visible 读取测试），`flutter analyze` 无问题；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
+  - Flutter 全量 **498 项测试**通过（MCP 确认令牌单次使用/参数绑定/无需审批模式、MCP 工具与 prompts、HTTP 认证、后台终端弹窗，外部 SSH 链接与启动参数解析，终端缓冲 tail/visible 读取等），`flutter analyze` 无问题；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
 
 ---
@@ -56,8 +56,10 @@
 | `lib/features/system_monitor_panel.dart` | 侧栏监控卡片（CPU/内存/延迟/Top 进程/Docker 实时状态） |
 | `lib/features/background_terminal_panel.dart` / `lib/app/background_terminal.dart` | 后台终端日志面板与独立 SSH 后台执行通道 |
 | `lib/app/ai_history.dart` | AI 历史对话模型、SQLCipher 存储接口、8 分片同步编解码与 JSON 导出导入 |
-| `lib/app/mcp_server.dart` | 本地 MCP Server（Streamable HTTP/SSE、工具与资源、令牌认证） |
+| `lib/app/mcp_server.dart` | 本地 MCP Server（Streamable HTTP/SSE、46 个工具/资源/prompts、令牌认证、调用方确认令牌与无需审批模式） |
 | `lib/features/mcp_background_dialog.dart` | 后台 MCP 终端列表与前台接管弹窗 |
+| `lib/app/deep_links.dart` | `wterm://connect` 与 `ssh://` / Xshell / iTerm2 外部链接解析、一次性凭据模型 |
+| `docs/EXTERNAL_SSH_LINKS.md` / `docs/MCP.md` | 外部 SSH 协议与 MCP 端点/确认协议专题文档 |
 | `lib/features/sync_dialog.dart` | 设置内的 GitHub 同步配置/恢复码/轮换/冲突/历史界面 |
 | `rust/src/api/client.rs` | SSH/SFTP/传输/取消/状态采样等核心 API |
 | `rust/src/session.rs` | 会话、认证与连接生命周期 |
@@ -70,7 +72,7 @@
 | `.github/workflows/linux.yml` | Linux 专用可复用/手动工作流（Ubuntu x64 / arm64 构建、打包、可选附加到已有 Release） |
 | `scripts/package-linux.sh` | 打包 Linux tar.gz（ELF 架构、版本字符串与 bundle 结构检查） |
 | `scripts/verify-release-artifacts.sh` | 发布附件结构与 SHA256 校验（存在 Linux 包时一并校验 7/9 项） |
-| `test/` | 493 项 Flutter 测试 |
+| `test/` | 498 项 Flutter 测试 |
 | `docs/` | STATUS、功能审计、路线图、发布说明与专题文档 |
 
 ---
@@ -144,6 +146,10 @@ flutter build ios --debug --simulator --no-codesign
 - 安全：SQLCipher 保险库、iOS/macOS/Windows/Android 快速解锁、Android 隐私遮罩、命令历史加密与敏感输入排除、AI 只读白名单与上下文脱敏、更新包 SHA256 与架构选择。
 - 终端/侧栏：右侧统一侧栏（文件/监控/AI/后台终端/tmux），顶部 AI 与后台终端按钮；终端工具栏与窗格菜单打开侧栏面板而非弹窗；顶部标签显示主机名，分屏显示聚合窗口；AI 支持 OpenAI 兼容多服务商、全终端上下文、当前/后台终端执行与高危命令强制审批。
 - 同步：GitHub 私有仓库端到端加密同步、冲突审阅、密钥轮换、自动同步、版本历史恢复；左下角同步按钮打开紧贴按钮的浮动状态弹窗，完整同步设置在 设置 → 同步 → GitHub 同步设置；自动与手动同步共用后台单任务，浮窗/设置可随时关闭等待，完成后提示结果。
+- 1.1.60–1.1.61 MCP 与外部链接：
+  - 本地 MCP Server（Streamable HTTP `/mcp`、SSE `/sse`、回环地址 + Bearer 令牌），当前窗口/后台 AI 终端、顶部后台按钮与前台接管（同一会话 ID/连接保持）；
+  - MCP 工具覆盖终端读写/命令、SFTP 读写/目录、片段、进程/Docker、tmux、端口转发、主机、GitHub 同步与 prompts；危险操作返回 `requiresConfirmation` + 一次性 `confirmation_token` 给调用方 AI 向用户确认后重试，设置可切换无需审批模式；主机指纹与交互认证仍由 W Term 原生确认；
+  - 外部 SSH 链接支持 `ssh://`、Xshell、iTerm2，一次性凭据仅内存、不自动保存，匹配已保存身份或弹窗确认后临时连接；macOS/Windows/Linux 协议注册。
 - 最近 1.1.33–1.1.44 重点：
   - 标签/主机单击移除双击判定延迟；双击统一系统 300 ms；
   - 隐藏标签停止光标闪烁、状态采样、会话信息重绘；分割线改用终端主题背景/细线；
@@ -169,13 +175,14 @@ flutter build ios --debug --simulator --no-codesign
 - 提示符目录解析只覆盖常见含路径的提示符；不包含路径的 PS1、特殊框架/全屏程序内无法推断，此时文件面板保持上一目录/主目录。**不要重新引入自动向终端发送探测/钩子命令**（用户明确反对终端出现这些命令回显和自动提示）。
 - Windows/Linux 无内置 AVIF/HEIC 解码器时回退系统应用/分享；Windows 依赖系统 HEIF/AVIF 扩展是否安装。
 - 命令历史只记录主机与用户，不含远端机器 IP/来源字段；旧版快捷键同步载荷仅迁移未自定义的默认组合。
-- Linux：已交付 Ubuntu 24.04 x64 / arm64 tar.gz（1.1.53 追加、1.1.54 起随常规 Release 发布），保留系统标题栏与系统输入法，不支持自动切英文与全局显示快捷键；构建/打包/CI 与 arm64 Xvfb 启动冒烟已验证，但尚未进行 Ubuntu 桌面实机交互验收（输入法、托盘、窗口管理器、通知、独立窗口、更新包替换等）；不得声称 Linux 已通过真机验收。
+- Linux：已交付 Ubuntu 24.04 x64 / arm64 tar.gz（1.1.53 追加、1.1.54 起随常规 Release 发布），保留系统标题栏与系统输入法，不支持自动切英文与全局显示快捷键；构建/打包/CI 与 arm64 Xvfb 启动冒烟已验证，但尚未进行 Ubuntu 桌面实机交互验收（输入法、托盘、窗口管理器、通知、独立窗口、更新包替换等）；不得声称 Linux 已通过真机验收。外部 SSH 协议在 Linux 为非单实例唤起（新进程/窗口），Windows 转发到已运行实例，macOS 由系统 URL Scheme 分发。
 
 **需要真机/真实环境验收（自动化/CI 不能替代）**
 - Android：真实 SAF 目录（本地/云盘）复制速度、4 GB/2000 项限制提示、取消/缓存清理、ZIP 分享落地、指纹/面部/虹膜解锁、应用内 APK 安装/覆盖升级、隐私遮罩、分享面板保存、原生抽屉动画/边缘滑动。
 - Windows：标签栏空白/侧栏拖动、独立窗口标题栏、关闭按钮响应、最大化/还原/多显示器/触控板、物理键盘/中文输入法、自动更新安装。
 - Apple：Touch ID/Face ID、iPad 多窗口共享保险库与最后窗口关闭锁定、iOS 抽屉手势、签名/真机安装。
 - 真实 SSH/代理/转发/跳板、GitHub 双设备同时同步与冲突、弱网/后台/外接键盘、至少四周日用。
+- 真实外部 AI 客户端接入 MCP、调用方确认令牌交互、无需审批模式；真实浏览器/堡垒机唤起 `ssh://`/`xshell://`/`iterm2` 协议、Windows/macOS/Linux 注册后的单实例转发与一次性凭据连接。
 - 提示符解析在 bash/zsh/fish 及自定义 PS1 下的实际识别；文件面板默认跟随与手动关闭的交互手感。
 
 ---

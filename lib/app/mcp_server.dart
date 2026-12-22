@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'ai_assistant.dart' show isHighRiskCommand;
 import 'errors.dart';
 import 'update_checker.dart' show appVersion;
 
@@ -66,6 +67,110 @@ abstract interface class McpWorkspaceBridge {
   });
   Future<Map<String, Object?>> mcpGetMetrics({String? sessionId});
   Future<Map<String, Object?>> mcpSyncStatus();
+  Future<Map<String, Object?>> mcpWriteFile({
+    required String sessionId,
+    required String path,
+    required String text,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpMakeDirectory({
+    required String sessionId,
+    required String path,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpRenamePath({
+    required String sessionId,
+    required String path,
+    required String name,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpDeletePath({
+    required String sessionId,
+    required String path,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpSaveSnippet({
+    required String id,
+    required String name,
+    required String command,
+    required List<String> tags,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpDeleteSnippet(
+    String id, {
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpKillProcess({
+    String? sessionId,
+    required int pid,
+    required String signal,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpDockerAction({
+    String? sessionId,
+    required String container,
+    required String action,
+    required String client,
+  });
+  Future<List<Map<String, Object?>>> mcpListTmuxSessions({String? sessionId});
+  Future<Map<String, Object?>> mcpCaptureTmuxPane({
+    String? sessionId,
+    required String target,
+    required int tail,
+  });
+  Future<Map<String, Object?>> mcpCreateTmuxSession({
+    String? sessionId,
+    required String name,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpRenameTmuxSession({
+    String? sessionId,
+    required String oldName,
+    required String newName,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpKillTmuxSession({
+    String? sessionId,
+    required String name,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpListForwardings({
+    String? sessionId,
+    String? hostId,
+  });
+  Future<Map<String, Object?>> mcpStartForward({
+    String? sessionId,
+    required String ruleId,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpStopForward({
+    String? sessionId,
+    required String forwardId,
+    required String client,
+  });
+  Future<List<Map<String, Object?>>> mcpListTabs();
+  Future<List<Map<String, Object?>>> mcpListIdentities();
+  Future<List<String>> mcpListFolders();
+  Future<Map<String, Object?>> mcpSaveHost(
+    Map<String, Object?> input, {
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpDeleteHost(
+    String hostId, {
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpRunSync({required String client});
+  Future<List<Map<String, Object?>>> mcpListSyncHistory();
+  Future<Map<String, Object?>?> mcpSyncConflicts();
+  Future<Map<String, Object?>> mcpResolveSyncConflict({
+    required String reviewId,
+    required List<Map<String, String>> choices,
+    required String client,
+  });
+  Future<Map<String, Object?>> mcpRestoreSyncRevision({
+    required String revision,
+    required String client,
+  });
 }
 
 class McpToolException implements Exception {
@@ -82,12 +187,24 @@ class _SseClient {
   _SseClient(this.response, this.heartbeat, this.clientName);
 }
 
+class _PendingConfirmation {
+  final String toolName, argsJson, summary;
+  final DateTime expiresAt;
+  const _PendingConfirmation({
+    required this.toolName,
+    required this.argsJson,
+    required this.summary,
+    required this.expiresAt,
+  });
+}
+
 /// Local-only MCP server embedded in the desktop workspace. Supports Streamable
 /// HTTP at `/mcp` and legacy MCP SSE at `/sse` + `/messages`.
 class McpServer extends ChangeNotifier {
   final FlutterSecureStorage storage;
   final int preferredPort;
   static const _tokenKey = 'wterm.mcp.token.v1';
+  static const _approvalKey = 'wterm.mcp.approval.v1';
 
   McpServer({
     this.storage = const FlutterSecureStorage(
@@ -103,16 +220,57 @@ class McpServer extends ChangeNotifier {
   HttpServer? _server;
   String _token = '';
   String _clientName = 'MCP';
+  bool _requireConfirmation = true;
   String? error;
   Future<void>? _starting;
   int _generation = 0;
   final Map<String, _SseClient> _sseClients = {};
+  final Map<String, _PendingConfirmation> _pendingConfirmations = {};
+  static const _confirmationLifetime = Duration(minutes: 2);
+
+  static const _alwaysConfirmTools = {
+    'close_terminal',
+    'write_file',
+    'make_directory',
+    'rename_path',
+    'delete_path',
+    'save_snippet',
+    'delete_snippet',
+    'kill_process',
+    'docker_action',
+    'rename_tmux_session',
+    'kill_tmux_session',
+    'start_forward',
+    'stop_forward',
+    'save_host',
+    'delete_host',
+    'run_sync',
+    'resolve_sync_conflict',
+    'restore_sync_revision',
+  };
 
   bool get running => _server != null;
   bool get attached => _bridge != null;
   int? get port => _server?.port;
   String get token => _token;
   String get clientName => _clientName;
+  bool get requireConfirmation => _requireConfirmation;
+
+  Future<void> setRequireConfirmation(bool value) async {
+    if (_requireConfirmation == value) return;
+    _requireConfirmation = value;
+    _pendingConfirmations.clear();
+    notifyListeners();
+    try {
+      await storage.write(
+        key: _approvalKey,
+        value: value ? 'required' : 'none',
+      );
+    } catch (_) {
+      // Keep the in-memory preference when secure storage is unavailable.
+    }
+  }
+
   String get streamableEndpoint =>
       running ? 'http://127.0.0.1:${_server!.port}/mcp' : '';
   String get sseEndpoint =>
@@ -136,6 +294,7 @@ class McpServer extends ChangeNotifier {
       unawaited(client.response.close().catchError((Object _) {}));
     }
     _sseClients.clear();
+    _pendingConfirmations.clear();
     if (server != null) unawaited(server.close(force: true));
     notifyListeners();
   }
@@ -155,6 +314,13 @@ class McpServer extends ChangeNotifier {
     if (_server != null) return;
     final generation = _generation;
     _token = await _loadOrCreateToken();
+    try {
+      final saved = await storage.read(key: _approvalKey);
+      if (saved == 'none') _requireConfirmation = false;
+      if (saved == 'required') _requireConfirmation = true;
+    } catch (_) {
+      // Default to requiring approval when the preference cannot be read.
+    }
     HttpServer? bound;
     Object? lastError;
     final candidates = preferredPort == 0
@@ -435,9 +601,10 @@ class McpServer extends ChangeNotifier {
               'capabilities': {
                 'tools': {'listChanged': false},
                 'resources': {'subscribe': false, 'listChanged': false},
+                'prompts': {},
               },
               'serverInfo': {'name': 'wterm', 'version': appVersion},
-              'instructions': 'W Term 本地 SSH/SFTP 工作区 MCP 服务。可通过 open_terminal 创建后台 AI 终端，通过 read_terminal 读取当前窗口或后台终端；用户可在 W Term 界面打开后台终端并接管，同一会话 ID 保持有效。',
+              'instructions': 'W Term 本地 SSH/SFTP 工作区 MCP 服务。可通过 open_terminal 创建后台 AI 终端，通过 read_terminal 读取当前窗口或后台终端；用户可在 W Term 界面打开后台终端并接管，同一会话 ID 保持有效。危险操作首次调用会返回 structuredContent.requiresConfirmation 与 confirmationToken，请向用户确认后使用相同工具和参数并附加 confirmation_token 重试（120 秒内单次有效）；若用户已在 W Term 关闭危险操作确认，则工具直接执行。',
             },
           };
         case 'ping':
@@ -446,23 +613,33 @@ class McpServer extends ChangeNotifier {
           return {
             'jsonrpc': '2.0',
             'id': id,
-            'result': {'tools': _tools},
+            'result': {'tools': _toolDefinitionsForList()},
           };
         case 'tools/call':
           final name = params['name'];
           if (name is! String) {
             return _errorResponse(id, -32602, '缺少工具名称');
           }
-          final args = params['arguments'] is Map
+          final rawArgs = params['arguments'] is Map
               ? Map<String, Object?>.from(params['arguments'] as Map)
               : <String, Object?>{};
-          final result = await _callTool(
-            name,
-            args,
-            client == null || client.trim().isEmpty
-                ? _clientName
-                : client.trim(),
-          );
+          final cleanArgs = Map<String, Object?>.from(rawArgs)
+            ..remove('confirmation_token');
+          final toolClient = client == null || client.trim().isEmpty
+              ? _clientName
+              : client.trim();
+          if (_needsConfirmation(name, cleanArgs)) {
+            final token = rawArgs['confirmation_token'];
+            if (token is! String ||
+                !_consumeConfirmation(token, name, cleanArgs)) {
+              return {
+                'jsonrpc': '2.0',
+                'id': id,
+                'result': _confirmationRequired(name, cleanArgs, toolClient),
+              };
+            }
+          }
+          final result = await _callTool(name, cleanArgs, toolClient);
           return {'jsonrpc': '2.0', 'id': id, 'result': result};
         case 'resources/list':
           return {
@@ -511,6 +688,37 @@ class McpServer extends ChangeNotifier {
             'id': id,
             'result': await _readResource(uri),
           };
+        case 'prompts/list':
+          return {
+            'jsonrpc': '2.0',
+            'id': id,
+            'result': {'prompts': _prompts},
+          };
+        case 'prompts/get':
+          final promptName = params['name'];
+          final prompt = _prompts
+              .where((item) => item['name'] == promptName)
+              .firstOrNull;
+          if (prompt == null) {
+            return _errorResponse(id, -32602, '提示词不存在：$promptName');
+          }
+          return {
+            'jsonrpc': '2.0',
+            'id': id,
+            'result': {
+              'description': prompt['description'],
+              'messages': [
+                {
+                  'role': 'user',
+                  'content': {
+                    'type': 'text',
+                    'text':
+                        '${prompt['description']}。请先调用 get_active_context 和 read_terminal 获取当前终端状态，再进行操作；不要猜测未读取的信息。',
+                  },
+                },
+              ],
+            },
+          };
         default:
           return _errorResponse(id, -32601, '不支持的方法：$method');
       }
@@ -519,6 +727,148 @@ class McpServer extends ChangeNotifier {
     } catch (e) {
       return _errorResponse(id, -32603, userFacingError(e));
     }
+  }
+
+  bool _needsConfirmation(String tool, Map<String, Object?> args) {
+    if (!_requireConfirmation) return false;
+    if (_alwaysConfirmTools.contains(tool)) return true;
+    if (tool == 'send_terminal') {
+      if (args['enter'] == false) return false;
+      final text = args['text'];
+      return text is String && isHighRiskCommand(text.trim());
+    }
+    if (tool == 'run_command') {
+      final command = args['command'];
+      return command is String && isHighRiskCommand(command.trim());
+    }
+    return false;
+  }
+
+  Object? _canonicalValue(Object? value) {
+    if (value is Map) {
+      final keys = value.keys.map((key) => '$key').toList()..sort();
+      return {for (final key in keys) key: _canonicalValue(value[key])};
+    }
+    if (value is List) return [for (final item in value) _canonicalValue(item)];
+    return value;
+  }
+
+  String _argsFingerprint(Map<String, Object?> args) =>
+      jsonEncode(_canonicalValue(args));
+
+  String _confirmationSummary(String tool, Map<String, Object?> args) {
+    final buffer = StringBuffer(tool);
+    for (final entry in args.entries) {
+      var value = '${entry.value}';
+      value = value.replaceAll('\n', ' ');
+      if (value.length > 300) value = '${value.substring(0, 300)}…';
+      buffer.write(' ${entry.key}=$value');
+    }
+    return buffer.toString();
+  }
+
+  Map<String, Object?> _confirmationRequired(
+    String tool,
+    Map<String, Object?> args,
+    String client,
+  ) {
+    final now = DateTime.now();
+    _pendingConfirmations.removeWhere(
+      (_, pending) => pending.expiresAt.isBefore(now),
+    );
+    if (_pendingConfirmations.length >= 200) {
+      final oldest = _pendingConfirmations.entries.reduce(
+        (a, b) => a.value.expiresAt.isBefore(b.value.expiresAt) ? a : b,
+      );
+      _pendingConfirmations.remove(oldest.key);
+    }
+    final random = Random.secure();
+    String token;
+    do {
+      final bytes = List<int>.generate(18, (_) => random.nextInt(256));
+      token = base64UrlEncode(bytes).replaceAll('=', '');
+    } while (_pendingConfirmations.containsKey(token));
+    final summary = _confirmationSummary(tool, args);
+    _pendingConfirmations[token] = _PendingConfirmation(
+      toolName: tool,
+      argsJson: _argsFingerprint(args),
+      summary: summary,
+      expiresAt: now.add(_confirmationLifetime),
+    );
+    final text =
+        '需要用户确认后执行：$summary\n'
+        '请调用方 AI 向用户明确说明上述操作并取得同意；用户确认后，'
+        '使用相同工具和相同参数，并额外传入 confirmation_token="$token" 再次调用。'
+        '令牌 120 秒内有效且仅可使用一次。';
+    return {
+      'content': [
+        {'type': 'text', 'text': text},
+      ],
+      'structuredContent': {
+        'requiresConfirmation': true,
+        'tool': tool,
+        'client': client,
+        'confirmationToken': token,
+        'summary': summary,
+        'expiresInSeconds': _confirmationLifetime.inSeconds,
+      },
+    };
+  }
+
+  bool _consumeConfirmation(
+    String token,
+    String tool,
+    Map<String, Object?> args,
+  ) {
+    final now = DateTime.now();
+    _pendingConfirmations.removeWhere(
+      (_, pending) => pending.expiresAt.isBefore(now),
+    );
+    final pending = _pendingConfirmations[token];
+    if (pending == null) return false;
+    if (pending.toolName != tool) return false;
+    if (pending.argsJson != _argsFingerprint(args)) return false;
+    _pendingConfirmations.remove(token);
+    return true;
+  }
+
+  List<Map<String, Object?>> _toolDefinitionsForList() {
+    const tokenProperty = {
+      'type': 'string',
+      'description': '危险操作确认令牌。首次调用不要传；向用户确认后带上返回的 confirmation_token 重试。',
+    };
+    return [
+      for (final tool in _tools)
+        if (_alwaysConfirmTools.contains(tool['name']))
+          {
+            ...tool,
+            'inputSchema': () {
+              final schema = Map<String, Object?>.from(
+                tool['inputSchema'] as Map,
+              );
+              final properties = Map<String, Object?>.from(
+                schema['properties'] as Map,
+              )..['confirmation_token'] = tokenProperty;
+              return {...schema, 'properties': properties};
+            }(),
+          }
+        else if (tool['name'] == 'send_terminal' ||
+            tool['name'] == 'run_command')
+          {
+            ...tool,
+            'inputSchema': () {
+              final schema = Map<String, Object?>.from(
+                tool['inputSchema'] as Map,
+              );
+              final properties = Map<String, Object?>.from(
+                schema['properties'] as Map,
+              )..['confirmation_token'] = tokenProperty;
+              return {...schema, 'properties': properties};
+            }(),
+          }
+        else
+          tool,
+    ];
   }
 
   Map<String, Object?> _resource(
@@ -683,6 +1033,7 @@ class McpServer extends ChangeNotifier {
             'mcpRunning': running,
             'mcpPort': port,
             'mcpTools': _tools.length,
+            'requiresConfirmation': _requireConfirmation,
             'capabilities': [
               'current-window',
               'background-mcp-terminals',
@@ -798,6 +1149,188 @@ class McpServer extends ChangeNotifier {
           );
         case 'sync_status':
           return _jsonResult(await bridge.mcpSyncStatus());
+        case 'write_file':
+          return _jsonResult(
+            await bridge.mcpWriteFile(
+              sessionId: _requiredString(args, 'sessionId'),
+              path: _requiredString(args, 'path'),
+              text: _stringArg(args, 'text') ?? '',
+              client: client,
+            ),
+          );
+        case 'make_directory':
+          return _jsonResult(
+            await bridge.mcpMakeDirectory(
+              sessionId: _requiredString(args, 'sessionId'),
+              path: _requiredString(args, 'path'),
+              client: client,
+            ),
+          );
+        case 'rename_path':
+          return _jsonResult(
+            await bridge.mcpRenamePath(
+              sessionId: _requiredString(args, 'sessionId'),
+              path: _requiredString(args, 'path'),
+              name: _requiredString(args, 'name'),
+              client: client,
+            ),
+          );
+        case 'delete_path':
+          return _jsonResult(
+            await bridge.mcpDeletePath(
+              sessionId: _requiredString(args, 'sessionId'),
+              path: _requiredString(args, 'path'),
+              client: client,
+            ),
+          );
+        case 'save_snippet':
+          final tags = args['tags'];
+          return _jsonResult(
+            await bridge.mcpSaveSnippet(
+              id: _stringArg(args, 'id') ?? '',
+              name: _requiredString(args, 'name'),
+              command: _requiredString(args, 'command'),
+              tags: [
+                if (tags is List)
+                  for (final tag in tags)
+                    if (tag is String) tag,
+              ],
+              client: client,
+            ),
+          );
+        case 'delete_snippet':
+          return _jsonResult(
+            await bridge.mcpDeleteSnippet(
+              _requiredString(args, 'id'),
+              client: client,
+            ),
+          );
+        case 'kill_process':
+          return _jsonResult(
+            await bridge.mcpKillProcess(
+              sessionId: _stringArg(args, 'sessionId'),
+              pid: _intArg(args, 'pid', 0),
+              signal: _stringArg(args, 'signal') ?? 'TERM',
+              client: client,
+            ),
+          );
+        case 'docker_action':
+          return _jsonResult(
+            await bridge.mcpDockerAction(
+              sessionId: _stringArg(args, 'sessionId'),
+              container: _requiredString(args, 'container'),
+              action: _requiredString(args, 'action'),
+              client: client,
+            ),
+          );
+        case 'list_tmux_sessions':
+          return _jsonResult(
+            await bridge.mcpListTmuxSessions(
+              sessionId: _stringArg(args, 'sessionId'),
+            ),
+          );
+        case 'capture_tmux_pane':
+          return _jsonResult(
+            await bridge.mcpCaptureTmuxPane(
+              sessionId: _stringArg(args, 'sessionId'),
+              target: _requiredString(args, 'target'),
+              tail: _intArg(args, 'tail', 200).clamp(1, 2000),
+            ),
+          );
+        case 'create_tmux_session':
+          return _jsonResult(
+            await bridge.mcpCreateTmuxSession(
+              sessionId: _stringArg(args, 'sessionId'),
+              name: _requiredString(args, 'name'),
+              client: client,
+            ),
+          );
+        case 'rename_tmux_session':
+          return _jsonResult(
+            await bridge.mcpRenameTmuxSession(
+              sessionId: _stringArg(args, 'sessionId'),
+              oldName: _requiredString(args, 'oldName'),
+              newName: _requiredString(args, 'newName'),
+              client: client,
+            ),
+          );
+        case 'kill_tmux_session':
+          return _jsonResult(
+            await bridge.mcpKillTmuxSession(
+              sessionId: _stringArg(args, 'sessionId'),
+              name: _requiredString(args, 'name'),
+              client: client,
+            ),
+          );
+        case 'list_forwardings':
+          return _jsonResult(
+            await bridge.mcpListForwardings(
+              sessionId: _stringArg(args, 'sessionId'),
+              hostId: _stringArg(args, 'hostId'),
+            ),
+          );
+        case 'start_forward':
+          return _jsonResult(
+            await bridge.mcpStartForward(
+              sessionId: _stringArg(args, 'sessionId'),
+              ruleId: _requiredString(args, 'ruleId'),
+              client: client,
+            ),
+          );
+        case 'stop_forward':
+          return _jsonResult(
+            await bridge.mcpStopForward(
+              sessionId: _stringArg(args, 'sessionId'),
+              forwardId: _requiredString(args, 'forwardId'),
+              client: client,
+            ),
+          );
+        case 'list_tabs':
+          return _jsonResult(await bridge.mcpListTabs());
+        case 'list_identities':
+          return _jsonResult(await bridge.mcpListIdentities());
+        case 'list_folders':
+          return _jsonResult(await bridge.mcpListFolders());
+        case 'save_host':
+          return _jsonResult(await bridge.mcpSaveHost(args, client: client));
+        case 'delete_host':
+          return _jsonResult(
+            await bridge.mcpDeleteHost(
+              _requiredString(args, 'hostId'),
+              client: client,
+            ),
+          );
+        case 'run_sync':
+          return _jsonResult(await bridge.mcpRunSync(client: client));
+        case 'list_sync_history':
+          return _jsonResult(await bridge.mcpListSyncHistory());
+        case 'list_sync_conflicts':
+          return _jsonResult(await bridge.mcpSyncConflicts());
+        case 'resolve_sync_conflict':
+          final choices = args['choices'];
+          return _jsonResult(
+            await bridge.mcpResolveSyncConflict(
+              reviewId: _requiredString(args, 'reviewId'),
+              choices: [
+                if (choices is List)
+                  for (final choice in choices)
+                    if (choice is Map)
+                      {
+                        'kind': '${choice['kind'] ?? ''}',
+                        'id': '${choice['id'] ?? ''}',
+                        'side': '${choice['side'] ?? ''}',
+                      },
+              ],
+              client: client,
+            ),
+          );
+        case 'restore_sync_revision':
+          return _jsonResult(
+            await bridge.mcpRestoreSyncRevision(
+              revision: _requiredString(args, 'revision'),
+              client: client,
+            ),
+          );
         default:
           throw McpToolException('未知工具：$name');
       }
@@ -884,7 +1417,7 @@ class McpServer extends ChangeNotifier {
     },
     {
       'name': 'send_terminal',
-      'description': '向指定交互式终端发送文本（默认追加回车）；高危命令需要用户在 W Term 中确认。',
+      'description': '向指定交互式终端发送文本（默认追加回车）；默认确认模式下高危命令返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
       'inputSchema': {
         'type': 'object',
         'properties': {
@@ -897,8 +1430,7 @@ class McpServer extends ChangeNotifier {
     },
     {
       'name': 'run_command',
-      'description':
-          '在指定会话的 SSH 连接上执行一条非交互命令并返回输出；不传 sessionId 时使用当前活动终端；高危命令需要用户确认。',
+      'description': '在指定会话的 SSH 连接上执行一条非交互命令并返回输出；不传 sessionId 时使用当前活动终端；默认确认模式下高危命令返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
       'inputSchema': {
         'type': 'object',
         'properties': {
@@ -936,7 +1468,7 @@ class McpServer extends ChangeNotifier {
     },
     {
       'name': 'close_terminal',
-      'description': '关闭 MCP 后台终端或已断开的会话；关闭前台活动会话需要用户在 W Term 中确认。',
+      'description': '关闭 MCP 后台终端、前台会话或已断开会话；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
       'inputSchema': {
         'type': 'object',
         'properties': {
@@ -1014,6 +1546,342 @@ class McpServer extends ChangeNotifier {
       'name': 'sync_status',
       'description': '返回 GitHub 加密同步状态摘要（不含令牌、恢复码或密钥）。',
       'inputSchema': {'type': 'object', 'properties': <String, Object?>{}},
+    },
+
+    {
+      'name': 'write_file',
+      'description': '新建或更新远程文本文件（≤256 KiB，已有文件使用乐观冲突检查）；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'path': {'type': 'string'},
+          'text': {'type': 'string'},
+        },
+        'required': ['sessionId', 'path', 'text'],
+      },
+    },
+    {
+      'name': 'make_directory',
+      'description':
+          '创建远程目录；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'path': {'type': 'string'},
+        },
+        'required': ['sessionId', 'path'],
+      },
+    },
+    {
+      'name': 'rename_path',
+      'description': '重命名远程文件或目录（同目录内；不覆盖已有项目）；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'path': {'type': 'string'},
+          'name': {'type': 'string'},
+        },
+        'required': ['sessionId', 'path', 'name'],
+      },
+    },
+    {
+      'name': 'delete_path',
+      'description':
+          '删除远程文件、链接或空目录；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'path': {'type': 'string'},
+        },
+        'required': ['sessionId', 'path'],
+      },
+    },
+    {
+      'name': 'save_snippet',
+      'description':
+          '新增或更新命令片段；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'id': {'type': 'string'},
+          'name': {'type': 'string'},
+          'command': {'type': 'string'},
+          'tags': {
+            'type': 'array',
+            'items': {'type': 'string'},
+          },
+        },
+        'required': ['name', 'command'],
+      },
+    },
+    {
+      'name': 'delete_snippet',
+      'description':
+          '删除命令片段；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'id': {'type': 'string'},
+        },
+        'required': ['id'],
+      },
+    },
+    {
+      'name': 'kill_process',
+      'description': '向指定 PID 发送信号（TERM/KILL/INT 等）；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'pid': {'type': 'integer'},
+          'signal': {'type': 'string', 'default': 'TERM'},
+        },
+        'required': ['pid'],
+      },
+    },
+    {
+      'name': 'docker_action',
+      'description': '启动/停止/重启/暂停/恢复 Docker 容器；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'container': {'type': 'string'},
+          'action': {
+            'type': 'string',
+            'enum': ['start', 'stop', 'restart', 'pause', 'unpause'],
+          },
+        },
+        'required': ['container', 'action'],
+      },
+    },
+    {
+      'name': 'list_tmux_sessions',
+      'description': '列出指定/当前会话主机上的 tmux 会话。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+        },
+      },
+    },
+    {
+      'name': 'capture_tmux_pane',
+      'description': '读取 tmux 指定会话/窗格最近输出。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'target': {'type': 'string'},
+          'tail': {'type': 'integer', 'default': 200},
+        },
+        'required': ['target'],
+      },
+    },
+    {
+      'name': 'create_tmux_session',
+      'description': '新建后台 tmux 会话。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'name': {'type': 'string'},
+        },
+        'required': ['name'],
+      },
+    },
+    {
+      'name': 'rename_tmux_session',
+      'description':
+          '重命名 tmux 会话；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'oldName': {'type': 'string'},
+          'newName': {'type': 'string'},
+        },
+        'required': ['oldName', 'newName'],
+      },
+    },
+    {
+      'name': 'kill_tmux_session',
+      'description':
+          '结束 tmux 会话；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'name': {'type': 'string'},
+        },
+        'required': ['name'],
+      },
+    },
+    {
+      'name': 'list_forwardings',
+      'description': '列出主机保存的转发规则与当前会话活动转发。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'hostId': {'type': 'string'},
+        },
+      },
+    },
+    {
+      'name': 'start_forward',
+      'description':
+          '启动已保存的端口转发规则；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'ruleId': {'type': 'string'},
+        },
+        'required': ['ruleId'],
+      },
+    },
+    {
+      'name': 'stop_forward',
+      'description':
+          '停止当前会话的活动端口转发；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'sessionId': {'type': 'string'},
+          'forwardId': {'type': 'string'},
+        },
+        'required': ['forwardId'],
+      },
+    },
+    {
+      'name': 'list_tabs',
+      'description': '列出当前窗口标签与标签内会话。',
+      'inputSchema': {'type': 'object', 'properties': <String, Object?>{}},
+    },
+    {
+      'name': 'list_identities',
+      'description': '列出已保存身份的名称、用户名与认证类型（不返回凭据）。',
+      'inputSchema': {'type': 'object', 'properties': <String, Object?>{}},
+    },
+    {
+      'name': 'list_folders',
+      'description': '列出主机文件夹。',
+      'inputSchema': {'type': 'object', 'properties': <String, Object?>{}},
+    },
+    {
+      'name': 'save_host',
+      'description': '新增或更新主机配置（只写主机元数据，不接收/不返回密码私钥；可绑定已有 identityId）；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'id': {'type': 'string'},
+          'name': {'type': 'string'},
+          'host': {'type': 'string'},
+          'port': {'type': 'integer', 'default': 22},
+          'username': {'type': 'string'},
+          'group': {'type': 'string'},
+          'tags': {
+            'type': 'array',
+            'items': {'type': 'string'},
+          },
+          'favorite': {'type': 'boolean'},
+          'identityId': {'type': 'string'},
+          'jumpHostIds': {
+            'type': 'array',
+            'items': {'type': 'string'},
+          },
+          'startupCommand': {'type': 'string'},
+          'wiki': {'type': 'string'},
+        },
+        'required': ['name', 'host', 'username'],
+      },
+    },
+    {
+      'name': 'delete_host',
+      'description':
+          '删除已保存主机；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'hostId': {'type': 'string'},
+        },
+        'required': ['hostId'],
+      },
+    },
+    {
+      'name': 'run_sync',
+      'description':
+          '执行一次 GitHub 加密同步；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {'type': 'object', 'properties': <String, Object?>{}},
+    },
+    {
+      'name': 'list_sync_history',
+      'description': '读取最近同步版本历史。',
+      'inputSchema': {'type': 'object', 'properties': <String, Object?>{}},
+    },
+    {
+      'name': 'list_sync_conflicts',
+      'description': '读取待处理同步冲突摘要（不含完整敏感正文）。',
+      'inputSchema': {'type': 'object', 'properties': <String, Object?>{}},
+    },
+    {
+      'name': 'resolve_sync_conflict',
+      'description': '按冲突审阅 ID 与选项处理同步冲突；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'reviewId': {'type': 'string'},
+          'choices': {
+            'type': 'array',
+            'items': {
+              'type': 'object',
+              'properties': {
+                'kind': {'type': 'string'},
+                'id': {'type': 'string'},
+                'side': {
+                  'type': 'string',
+                  'enum': ['local', 'remote'],
+                },
+              },
+            },
+          },
+        },
+        'required': ['reviewId', 'choices'],
+      },
+    },
+    {
+      'name': 'restore_sync_revision',
+      'description': '恢复同步历史版本（以新提交写入，不强制推送）；默认确认模式下返回 confirmation_token，需调用方 AI 向用户确认后携带令牌重试。',
+      'inputSchema': {
+        'type': 'object',
+        'properties': {
+          'revision': {'type': 'string'},
+        },
+        'required': ['revision'],
+      },
+    },
+  ];
+
+  static const List<Map<String, Object?>> _prompts = [
+    {
+      'name': 'diagnose_current_terminal',
+      'description': '读取当前窗口终端并诊断问题',
+      'arguments': <Object?>[],
+    },
+    {
+      'name': 'inspect_background_ai_terminal',
+      'description': '检查 MCP 后台终端输出并决定是否接管或继续',
+      'arguments': <Object?>[],
+    },
+    {
+      'name': 'inspect_host_health',
+      'description': '检查指定终端主机的进程、容器与资源状态',
+      'arguments': <Object?>[],
     },
   ];
 

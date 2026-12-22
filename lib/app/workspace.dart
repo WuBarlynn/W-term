@@ -87,6 +87,7 @@ import '../features/transfer_status_button.dart';
 import '../features/terminal_pane.dart';
 import '../features/tmux_dialog.dart';
 import '../src/rust/api/client.dart' as native;
+import '../src/rust/api/forward.dart' as forward_native;
 import '../src/rust/api/proxy.dart' show ProxyProfile;
 import 'trust_store.dart';
 
@@ -137,6 +138,18 @@ class _McpConnectRequest {
     required this.client,
     required this.title,
     required this.completer,
+  });
+}
+
+class _ExternalSshPending {
+  final String host, username;
+  final int port;
+  String secret;
+  _ExternalSshPending({
+    required this.host,
+    required this.port,
+    required this.username,
+    required this.secret,
   });
 }
 
@@ -204,6 +217,8 @@ class _WorkspaceState extends State<Workspace>
   String? pending;
   String? activeOperationId, connectionRootId;
   _McpConnectRequest? _pendingMcpConnect;
+  _ExternalSshPending? _pendingExternalSsh;
+  bool _externalSshDialogOpen = false;
   @override
   void initState() {
     super.initState();
@@ -265,6 +280,9 @@ class _WorkspaceState extends State<Workspace>
     traySettingsRequests.addListener(_traySettingsRequested);
     traySyncRequests.addListener(_traySyncRequested);
     pendingDeepLink.addListener(_deepLinkReceived);
+    if (pendingDeepLink.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _deepLinkReceived());
+    }
     _syncRunState.addListener(_syncRunStateChanged);
     const MethodChannel('dev.wterm/biometrics')
         .setMethodCallHandler(_handleNativeMethod);
@@ -568,10 +586,14 @@ class _WorkspaceState extends State<Workspace>
       if (pending != null && !pending.completer.isCompleted) {
         pending.completer.completeError(StateError('已有连接正在进行，请稍后重试'));
       }
+      _pendingExternalSsh?.secret = '';
+      _pendingExternalSsh = null;
       return;
     }
     final mcpConnect = _pendingMcpConnect;
     _pendingMcpConnect = null;
+    final externalSsh = _pendingExternalSsh;
+    _pendingExternalSsh = null;
     final currentAttempt = ++attempt;
     bool active() => mounted && currentAttempt == attempt;
     final operationId = HostProfile.newId();
@@ -612,12 +634,33 @@ class _WorkspaceState extends State<Workspace>
           (profile == null || profile.identityId.trim().isEmpty)) {
         throw StateError('MCP 连接需要在 W Term 中为该主机保存身份（密码或密钥）');
       }
-      final prepared = await prepareConnection(
-        profile,
-        allowSave: intent != _ConnectIntent.temporary,
-      );
+      final prepared = externalSsh != null
+          ? (
+              ConnectionRequest(
+                host: externalSsh.host,
+                port: externalSsh.port,
+                username: externalSsh.username,
+                password: externalSsh.secret,
+                privateKey: '',
+                passphrase: '',
+              ),
+              externalSsh.secret.isEmpty &&
+                      profile != null &&
+                      profile.identityId.isNotEmpty &&
+                      profile.username == externalSsh.username &&
+                      profile.host == externalSsh.host &&
+                      profile.port == externalSsh.port
+                  ? profile.identityId
+                  : '',
+              profile,
+            )
+          : await prepareConnection(
+              profile,
+              allowSave: intent != _ConnectIntent.temporary,
+            );
       if (prepared == null) return;
       final (request, savedIdentityId, savedProfile) = prepared;
+      externalSsh?.secret = '';
       final sessionProfile = intent == _ConnectIntent.temporary
           ? null
           : (savedProfile ?? profile);
@@ -970,6 +1013,7 @@ class _WorkspaceState extends State<Workspace>
       if (mcpConnect != null && !mcpConnect.completer.isCompleted) {
         mcpConnect.completer.completeError(StateError('连接已取消或未完成'));
       }
+      externalSsh?.secret = '';
       cleanup?.clearSecrets();
       pending = null;
       activeOperationId = null;
@@ -1213,6 +1257,30 @@ class _WorkspaceState extends State<Workspace>
                           style: TextStyle(fontSize: 11, color: colors.error),
                         ),
                       ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      key: const ValueKey('mcp-require-confirmation-switch'),
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text(
+                        '危险操作需要确认',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      subtitle: Text(
+                        mcpServer.requireConfirmation
+                            ? '开启：危险工具返回 confirmation_token，由调用方 AI 向用户确认后重试'
+                            : '关闭（无需审批模式）：危险工具直接执行，不返回 confirmation_token',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: mcpServer.requireConfirmation
+                              ? colors.onSurfaceVariant
+                              : colors.error,
+                        ),
+                      ),
+                      value: mcpServer.requireConfirmation,
+                      onChanged: (value) =>
+                          unawaited(mcpServer.setRequireConfirmation(value)),
+                    ),
                     if (mcpServer.running) ...[
                       const SizedBox(height: 12),
                       const Text(
@@ -1449,15 +1517,6 @@ class _WorkspaceState extends State<Workspace>
       throw StateError('输入超过 16 KiB 上限');
     }
     if (enter) {
-      final command = text.trim();
-      if (command.isNotEmpty && isHighRiskCommand(command)) {
-        final allowed = await mcpConfirm(
-          title: '高危命令需要审批',
-          message: '$client 请求向终端注入高危命令（${session.host}）：',
-          command: command,
-        );
-        if (!allowed) throw StateError('用户拒绝了该高危命令');
-      }
       session.terminal.sendCommandToCurrentSession(text, record: true);
     } else {
       session.terminal.sendToCurrentSession(text, record: false);
@@ -1480,14 +1539,6 @@ class _WorkspaceState extends State<Workspace>
     if (trimmed.isEmpty) throw StateError('命令不能为空');
     if (utf8.encode(trimmed).length > 16 * 1024) {
       throw StateError('命令超过 16 KiB 上限');
-    }
-    if (isHighRiskCommand(trimmed)) {
-      final allowed = await mcpConfirm(
-        title: '高危命令需要审批',
-        message: '$client 请求在 ${session.host} 上执行高危命令：',
-        command: trimmed,
-      );
-      if (!allowed) throw StateError('用户拒绝了该高危命令');
     }
     final output = await native.runCommand(
       connectionId: session.terminal.connectionId,
@@ -1523,13 +1574,6 @@ class _WorkspaceState extends State<Workspace>
   }) async {
     final session = _sessionById(sessionId);
     if (session == null) throw StateError('终端会话不存在：$sessionId');
-    if (session.connected && !session.background) {
-      final allowed = await mcpConfirm(
-        title: 'MCP 请求关闭终端会话',
-        message: '$client 请求关闭前台终端 ${session.host}。关闭后连接将断开：',
-      );
-      if (!allowed) throw StateError('用户拒绝了关闭会话');
-    }
     final tab = _tabForSession(session.id);
     if (tab != null) {
       final activeId = _activeTabIndex >= 0 ? tabs[selected].id : null;
@@ -1750,51 +1794,686 @@ class _WorkspaceState extends State<Workspace>
     };
   }
 
-  Future<bool> mcpConfirm({
-    required String title,
-    required String message,
-    String? command,
+  @override
+  Future<Map<String, Object?>> mcpWriteFile({
+    required String sessionId,
+    required String path,
+    required String text,
+    required String client,
   }) async {
-    if (!mounted) return false;
-    final result = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: SizedBox(
-          width: 480,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(message),
-              if (command != null) ...[
-                const SizedBox(height: 10),
-                SelectableText(
-                  command,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontFamilyFallback: monoFontFallback,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('拒绝'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('允许'),
-          ),
-        ],
-      ),
+    final session = _requireConnectedMcpSession(sessionId);
+    final target = path.trim();
+    if (target.isEmpty || target.contains('\x00')) {
+      throw StateError('文件路径无效');
+    }
+    final bytes = utf8.encode(text);
+    if (bytes.length > 256 * 1024) {
+      throw StateError('文本文件最多支持 256 KiB');
+    }
+    native.RemoteTextSnapshot? snapshot;
+    try {
+      snapshot = await native.readRemoteText(
+        connectionId: session.terminal.connectionId,
+        path: target,
+      );
+    } catch (_) {
+      snapshot = null;
+    }
+    if (snapshot != null) {
+      await native.saveRemoteText(
+        connectionId: session.terminal.connectionId,
+        path: target,
+        expected: snapshot,
+        text: text,
+      );
+      return {
+        'sessionId': session.id,
+        'path': target,
+        'bytes': bytes.length,
+        'created': false,
+      };
+    }
+    final directory = await Directory.systemTemp.createTemp('wterm-mcp-write-');
+    try {
+      final local = '${directory.path}/payload';
+      await File(local).writeAsBytes(bytes, flush: true);
+      final result = await native.uploadFileWithPolicy(
+        connectionId: session.terminal.connectionId,
+        localPath: local,
+        remotePath: target,
+        policy: 'reject',
+      );
+      return {
+        'sessionId': session.id,
+        'path': result.remotePath,
+        'bytes': result.bytes,
+        'created': true,
+      };
+    } finally {
+      try {
+        await directory.delete(recursive: true);
+      } on FileSystemException {
+        // Temporary directory may already be gone.
+      }
+    }
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpMakeDirectory({
+    required String sessionId,
+    required String path,
+    required String client,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    final target = path.trim();
+    if (target.isEmpty || target.contains('\x00')) {
+      throw StateError('目录路径无效');
+    }
+    await native.createDirectory(
+      connectionId: session.terminal.connectionId,
+      path: target,
     );
-    return result == true;
+    return {'sessionId': session.id, 'path': target, 'created': true};
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpRenamePath({
+    required String sessionId,
+    required String path,
+    required String name,
+    required String client,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    final target = path.trim();
+    final nextName = name.trim();
+    if (target.isEmpty || target.contains('\x00') || nextName.isEmpty) {
+      throw StateError('路径或新名称无效');
+    }
+    await native.renameRemoteEntry(
+      connectionId: session.terminal.connectionId,
+      path: target,
+      name: nextName,
+    );
+    return {'sessionId': session.id, 'path': target, 'name': nextName};
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpDeletePath({
+    required String sessionId,
+    required String path,
+    required String client,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    final target = path.trim();
+    if (target.isEmpty || target.contains('\x00')) {
+      throw StateError('路径无效');
+    }
+    await native.deleteRemoteEntry(
+      connectionId: session.terminal.connectionId,
+      path: target,
+    );
+    return {'sessionId': session.id, 'path': target, 'deleted': true};
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpSaveSnippet({
+    required String id,
+    required String name,
+    required String command,
+    required List<String> tags,
+    required String client,
+  }) async {
+    if (hostStore is! SnippetStore) throw StateError('当前存储不支持命令片段');
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty || trimmedName.length > 128) {
+      throw StateError('片段名称无效');
+    }
+    final invalid = validateSnippetCommand(command);
+    if (invalid != null) throw StateError(invalid);
+    final normalizedTags = [
+      for (final tag in tags)
+        if (tag.trim().isNotEmpty) tag.trim(),
+    ];
+    if (normalizedTags.length > 20 ||
+        normalizedTags.any((tag) => tag.length > 48)) {
+      throw StateError('片段标签无效');
+    }
+    await (hostStore as SnippetStore).saveSnippet(
+      id.trim(),
+      trimmedName,
+      command,
+      tags: normalizedTags,
+    );
+    return {
+      'saved': true,
+      'id': id.trim(),
+      'name': trimmedName,
+      'command': command,
+      'tags': normalizedTags,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpDeleteSnippet(
+    String id, {
+    required String client,
+  }) async {
+    if (hostStore is! SnippetStore) throw StateError('当前存储不支持命令片段');
+    final target = id.trim();
+    if (target.isEmpty) throw StateError('缺少片段 ID');
+    final snippets = await (hostStore as SnippetStore).readSnippets();
+    final snippet = snippets.where((item) => item.id == target).firstOrNull;
+    if (snippet == null) throw StateError('命令片段不存在');
+    await (hostStore as SnippetStore).deleteSnippet(target);
+    return {'id': target, 'deleted': true};
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpKillProcess({
+    String? sessionId,
+    required int pid,
+    required String signal,
+    required String client,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    if (pid < 1 || pid > 999999999) throw StateError('PID 无效');
+    final normalized = signal.trim().toUpperCase();
+    const allowedSignals = {
+      'TERM',
+      'KILL',
+      'INT',
+      'HUP',
+      'QUIT',
+      'USR1',
+      'USR2',
+      'STOP',
+      'CONT',
+    };
+    if (!allowedSignals.contains(normalized)) {
+      throw StateError('不支持的信号：$signal');
+    }
+    final output = await native.runCommand(
+      connectionId: session.terminal.connectionId,
+      command: 'kill -$normalized $pid',
+    );
+    return {
+      'sessionId': session.id,
+      'pid': pid,
+      'signal': normalized,
+      'output': output,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpDockerAction({
+    String? sessionId,
+    required String container,
+    required String action,
+    required String client,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    final name = container.trim();
+    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$').hasMatch(name)) {
+      throw StateError('容器名称无效');
+    }
+    final normalizedAction = action.trim().toLowerCase();
+    const actions = {'start', 'stop', 'restart', 'pause', 'unpause'};
+    if (!actions.contains(normalizedAction)) {
+      throw StateError('不支持的容器操作：$action');
+    }
+    final output = await native.runCommand(
+      connectionId: session.terminal.connectionId,
+      command: "sh -c 'docker $normalizedAction -- $name'",
+    );
+    return {
+      'sessionId': session.id,
+      'container': name,
+      'action': normalizedAction,
+      'output': output,
+    };
+  }
+
+  static final _tmuxName = RegExp(r'^[A-Za-z0-9_.-]{1,64}$');
+  static final _tmuxTarget = RegExp(r'^[A-Za-z0-9_.:@-]{1,128}$');
+
+  Future<({_Session session, String output})> _mcpRunRemote(
+    String? sessionId,
+    String command,
+  ) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    final output = await native.runCommand(
+      connectionId: session.terminal.connectionId,
+      command: command,
+    );
+    return (session: session, output: output);
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListTmuxSessions({
+    String? sessionId,
+  }) async {
+    final result = await _mcpRunRemote(
+      sessionId,
+      'tmux list-sessions -F "#{session_name}\t#{session_windows}\t#{session_attached}" 2>&1',
+    );
+    final sessions = <Map<String, Object?>>[];
+    for (final line in const LineSplitter().convert(result.output)) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+      final parts = trimmed.split('\t');
+      if (parts.length < 3) continue;
+      final name = parts[0].trim();
+      if (name.isEmpty) continue;
+      sessions.add({
+        'name': name,
+        'windows': int.tryParse(parts[1].trim()) ?? 0,
+        'attached': parts[2].trim() == '1',
+      });
+    }
+    return sessions;
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpCaptureTmuxPane({
+    String? sessionId,
+    required String target,
+    required int tail,
+  }) async {
+    final normalized = target.trim();
+    if (!_tmuxTarget.hasMatch(normalized)) throw StateError('tmux 目标无效');
+    final result = await _mcpRunRemote(
+      sessionId,
+      "tmux capture-pane -p -t '$normalized' -S -${tail.clamp(1, 2000)} 2>&1",
+    );
+    return {
+      'sessionId': result.session.id,
+      'target': normalized,
+      'text': result.output,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpCreateTmuxSession({
+    String? sessionId,
+    required String name,
+    required String client,
+  }) async {
+    final normalized = name.trim();
+    if (!_tmuxName.hasMatch(normalized)) throw StateError('tmux 会话名称无效');
+    final result = await _mcpRunRemote(
+      sessionId,
+      "tmux new-session -d -s '$normalized'",
+    );
+    return {
+      'sessionId': result.session.id,
+      'name': normalized,
+      'output': result.output,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpRenameTmuxSession({
+    String? sessionId,
+    required String oldName,
+    required String newName,
+    required String client,
+  }) async {
+    final oldNormalized = oldName.trim();
+    final newNormalized = newName.trim();
+    if (!_tmuxName.hasMatch(oldNormalized) ||
+        !_tmuxName.hasMatch(newNormalized)) {
+      throw StateError('tmux 会话名称无效');
+    }
+    final result = await _mcpRunRemote(
+      sessionId,
+      "tmux rename-session -t '$oldNormalized' '$newNormalized'",
+    );
+    return {
+      'sessionId': result.session.id,
+      'oldName': oldNormalized,
+      'newName': newNormalized,
+      'output': result.output,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpKillTmuxSession({
+    String? sessionId,
+    required String name,
+    required String client,
+  }) async {
+    final normalized = name.trim();
+    if (!_tmuxName.hasMatch(normalized)) throw StateError('tmux 会话名称无效');
+    final result = await _mcpRunRemote(
+      sessionId,
+      "tmux kill-session -t '$normalized'",
+    );
+    return {
+      'sessionId': result.session.id,
+      'name': normalized,
+      'killed': true,
+      'output': result.output,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpListForwardings({
+    String? sessionId,
+    String? hostId,
+  }) async {
+    final session = sessionId == null || sessionId.trim().isEmpty
+        ? null
+        : _requireMcpSession(sessionId);
+    final targetHostId = hostId?.trim().isNotEmpty == true
+        ? hostId!.trim()
+        : (session?.hostId ?? '');
+    final rules = <Map<String, Object?>>[];
+    if (targetHostId.isNotEmpty && hostStore is ForwardRuleStore) {
+      final saved = await (hostStore as ForwardRuleStore).forwardRules(
+        targetHostId,
+      );
+      for (final rule in saved) {
+        rules.add({
+          'id': rule.id,
+          'hostId': rule.hostId,
+          'name': rule.name,
+          'kind': rule.kind,
+          'listenHost': rule.listenHost,
+          'listenPort': rule.listenPort,
+          'targetHost': rule.targetHost,
+          'targetPort': rule.targetPort,
+        });
+      }
+    }
+    final active = <Map<String, Object?>>[];
+    if (session != null && session.connected) {
+      final entries = await forward_native.listForwards(
+        connectionId: session.terminal.connectionId,
+      );
+      for (final entry in entries) {
+        active.add({
+          'id': entry.id,
+          'kind': entry.kind,
+          'listenHost': entry.listenHost,
+          'listenPort': entry.listenPort,
+          'targetHost': entry.targetHost,
+          'targetPort': entry.targetPort,
+          'listenRemote': entry.listenRemote,
+          'lastError': entry.lastError,
+        });
+      }
+    }
+    return {
+      'hostId': targetHostId,
+      'sessionId': session?.id,
+      'rules': rules,
+      'active': active,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpStartForward({
+    String? sessionId,
+    required String ruleId,
+    required String client,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    if (hostStore is! ForwardRuleStore) throw StateError('当前存储不支持端口转发规则');
+    final rules = await (hostStore as ForwardRuleStore).forwardRules(
+      session.hostId,
+    );
+    final rule = rules.where((item) => item.id == ruleId).firstOrNull;
+    if (rule == null) throw StateError('端口转发规则不存在：$ruleId');
+    final entry = await forward_native.startForward(
+      connectionId: session.terminal.connectionId,
+      kind: rule.kind,
+      listenHost: rule.listenHost,
+      listenPort: rule.listenPort,
+      targetHost: rule.targetHost,
+      targetPort: rule.targetPort,
+    );
+    return {
+      'sessionId': session.id,
+      'id': entry.id,
+      'kind': entry.kind,
+      'listenHost': entry.listenHost,
+      'listenPort': entry.listenPort,
+      'targetHost': entry.targetHost,
+      'targetPort': entry.targetPort,
+      'listenRemote': entry.listenRemote,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpStopForward({
+    String? sessionId,
+    required String forwardId,
+    required String client,
+  }) async {
+    final session = _requireConnectedMcpSession(sessionId);
+    await forward_native.stopForward(
+      connectionId: session.terminal.connectionId,
+      forwardId: forwardId,
+    );
+    return {'sessionId': session.id, 'forwardId': forwardId, 'stopped': true};
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListTabs() async => [
+    for (var index = 0; index < tabs.length; index++)
+      {
+        'id': tabs[index].id,
+        'title': _tabTitle(tabs[index]),
+        'selected': index == selected,
+        'activeSessionId': tabs[index].activeSessionId,
+        'sessionIds': sessionIdsOrdered(tabs[index].root),
+      },
+  ];
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListIdentities() async {
+    if (hostStore is! IdentityStore) return const [];
+    final identities = await (hostStore as IdentityStore).identities();
+    return [
+      for (final identity in identities)
+        {
+          'id': identity.id,
+          'name': identity.name,
+          'username': identity.username,
+          'kind': identity.kind,
+        },
+    ];
+  }
+
+  @override
+  Future<List<String>> mcpListFolders() async {
+    if (hostStore is! FolderStore) return const [];
+    return (hostStore as FolderStore).readFolders();
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpSaveHost(
+    Map<String, Object?> input, {
+    required String client,
+  }) async {
+    final existingId = (input['id'] is String ? input['id'] as String : '')
+        .trim();
+    final hosts = await hostStore.read();
+    final existing = existingId.isEmpty
+        ? null
+        : hosts.where((item) => item.id == existingId).firstOrNull;
+    if (existingId.isNotEmpty && existing == null) {
+      throw StateError('主机不存在：$existingId');
+    }
+    String textInput(String key, String fallback) {
+      final value = input[key];
+      return value is String ? value.trim() : fallback;
+    }
+
+    final name = textInput('name', existing?.name ?? '');
+    final host = textInput('host', existing?.host ?? '');
+    final username = textInput('username', existing?.username ?? '');
+    final port = input['port'] is int
+        ? input['port'] as int
+        : int.tryParse('${input['port'] ?? existing?.port ?? 22}') ??
+              existing?.port ??
+              22;
+    final group = textInput('group', existing?.group ?? '');
+    final identityId = input.containsKey('identityId')
+        ? textInput('identityId', '')
+        : (existing?.identityId ?? '');
+    final startupCommand = textInput(
+      'startupCommand',
+      existing?.startupCommand ?? '',
+    );
+    final wiki = textInput('wiki', existing?.wiki ?? '');
+    List<String> stringList(String key, List<String> fallback) {
+      final raw = input[key];
+      if (raw is! List) return fallback;
+      return [
+        for (final item in raw)
+          if (item is String && item.trim().isNotEmpty) item.trim(),
+      ];
+    }
+
+    final tags = stringList('tags', existing?.tags ?? const []);
+    final jumpHostIds = stringList(
+      'jumpHostIds',
+      existing?.jumpHostIds ?? const [],
+    );
+    final favorite = input['favorite'] is bool
+        ? input['favorite'] as bool
+        : (existing?.favorite ?? false);
+    if (identityId.isNotEmpty && hostStore is IdentityStore) {
+      final identities = await (hostStore as IdentityStore).identities();
+      if (!identities.any((item) => item.id == identityId)) {
+        throw StateError('身份不存在：$identityId');
+      }
+    }
+    final profile = HostProfile(
+      id: existing?.id ?? HostProfile.newId(),
+      name: name,
+      host: host,
+      port: port,
+      username: username,
+      group: group,
+      tags: tags,
+      favorite: favorite,
+      identityId: identityId,
+      jumpHostIds: jumpHostIds,
+      startupCommand: startupCommand,
+      environment: existing?.environment ?? const [],
+      wiki: wiki,
+      icon: existing?.icon ?? '',
+    );
+    final next = [
+      for (final item in hosts)
+        if (item.id == profile.id) profile else item,
+      if (existing == null) profile,
+    ];
+    if (hostStore case final HostMutationStore mutation) {
+      await mutation.writeHostsChecked(expected: hosts, next: next);
+    } else {
+      await hostStore.write(next);
+    }
+    _refreshHostSummaries();
+    return _mcpHostInfo(profile);
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpDeleteHost(
+    String hostId, {
+    required String client,
+  }) async {
+    final hosts = await hostStore.read();
+    final host = hosts.where((item) => item.id == hostId).firstOrNull;
+    if (host == null) throw StateError('主机不存在：$hostId');
+    if (hostStore case final HostMutationStore mutation) {
+      await mutation.deleteHosts({hostId});
+    } else {
+      await hostStore.write(hosts.where((item) => item.id != hostId).toList());
+    }
+    _refreshHostSummaries();
+    return {'id': hostId, 'deleted': true};
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpRunSync({required String client}) async {
+    if (hostStore is! SyncStore) throw StateError('GitHub 同步不可用');
+    final result = await _runSyncTask();
+    return {'message': result, 'status': await mcpSyncStatus()};
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> mcpListSyncHistory() async {
+    if (hostStore is! SyncStore) throw StateError('GitHub 同步不可用');
+    final entries = await (hostStore as SyncStore).syncHistory();
+    return [
+      for (final entry in entries)
+        {
+          'revision': entry.revision,
+          'committedAt': entry.committedAt,
+          'message': entry.message,
+        },
+    ];
+  }
+
+  @override
+  Future<Map<String, Object?>?> mcpSyncConflicts() async {
+    if (hostStore is! SyncStore) throw StateError('GitHub 同步不可用');
+    final review = await (hostStore as SyncStore).syncConflicts();
+    if (review == null) return null;
+    return {
+      'id': review.id,
+      'items': [
+        for (final item in review.items)
+          {
+            'kind': item.kind,
+            'id': item.id,
+            'localSummary': item.localSummary,
+            'remoteSummary': item.remoteSummary,
+            'localDeleted': item.localDeleted,
+            'remoteDeleted': item.remoteDeleted,
+            'changedFields': item.changedFields,
+          },
+      ],
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpResolveSyncConflict({
+    required String reviewId,
+    required List<Map<String, String>> choices,
+    required String client,
+  }) async {
+    if (hostStore is! SyncStore) throw StateError('GitHub 同步不可用');
+    final result = await (hostStore as SyncStore).resolveSync(reviewId, [
+      for (final choice in choices)
+        SyncChoice(
+          choice['kind'] ?? '',
+          choice['id'] ?? '',
+          choice['side'] ?? '',
+        ),
+    ]);
+    if (mounted) await _refreshHostState();
+    unawaited(_refreshSyncStatus());
+    return {'message': result};
+  }
+
+  @override
+  Future<Map<String, Object?>> mcpRestoreSyncRevision({
+    required String revision,
+    required String client,
+  }) async {
+    if (hostStore is! SyncStore) throw StateError('GitHub 同步不可用');
+    final target = revision.trim();
+    if (!RegExp(r'^[0-9a-f]{40}$').hasMatch(target)) {
+      throw StateError('同步版本编号无效');
+    }
+    final result = await (hostStore as SyncStore).restoreSync(target);
+    if (mounted) await _refreshHostState();
+    unawaited(_refreshSyncStatus());
+    return {'message': result, 'revision': target};
   }
 
   String _tabTitle(WorkspaceTab tab) {
@@ -1927,6 +2606,16 @@ class _WorkspaceState extends State<Workspace>
     final uri = pendingDeepLink.value;
     if (uri == null || !mounted) return;
     pendingDeepLink.value = null;
+    final external = parseExternalSshUri(uri);
+    if (external != null) {
+      if (connecting) {
+        external.clearSecrets();
+        message('已有连接正在进行，请稍后重试外部 SSH 链接。');
+        return;
+      }
+      unawaited(_openExternalSsh(external));
+      return;
+    }
     final profile = hostProfileFromDeepLink(uri);
     if (profile == null) return;
     if (connecting) {
@@ -1934,6 +2623,157 @@ class _WorkspaceState extends State<Workspace>
       return;
     }
     unawaited(connect(profile));
+  }
+
+  Future<void> _openExternalSsh(ExternalSshRequest request) async {
+    if (!mounted || _externalSshDialogOpen) {
+      request.clearSecrets();
+      return;
+    }
+    _externalSshDialogOpen = true;
+    try {
+      HostProfile? saved;
+      try {
+        final hosts = await hostStore.read();
+        final matches = hosts
+            .where(
+              (host) =>
+                  host.host.toLowerCase() == request.host.toLowerCase() &&
+                  host.port == request.port &&
+                  (request.username.isEmpty ||
+                      host.username == request.username),
+            )
+            .toList();
+        if (matches.length == 1 && matches.first.identityId.isNotEmpty) {
+          saved = matches.first;
+        }
+      } catch (_) {
+        // A vault read failure falls back to the one-time link credentials.
+      }
+      if (!mounted) {
+        request.clearSecrets();
+        return;
+      }
+      if (saved != null && !request.hasSecret) {
+        request.clearSecrets();
+        await connect(saved);
+        return;
+      }
+      final usernameController = TextEditingController(
+        text: request.username.isNotEmpty
+            ? request.username
+            : (saved?.username ?? ''),
+      );
+      final secretController = TextEditingController(text: request.secret);
+      final result = await showDialog<({String username, String secret})>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          key: const ValueKey('external-ssh-dialog'),
+          title: Text('打开 ${request.source} SSH 链接'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(
+                  '${request.name} · ${request.host}:${request.port}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  key: const ValueKey('external-ssh-username'),
+                  controller: usernameController,
+                  autofocus: request.username.isEmpty,
+                  decoration: const InputDecoration(labelText: '用户名'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const ValueKey('external-ssh-secret'),
+                  controller: secretController,
+                  obscureText: true,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: '一次性密码 / Token（不保存）',
+                    helperText: saved?.identityId.isNotEmpty == true
+                        ? '留空可使用该主机已保存身份'
+                        : '仅用于本次连接，不写入主机库',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final username = usernameController.text.trim();
+                if (username.isEmpty ||
+                    username.length > 128 ||
+                    RegExp(r'[\x00-\x1f\x7f]').hasMatch(username)) {
+                  return;
+                }
+                Navigator.pop(context, (
+                  username: username,
+                  secret: secretController.text,
+                ));
+              },
+              child: const Text('连接'),
+            ),
+          ],
+        ),
+      );
+      final username = result?.username ?? '';
+      final secret = result?.secret ?? '';
+      secretController.text = '';
+      usernameController.clear();
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        usernameController.dispose();
+        secretController.dispose();
+      });
+      request.clearSecrets();
+      if (result == null || !mounted) return;
+      final matchesSaved =
+          saved != null &&
+          saved.username == username &&
+          saved.host.toLowerCase() == request.host.toLowerCase() &&
+          saved.port == request.port;
+      if (connecting) {
+        message('已有连接正在进行，请稍后重试外部 SSH 链接。');
+        return;
+      }
+      if (matchesSaved && secret.isEmpty) {
+        await connect(saved);
+        return;
+      }
+      final profile = matchesSaved
+          ? saved
+          : HostProfile(
+              id: HostProfile.newId(),
+              name: request.name,
+              host: request.host,
+              port: request.port,
+              username: username,
+            );
+      _pendingExternalSsh = _ExternalSshPending(
+        host: request.host,
+        port: request.port,
+        username: username,
+        secret: secret,
+      );
+      await connect(profile, null, _ConnectIntent.temporary);
+    } finally {
+      request.clearSecrets();
+      _externalSshDialogOpen = false;
+    }
   }
 
   bool _allowWindowClose = false, _closeDialogOpen = false;
