@@ -9,6 +9,7 @@
 - 稳定签名支持：`build.yml` 的 Apple release 签名步骤优先读取 `MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD` 并导入临时 keychain，校验 `scripts/macos-signing-fingerprint.txt` 中的证书 SHA-256 指纹 `47:D1:8B:00:81:17:BF:2A:CB:77:A7:7C:22:92:85:3A:94:25:A8:A9:46:EC:E8:34:BC:0E:72:11:38:07:11:6C` 后使用 `W Term Vault Code Signing` 稳定身份；未配置 Secret 时保留原临时自签名回退。
 - AI/MCP 命令显示：新增 `lib/features/terminal_command_overlay.dart`，在终端窗格右上角显示可折叠的 **AI / MCP 执行记录**（来源标签、命令、执行中/完成/失败状态、输出预览，支持隐藏与打开后台终端输出）；`TerminalPane` 接入该浮层，按当前会话 connectionId 显示，前台终端与已提升到前台的后台 MCP 终端均可见，不向交互式 shell 提示符注入字符。
 - MCP/AI 记录统一：`Workspace.mcpRunCommand`、`mcpKillProcess`、`mcpDockerAction`、`mcpListProcesses`/`mcpListDockerContainers`/`mcpGetMetrics` 监控命令与 `_mcpRunRemote`（tmux 操作与读取）改为通过 `backgroundTerminal.run(..., source: 'MCP')` 执行，进入后台终端面板与终端浮层；应用内 AI 的 `runTool` 与“后台终端执行”统一为 `source: 'AI'`；手动后台命令仍为 `手动`，共用 100 条上限与未读计数。
+- 顶部入口：按用户要求移除会话栏右上角的普通后台终端快捷按钮（原 `top-background-terminal-button`，terminal 图标），右侧栏“后台”标签、AI 面板“打开后台终端”与终端浮层入口保留；顶部仅保留 `top-mcp-background-button` 用于 MCP 后台终端列表/接管。
 - 验证：Flutter 全量 **499 项**测试与 `flutter analyze` 通过（新增 `terminal_command_overlay_test` 用例覆盖 AI/MCP 来源显示、展开输出、隐藏后新命令重现与过滤手动条目；`background_terminal_test.dart` 4 项通过）；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。
 - 发布：[v1.1.62](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.62) CI 与 9 项附件校验结果待记录。
 

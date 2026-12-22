@@ -7,6 +7,7 @@ W Term 1.1.62（构建 195）提供 macOS Apple Silicon / Intel、iOS/iPadOS、W
 - 修复 macOS 更新后无法打开：原因定位为应用内/浏览器下载的更新 DMG 被 macOS 写入 `com.apple.quarantine` 隔离属性，复制替换 `/Applications/W Term.app` 后继承隔离属性；同时 CI 每次构建都生成新的临时自签名证书，Gatekeeper 在替换后提示无法打开并重置证书/钥匙串信任。现在应用内下载的更新 DMG 在打开前会自动移除 `com.apple.quarantine`，并检查 `open` 退出码；本版本 macOS DMG 使用稳定 `W Term Vault Code Signing` 自签名证书，保持 Gatekeeper 与本机钥匙串访问连续性（本机已信任该证书时可正常打开替换后的应用）。
 - 稳定签名 CI 支持：Apple release 工作流优先使用 `MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD` Secrets 导入稳定签名身份，并校验 `scripts/macos-signing-fingerprint.txt` 的 SHA-256 指纹；未配置时回退临时自签名。配置说明见 `docs/MACOS_SIGNING.md`。
 - AI / MCP 命令显示：终端窗格右上角新增可折叠的 **AI / MCP 执行记录** 浮层，实时显示来源（AI / MCP）、命令、执行中/完成/失败状态与输出预览；支持隐藏、展开查看最近多条记录以及跳转右侧后台终端查看完整输出。应用内 AI 自动诊断与“后台终端执行”统一标记为 `AI`；外部 MCP 的 `run_command`、`kill_process`、`docker_action`、tmux 操作也通过同一后台记录执行并显示，当前终端与提升到前台的后台 MCP 终端均可见，不向交互式 shell 提示符注入字符。
+- 顶部入口精简：移除会话栏右上角的普通后台终端快捷按钮（terminal 图标）；后台终端仍可从右侧栏“后台”面板、AI 面板“打开后台终端”和终端“AI / MCP 执行记录”浮层打开，右上角保留 MCP 后台终端入口用于打开/接管 MCP 后台终端。
 - 其余功能与 1.1.61 一致。
 
 ## 兼容性与升级

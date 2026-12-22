@@ -6224,27 +6224,7 @@ class _WorkspaceState extends State<Workspace>
         _sessionById(tab.activeSessionId) ??
         _sessionById(firstSession(tab.root) ?? '');
     if (active == null || active.terminal.isLocal) return const [];
-    final panel = _sidePanelFor(tab.id);
     return [
-      ListenableBuilder(
-        listenable: backgroundTerminal,
-        builder: (context, _) {
-          final unread = backgroundTerminal.unreadFor(active.id);
-          return IconButton(
-            key: const ValueKey('top-background-terminal-button'),
-            tooltip: '后台终端${unread > 0 ? '（$unread）' : ''}',
-            padding: EdgeInsets.zero,
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-            icon: Badge.count(
-              count: unread,
-              isLabelVisible: unread > 0,
-              child: const Icon(Icons.terminal_rounded, size: 18),
-            ),
-            onPressed: () => panel.toggle(RightSidebarPanel.background),
-          );
-        },
-      ),
       if (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
         ListenableBuilder(
           listenable: mcpServer,

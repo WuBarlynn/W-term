@@ -146,7 +146,7 @@ flutter build ios --debug --simulator --no-codesign
 - 文件/传输：SFTP 浏览/编辑/权限、上传/下载队列、取消与重试、目录递归、ZMODEM、移动端分享面板、iOS/Android 文件夹上传、Android SAF 导入取消、移动端文件夹 ZIP 打包、临时文件延迟清理。
 - 预览：文本/Markdown/图片/PDF/OOXML；SVG 内嵌；AVIF/HEIC/HEIF 通过 Apple ImageIO 与 Android BitmapFactory 解码为 PNG 内嵌，解码不可用回退系统应用/分享。
 - 安全：SQLCipher 保险库、iOS/macOS/Windows/Android 快速解锁、Android 隐私遮罩、命令历史加密与敏感输入排除、AI 只读白名单与上下文脱敏、更新包 SHA256 与架构选择。
-- 终端/侧栏：右侧统一侧栏（文件/监控/AI/后台终端/tmux），顶部 AI 与后台终端按钮；终端工具栏与窗格菜单打开侧栏面板而非弹窗；顶部标签显示主机名，分屏显示聚合窗口；AI 支持 OpenAI 兼容多服务商、全终端上下文、当前/后台终端执行与高危命令强制审批。
+- 终端/侧栏：右侧统一侧栏（文件/监控/AI/后台终端/tmux）；顶部普通后台终端快捷按钮已移除，仅保留 MCP 后台终端入口；终端工具栏与窗格菜单打开侧栏面板而非弹窗；顶部标签显示主机名，分屏显示聚合窗口；AI 支持 OpenAI 兼容多服务商、全终端上下文、当前/后台终端执行与高危命令强制审批。
 - 同步：GitHub 私有仓库端到端加密同步、冲突审阅、密钥轮换、自动同步、版本历史恢复；左下角同步按钮打开紧贴按钮的浮动状态弹窗，完整同步设置在 设置 → 同步 → GitHub 同步设置；自动与手动同步共用后台单任务，浮窗/设置可随时关闭等待，完成后提示结果。
 - 1.1.62 更新与命令可见性：
   - macOS 更新下载 DMG 自动移除 `com.apple.quarantine`（原生 `removexattr` + xattr 回退），避免替换 App 后被 Gatekeeper 拦截；CI 支持 `MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD` 稳定签名证书并校验 SHA-256 指纹（`scripts/macos-signing-fingerprint.txt`），未配置时回退临时自签名。
