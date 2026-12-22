@@ -19,7 +19,7 @@ W Term 1.1.63（构建 196）提供 macOS Apple Silicon / Intel、iOS/iPadOS、W
 ## 验证
 
 - Flutter 全量 500 项测试与 `flutter analyze` 通过（新增 `test/secure_store_test.dart` 覆盖旧键迁移到单容器、删除旧键后从容器恢复与删除墓碑）。
-- 主分支 CI 与标签工作流通过后发布，Release 附件包含 macOS arm64 / Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 / arm64 tar.gz 与 `SHA256SUMS.txt`，重新下载校验 SHA-256、IPA/APK 版本与 APK 签名指纹。
+- 主分支 CI [51000885591](https://github.com/WuBarlynn/W-term/actions/runs/51000885591) 全绿；标签工作流 [51004746111](https://github.com/WuBarlynn/W-term/actions/runs/51004746111) 的 validate/windows/android/linux/apple-release 全部成功，publish 排队期间按回退流程使用本次 CI 构建产物与本机 `W Term Vault Code Signing` 稳定证书签名的 macOS arm64/Intel DMG 本地校验并发布。Release 附件包含 macOS arm64 / Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64 / arm64 tar.gz 与 `SHA256SUMS.txt`；重新下载通过 `shasum -a 256 -c SHA256SUMS.txt` 与 `scripts/verify-release-artifacts.sh 1.1.63 196`，IPA 版本 1.1.63 (196)，APK ABI/版本与固定签名校验通过，两个 macOS App 通过 `codesign --verify --deep --strict` 并签名自本机受信任证书（designated requirement leaf `df8e0619fa950313da156675f69c72e0f54f76a9`）。
 
 ## 尚未完成的验收
 

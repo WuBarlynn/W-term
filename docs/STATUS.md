@@ -1,6 +1,6 @@
 # 开发与验证记录
 
-更新日期：2026-12-22。当前版本：1.1.63 (196) 开发预览。新增 `WTermSecureStorage` 将 macOS 上分散的 `flutter_secure_storage_service` 钥匙串项合并为单个 `W Term 安全存储` 容器项并惰性迁移旧项，减少每次更新后的连续钥匙串授权请求。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-22。当前版本：1.1.63 (196)。新增 `WTermSecureStorage` 将 macOS 上分散的 `flutter_secure_storage_service` 钥匙串项合并为单个 `W Term 安全存储` 容器项并惰性迁移旧项，减少每次更新后的连续钥匙串授权请求。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
 
 ## 1.1.63 macOS 钥匙串单容器与迁移（2026-12-22）
 
@@ -9,7 +9,7 @@
 - 惰性迁移与并发：首次读取旧键时按原样读取旧项，命中后写入单容器并缓存；之后只读单容器，旧项保留但不再访问（避免删除旧项再次触发授权）。读写通过进程内串行队列保护；通过 `FlutterSecureStoragePlatform.instance` 变化自动重置缓存以兼容测试 mock。
 - 效果：每个设置项仍保持原有语义与数据，不丢失同步/AI/MCP/主机指纹/历史/备份密钥；钥匙串授权从“每次更新后每项一个请求”减少为迁移时对实际使用的旧项各一次、之后单容器（同一稳定签名证书下零请求；若签名身份变化最多一次）。文档 `docs/MACOS_SIGNING.md` 说明稳定证书 Secret 配置。
 - 验证：Flutter 全量 **500 项**测试与 `flutter analyze` 通过（新增 `test/secure_store_test.dart` 验证多旧键迁移进单容器、删除旧键后新实例从容器读取、删除墓碑生效；既有 host/trust/mcp/ai/vault/recent hosts 测试通过）；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。
-- 发布：[v1.1.63](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.63) CI 与 9 项附件校验结果待记录。
+- 发布：[v1.1.63](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.63) 完成。主分支 CI [51000885591](https://github.com/WuBarlynn/W-term/actions/runs/51000885591) 全绿；标签工作流 [51004746111](https://github.com/WuBarlynn/W-term/actions/runs/51004746111) 的 validate、windows、android、linux x64/arm64、apple-release 全部成功，publish 排队期间取消自动发布，用本次 CI 的 iOS IPA/Windows/Android/Linux 产物与本机 `W Term Vault Code Signing` 稳定证书签名的 macOS arm64/Intel DMG 本地组装并通过 `scripts/verify-release-artifacts.sh 1.1.63 196` 后公开 Release。下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，9 个附件齐全；IPA 版本 1.1.63 (196)，APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`（CI `apksigner` 固定签名校验通过），Linux 两架构含 `wterm.desktop`；两个 macOS DMG 内 App 通过 `codesign --verify --deep --strict` 且 designated requirement leaf 为 `df8e0619fa950313da156675f69c72e0f54f76a9`。
 
 ## 1.1.62 macOS 更新隔离/稳定签名与 AI/MCP 命令显示（2026-12-22）
 
