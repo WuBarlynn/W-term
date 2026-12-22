@@ -1,6 +1,15 @@
 # 开发与验证记录
 
-更新日期：2026-12-22。当前版本：1.1.62 (195)。修复 macOS 更新下载 DMG 带隔离属性且临时自签名证书导致替换后 Gatekeeper 拒绝打开；新增稳定签名证书 CI Secret 支持与指纹校验；AI/MCP 执行的命令在终端右上角可折叠执行记录浮层及后台终端面板中显示，MCP 命令也进入后台记录。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+更新日期：2026-12-22。当前版本：1.1.63 (196) 开发预览。新增 `WTermSecureStorage` 将 macOS 上分散的 `flutter_secure_storage_service` 钥匙串项合并为单个 `W Term 安全存储` 容器项并惰性迁移旧项，减少每次更新后的连续钥匙串授权请求。**同步仅保留 GitHub**。**仍不是已通过 P2 真机日用验收的最终版**。
+
+## 1.1.63 macOS 钥匙串单容器与迁移（2026-12-22）
+
+- 问题定位：macOS 上各模块分别以 `flutter_secure_storage` 默认服务写入独立钥匙串项（现有 `wterm.auto-backup.key.v1`、`wterm.command-history.key.v2`、`wterm.known-hosts.v1`、`wterm.ai-profiles.v1`、`wterm.mcp.token.v1`、`wterm.mcp.approval.v1`、`wterm.recent-hosts.v1` 等约 7 项）；登录钥匙串的旧式 ACL 绑定应用代码签名 requirement，更新后每个未授权项都会单独弹出“W Term 想要访问你的钥匙串中的密钥 `flutter_secure_storage_service`”密码框。
+- 单容器实现：新增 `lib/app/secure_store.dart` 的 `WTermSecureStorage extends FlutterSecureStorage`；macOS 上所有生产模块（自动备份密钥、命令历史密钥、主机指纹、AI 配置、MCP 令牌/审批设置、最近主机、旧主机/文件夹存储）统一经该包装器读写一个 `wterm.secure-container.v1` 容器项（服务名 `W Term 安全存储`），容器内为版本 1 JSON `{v:1, items:{...}}`，删除记录为 `null` 墓碑。其他平台直接委托原 `FlutterSecureStorage` 行为不变。
+- 惰性迁移与并发：首次读取旧键时按原样读取旧项，命中后写入单容器并缓存；之后只读单容器，旧项保留但不再访问（避免删除旧项再次触发授权）。读写通过进程内串行队列保护；通过 `FlutterSecureStoragePlatform.instance` 变化自动重置缓存以兼容测试 mock。
+- 效果：每个设置项仍保持原有语义与数据，不丢失同步/AI/MCP/主机指纹/历史/备份密钥；钥匙串授权从“每次更新后每项一个请求”减少为迁移时对实际使用的旧项各一次、之后单容器（同一稳定签名证书下零请求；若签名身份变化最多一次）。文档 `docs/MACOS_SIGNING.md` 说明稳定证书 Secret 配置。
+- 验证：Flutter 全量 **500 项**测试与 `flutter analyze` 通过（新增 `test/secure_store_test.dart` 验证多旧键迁移进单容器、删除旧键后新实例从容器读取、删除墓碑生效；既有 host/trust/mcp/ai/vault/recent hosts 测试通过）；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。
+- 发布：[v1.1.63](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.63) CI 与 9 项附件校验结果待记录。
 
 ## 1.1.62 macOS 更新隔离/稳定签名与 AI/MCP 命令显示（2026-12-22）
 

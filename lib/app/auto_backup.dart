@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'secure_store.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'identity_store.dart';
@@ -42,7 +43,7 @@ class AutoBackupService extends ChangeNotifier {
 
   AutoBackupService({
     Future<Directory> Function()? directory,
-    this.storage = const FlutterSecureStorage(
+    this.storage = const WTermSecureStorage(
       mOptions: MacOsOptions(usesDataProtectionKeychain: false),
       iOptions: IOSOptions(
         accessibility: KeychainAccessibility.unlocked_this_device,

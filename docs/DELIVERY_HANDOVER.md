@@ -1,10 +1,10 @@
 # W Term 交付与继续开发交接文档
 
 更新日期：2026-12-22
-当前产品版本：**1.1.62 (195)**
+当前产品版本：**1.1.63 (196)**
 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.62
 
-本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.62.md`。
+本文面向接手继续开发/优化的后续 AI 或开发者。开始工作前，先阅读 [STATUS.md](STATUS.md)、[CLOUDTERM_FEATURE_AUDIT.md](CLOUDTERM_FEATURE_AUDIT.md)、[DEVELOPMENT_ROADMAP_1.1.md](DEVELOPMENT_ROADMAP_1.1.md) 和最新发布说明 `RELEASE_NOTES_1.1.63.md`。
 
 ---
 
@@ -24,14 +24,14 @@
 ## 2. 当前交付状态
 
 - 版本常量三处必须同步：
-  - `pubspec.yaml`：`version: 1.1.62+195`
-  - `lib/app/update_checker.dart`：`appVersion = '1.1.62'`、`appBuild = '195'`
+  - `pubspec.yaml`：`version: 1.1.63+196`
+  - `lib/app/update_checker.dart`：`appVersion = '1.1.63'`、`appBuild = '196'`
   - `README.md` 与 `docs/STATUS.md` 的当前版本说明
 - 当前发布验证：
   - 1.1.61 主分支 CI [50952715658](https://github.com/WuBarlynn/W-term/actions/runs/50952715658) 全绿；标签工作流 [50956570975](https://github.com/WuBarlynn/W-term/actions/runs/50956570975) 的 validate/windows/android/linux/apple-release 全部成功，publish 因 macOS runner 容量取消后按回退流程本地校验并发布，9 项附件重新下载复核通过（详见 `docs/STATUS.md` 1.1.60 / 1.1.61 记录）。
   - 1.1.62 主分支 CI [50986530784](https://github.com/WuBarlynn/W-term/actions/runs/50986530784) 全绿；标签工作流 [50990929899](https://github.com/WuBarlynn/W-term/actions/runs/50990929899) 的 validate/windows/android/linux/apple-release 全部成功，publish 排队期间取消自动发布，使用 CI 非 macOS 产物与本机 `W Term Vault Code Signing` 稳定证书签名的 macOS DMG 本地组装校验后发布，9 项附件重新下载复核通过（macOS leaf `df8e0619...` / 证书 SHA-256 `47:D1:8B...`）。后续自动化标签发布需配置 `MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD` Secret 保持同一稳定签名，配置方法见 `docs/MACOS_SIGNING.md`。
   - Release 共 9 个条目（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android APK、Linux x64/arm64 tar.gz、SHA256SUMS.txt）；1.1.62 下载后 SHA-256、`verify-release-artifacts.sh`、IPA/APK 版本、APK 签名与 macOS 稳定证书签名均已复核。
-  - Flutter 全量 **499 项测试**通过（新增 AI/MCP 终端命令记录浮层测试；MCP 确认令牌、无需审批模式、工具/prompts、HTTP 认证、后台终端弹窗、外部 SSH 链接、终端缓冲 tail/visible 等），`flutter analyze` 无问题；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
+  - Flutter 全量 **500 项测试**通过（新增 macOS 钥匙串单容器迁移测试与 AI/MCP 终端命令记录浮层测试；MCP 确认令牌、无需审批模式、工具/prompts、HTTP 认证、后台终端弹窗、外部 SSH 链接、终端缓冲 tail/visible 等），`flutter analyze` 无问题；Rust 核心本轮未改动，CI 继续运行 **130 passed / 20 ignored**、fmt/clippy 校验。Linux x64 / arm64 由 `.github/workflows/linux.yml` 在 Ubuntu 24.04 与 Ubuntu 24.04 arm64 runner 上构建。
 - 历史发布记录、验证命令和每次 Release 的工作流链接集中在 [STATUS.md](STATUS.md)。
 
 ---
@@ -60,6 +60,7 @@
 | `lib/app/mcp_server.dart` | 本地 MCP Server（Streamable HTTP/SSE、46 个工具/资源/prompts、令牌认证、调用方确认令牌与无需审批模式） |
 | `lib/features/mcp_background_dialog.dart` | 后台 MCP 终端列表与前台接管弹窗 |
 | `lib/features/terminal_command_overlay.dart` | 终端内 AI/MCP 执行记录浮层（命令、来源、状态、输出预览） |
+| `lib/app/secure_store.dart` | macOS 单钥匙串容器包装器与旧键惰性迁移（其他平台委托原实现） |
 | `lib/app/deep_links.dart` | `wterm://connect` 与 `ssh://` / Xshell / iTerm2 外部链接解析、一次性凭据模型 |
 | `docs/EXTERNAL_SSH_LINKS.md` / `docs/MCP.md` | 外部 SSH 协议与 MCP 端点/确认协议专题文档 |
 | `lib/features/sync_dialog.dart` | 设置内的 GitHub 同步配置/恢复码/轮换/冲突/历史界面 |
@@ -74,7 +75,7 @@
 | `.github/workflows/linux.yml` | Linux 专用可复用/手动工作流（Ubuntu x64 / arm64 构建、打包、可选附加到已有 Release） |
 | `scripts/package-linux.sh` | 打包 Linux tar.gz（ELF 架构、版本字符串与 bundle 结构检查） |
 | `scripts/verify-release-artifacts.sh` | 发布附件结构与 SHA256 校验（存在 Linux 包时一并校验 7/9 项） |
-| `test/` | 499 项 Flutter 测试 |
+| `test/` | 500 项 Flutter 测试 |
 | `docs/` | STATUS、功能审计、路线图、发布说明与专题文档 |
 
 ---
@@ -148,6 +149,7 @@ flutter build ios --debug --simulator --no-codesign
 - 安全：SQLCipher 保险库、iOS/macOS/Windows/Android 快速解锁、Android 隐私遮罩、命令历史加密与敏感输入排除、AI 只读白名单与上下文脱敏、更新包 SHA256 与架构选择。
 - 终端/侧栏：右侧统一侧栏（文件/监控/AI/后台终端/tmux）；顶部普通后台终端快捷按钮已移除，仅保留 MCP 后台终端入口；终端工具栏与窗格菜单打开侧栏面板而非弹窗；顶部标签显示主机名，分屏显示聚合窗口；AI 支持 OpenAI 兼容多服务商、全终端上下文、当前/后台终端执行与高危命令强制审批。
 - 同步：GitHub 私有仓库端到端加密同步、冲突审阅、密钥轮换、自动同步、版本历史恢复；左下角同步按钮打开紧贴按钮的浮动状态弹窗，完整同步设置在 设置 → 同步 → GitHub 同步设置；自动与手动同步共用后台单任务，浮窗/设置可随时关闭等待，完成后提示结果。
+- 1.1.63 macOS 钥匙串单容器：`WTermSecureStorage` 将 7 个 `flutter_secure_storage_service` 旧项惰性迁移到单个 `W Term 安全存储` 容器项，后续启动/更新最多一次授权（稳定证书下零弹窗）。
 - 1.1.62 更新与命令可见性：
   - macOS 更新下载 DMG 自动移除 `com.apple.quarantine`（原生 `removexattr` + xattr 回退），避免替换 App 后被 Gatekeeper 拦截；CI 支持 `MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD` 稳定签名证书并校验 SHA-256 指纹（`scripts/macos-signing-fingerprint.txt`），未配置时回退临时自签名。
   - 终端右上角可折叠 **AI / MCP 执行记录** 浮层显示命令来源、命令、状态与输出预览；AI 自动诊断/后台执行与 MCP `run_command`、kill、Docker、tmux 操作统一进入 `BackgroundTerminal` 记录与后台面板，不向 shell 注入字符。

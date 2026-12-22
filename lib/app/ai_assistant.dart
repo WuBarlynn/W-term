@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'secure_store.dart';
 
 enum AiPermission { ask, readOnly, full }
 
@@ -187,7 +188,7 @@ class AiStore {
   static const _profilesKey = 'wterm.ai-profiles.v1';
   final FlutterSecureStorage storage;
   const AiStore({
-    this.storage = const FlutterSecureStorage(
+    this.storage = const WTermSecureStorage(
       mOptions: MacOsOptions(usesDataProtectionKeychain: false),
       iOptions: IOSOptions(
         accessibility: KeychainAccessibility.unlocked_this_device,

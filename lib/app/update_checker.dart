@@ -6,8 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
-const appVersion = '1.1.62';
-const appBuild = '195';
+const appVersion = '1.1.63';
+const appBuild = '196';
 
 class UpdateAsset {
   final String name, url;

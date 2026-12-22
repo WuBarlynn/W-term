@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'secure_store.dart';
 import 'package:path_provider/path_provider.dart';
 
 class CommandHistoryEntry {
@@ -59,7 +60,7 @@ class SecureCommandHistoryCipher implements CommandHistoryCipher {
   SecureCommandHistoryCipher({FlutterSecureStorage? storage})
     : _storage =
           storage ??
-          const FlutterSecureStorage(
+          const WTermSecureStorage(
             // Self-signed macOS builds have no Data Protection Keychain
             // entitlement. The login keychain still protects the random
             // history key without requiring an Apple provisioning profile.

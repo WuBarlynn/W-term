@@ -2,7 +2,7 @@
 
 W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持 macOS、iOS / iPadOS、Windows、Android 与 Ubuntu Linux（x64 / arm64）。界面使用 Flutter，连接、认证、终端流、传输与本地保险库由 Rust 核心处理。
 
-当前版本：**1.1.62 (195)**。
+当前版本：**1.1.63 (196)**。
 
 ## 功能
 
@@ -58,6 +58,7 @@ W Term 是一个基于 Flutter + Rust 的跨平台 SSH / SFTP 工作区，支持
 - 桌面端内置本地 MCP 服务（Streamable HTTP / SSE，仅回环地址 + Bearer 令牌）：外部 AI 可读取当前窗口终端、创建后台 MCP AI 终端、从顶部按钮打开到前台接管（同一会话保持有效），并使用主机、SFTP 读写（写文件等需确认）、命令片段、tmux、端口转发、基础监控与 GitHub 同步管理工具。危险操作不在 W Term 弹窗，而是返回 `requiresConfirmation` 与一次性 `confirmation_token` 给调用方 AI，由其向用户确认后以相同参数重试；设置中可切换无需审批模式。详见 `docs/MCP.md`。
 - AI / MCP 命令可见性：AI 助手与外部 MCP 在终端执行的后台命令记录在对应终端右上角的可折叠 **AI / MCP 执行记录** 浮层（来源、命令、执行状态与输出预览），并同步显示在右侧后台面板；MCP 的 `run_command`、进程、Docker 与 tmux 操作进入同一记录，不向交互式 shell 提示符注入字符。点击浮层可展开，或打开后台终端查看完整输出。
 - macOS 更新修复：应用内下载的更新 DMG 打开前会移除 `com.apple.quarantine` 隔离属性，避免从挂载镜像替换后 Gatekeeper 提示应用无法打开；CI 支持通过 `MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD` 使用稳定签名证书并校验 SHA-256 指纹（默认回退临时自签名）。
+- macOS 钥匙串访问精简：新增 `WTermSecureStorage`，将应用原本分散在约 7 个 `flutter_secure_storage_service` 钥匙串项中的设置合并到单个 `W Term 安全存储` 项；旧钥匙串项在首次读取时惰性迁移并写入单容器，后续启动与更新不再逐个请求授权（签名身份变化时最多一次，同一稳定证书下不再弹窗）；其他平台保持原有存储实现。
 - 首次启动五步引导、收藏连接菜单与数字快捷键、终端路径 Cmd/Ctrl+点击预览（支持引号包裹的含空格路径）。
 - 工作区偏好：紧凑标签栏、收藏连接菜单开关、点击标签定位连接、启动恢复布局、会话与机器信息显示。
 - 分享为图片支持终端窗口、渐变卡片、极简纯色模板，以及行号、水印和自定义标题。

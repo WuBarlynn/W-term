@@ -68,3 +68,10 @@ gh secret set MACOS_SIGNING_CERT_PASSWORD
 ```
 
 - 自签名证书仍需在首次安装时由用户信任或允许打开；稳定证书可避免同一台 Mac 每次更新都重新要求授权，并保持钥匙串 ACL 连续。浏览器手动下载的 DMG 如仍被 Gatekeeper 拦截，可使用应用内更新，或在确认来自本仓库 Release 后执行 `xattr -dr com.apple.quarantine "/Applications/W Term.app"`。
+
+## 钥匙串单容器（1.1.63 起）
+
+- macOS 上 `flutter_secure_storage` 的旧式登录钥匙串 ACL 与代码签名绑定；每个设置项独立存储会在更新后各自请求“W Term 想要访问密钥 `flutter_secure_storage_service`”的授权。
+- `lib/app/secure_store.dart` 的 `WTermSecureStorage` 将所有生产模块的读写合并到单个钥匙串项 `wterm.secure-container.v1`（服务名 `W Term 安全存储`），容器内容为带版本号的 JSON 键值表。
+- 首次读取旧键时惰性迁移到容器（旧项保留但不再访问），不会丢失既有同步/AI/MCP/主机指纹/历史/备份数据；迁移完成后即使签名身份变化也最多一次授权，同一稳定签名证书下不再提示。
+- 如需后续 CI 标签发布保持同一签名身份避免唯一一次容器授权，仍需在 GitHub Secrets 配置 `MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD`（见上一节）。

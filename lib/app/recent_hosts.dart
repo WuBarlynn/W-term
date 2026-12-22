@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'secure_store.dart';
 
 class RecentHostEntry {
   final String hostId;
@@ -18,7 +19,7 @@ class RecentHosts {
     this.limit = 8,
   }) : storage =
            storage ??
-           const FlutterSecureStorage(
+           const WTermSecureStorage(
              mOptions: MacOsOptions(usesDataProtectionKeychain: false),
              iOptions: IOSOptions(
                accessibility: KeychainAccessibility.unlocked_this_device,

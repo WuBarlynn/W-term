@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'secure_store.dart';
 
 import 'ai_assistant.dart' show isHighRiskCommand;
 import 'errors.dart';
@@ -207,7 +208,7 @@ class McpServer extends ChangeNotifier {
   static const _approvalKey = 'wterm.mcp.approval.v1';
 
   McpServer({
-    this.storage = const FlutterSecureStorage(
+    this.storage = const WTermSecureStorage(
       mOptions: MacOsOptions(usesDataProtectionKeychain: false),
       iOptions: IOSOptions(
         accessibility: KeychainAccessibility.unlocked_this_device,

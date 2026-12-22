@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'secure_store.dart';
 
 class HostProfile {
   final String id, name, host, username, group, identityId;
@@ -163,7 +164,7 @@ class KeychainHostStore implements HostStore, FolderStore {
   final FlutterSecureStorage storage;
   static const key = 'wterm.host-profiles.v1';
   KeychainHostStore({
-    this.storage = const FlutterSecureStorage(
+    this.storage = const WTermSecureStorage(
       mOptions: MacOsOptions(usesDataProtectionKeychain: false),
       iOptions: IOSOptions(
         accessibility: KeychainAccessibility.unlocked_this_device,
