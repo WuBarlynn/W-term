@@ -4,7 +4,7 @@
 > 仓库：`WuBarlynn/W-term`（公开 MIT 项目）
 > 当前版本：**1.1.66 (199)**
 > 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.66
-> 默认分支：`main`（1.1.66 发布验证提交在发布后回填）
+> 默认分支：`main`（最近发布验证提交为 `Record v1.1.66 release verification`）
 
 本文档用于冷启动交接。开始修改前，请同时阅读：
 
@@ -23,9 +23,9 @@
 | 项目 | 状态 |
 |---|---|
 | 当前版本 | 1.1.66 (199) |
-| 当前 Release | v1.1.66，发布流程进行中（附件与校验结果发布后回填） |
-| 主分支最终 CI | 发布后回填 |
-| 标签工作流 | 发布后回填 |
+| 当前 Release | [v1.1.66](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.66) 已发布，9 个附件，SHA256 复核通过 |
+| 主分支最终 CI | [51361120749](https://github.com/WuBarlynn/W-term/actions/runs/51361120749) 全绿（`a1a64f7`） |
+| 标签工作流 | [51368202913](https://github.com/WuBarlynn/W-term/actions/runs/51368202913)：windows/android/linux 成功；validate 与 apple-release 排队因 macOS runner 容量取消，IPA 本机构建后本地组装发布 |
 | Flutter 测试 | 全量 **524 项通过**，`flutter analyze` 无问题 |
 | Rust 核心 | 修复同步祖先核对；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh` 通过，**133 passed / 20 ignored** |
 | 版本常量 | `pubspec.yaml` `1.1.66+199`，`lib/app/update_checker.dart` `appVersion='1.1.66'` / `appBuild='199'`，README/STATUS/审计/路线图同步 |

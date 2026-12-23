@@ -12,7 +12,7 @@
 - 同步核对：`GitHub::contains` 由逐个父提交（最多 64 次）改为一次 `/compare/{base}...{head}` 请求判定祖先关系（`ahead/identical` 为祖先，`behind/diverged` 为分叉，404 为不存在），修复长历史仓库一直提示“提交历史超过核对上限，无法同步数据”；新增 80 个远端提交的回归用例。
 - 测试质量（T1）：`HostsPage` 增加可注入时钟，新增单击、超时后再次点击、阈值内双击与切换主机四类断言；新增 874×402 键盘 230、667×375 键盘 220、402 宽分屏、面板归属、聚焦覆盖面板、深链接新建、代理重试与容器类型用例。
 - 验证：Flutter 全量 **524 项**测试与 `flutter analyze` 通过；Rust **133 passed / 20 ignored**，`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 通过。
-- 发布：待补（标签发布后回填主分支/标签 CI、附件与 SHA256 复核结果）。
+- 发布：[v1.1.66](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.66) 完成。主分支 CI [51361120749](https://github.com/WuBarlynn/W-term/actions/runs/51361120749) 全绿（`a1a64f7`）；标签工作流 [51368202913](https://github.com/WuBarlynn/W-term/actions/runs/51368202913) 的 windows、android、linux x64/arm64 成功，validate 与 apple-release 在排队阶段因 macOS runner 容量被取消（未执行步骤），publish 跳过。iOS 未签名 IPA 在本机用同一 `scripts/package-ios-unsigned.sh` 从 `a1a64f7` 构建（1.1.66 / 199 / arm64），与本次 run 的 Windows/Android/Linux 产物及本机稳定证书签名的 macOS arm64/Intel DMG 一起通过 `scripts/verify-release-artifacts.sh 1.1.66 199` 后创建并公开 Release。重新下载 9 个附件后 `shasum -a 256 -c SHA256SUMS.txt` 全部 OK；IPA 为 1.1.66 (199) arm64；APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`；Linux x64/arm64 均含 `wterm.desktop` 与版本串；两个 macOS DMG 内 App 版本 1.1.66 (199)、架构正确，通过 `codesign --verify --deep --strict` 且 designated requirement leaf 为 `df8e0619fa950313da156675f69c72e0f54f76a9`。
 
 ## 1.1.65 手机第二行尺寸、分隔与循环回归（2026-12-23）
 
