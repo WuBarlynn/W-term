@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app/host_store.dart';
@@ -18,6 +20,10 @@ class HostEditor extends StatefulWidget {
   final ConnectionProxyStore? proxies;
   final List<ProxyProfile> proxyProfiles;
   final String proxyBinding;
+
+  /// A link-prefilled form starts as a new record even though it carries a
+  /// generated id; only saved records get the edit baseline.
+  final bool startsAsNew;
   const HostEditor({
     super.key,
     this.profile,
@@ -28,6 +34,7 @@ class HostEditor extends StatefulWidget {
     this.proxies,
     this.proxyProfiles = const [],
     this.proxyBinding = '',
+    this.startsAsNew = false,
   });
   @override
   State<HostEditor> createState() => _HostEditorState();
@@ -48,6 +55,10 @@ class _HostEditorState extends State<HostEditor> {
   /// Set after the host record was written once, so retrying a failed proxy
   /// binding updates that record instead of creating a second host.
   HostProfile? _savedHost;
+
+  /// Host and identity are already committed; only the proxy binding failed.
+  /// The form freezes so edits cannot be silently dropped.
+  bool _pendingProxyOnly = false;
   late String proxyBinding = widget.proxyBinding;
   bool staleProxy = false;
   late String icon = widget.profile?.icon ?? '';
@@ -59,6 +70,11 @@ class _HostEditorState extends State<HostEditor> {
   late String identityId = widget.profile?.identityId ?? '';
   bool busy = false, loading = false;
   String? error;
+
+  /// While only the proxy binding is pending, the committed host fields are
+  /// frozen so the form cannot accept edits it will not save.
+  bool get _frozen => busy || _pendingProxyOnly;
+
   @override
   void initState() {
     super.initState();
@@ -180,14 +196,69 @@ class _HostEditorState extends State<HostEditor> {
     }
   }
 
+  /// Retry only the proxy binding after the host and identity were committed.
+  Future<void> _retryProxyOnly() async {
+    final saved = _savedHost;
+    if (saved == null || widget.proxies == null) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await widget.proxies!.setHostProxyBinding(saved.id, proxyBinding);
+      if (mounted) Navigator.pop(context, saved);
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => error =
+              '主机与身份已保存，代理仍未生效：${userFacingError(e)}。'
+              '可修改代理后再次重试。',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// Closing after the host was written must not look like a cancelled save.
+  Future<void> _close() async {
+    if (!_pendingProxyOnly) {
+      Navigator.pop(context);
+      return;
+    }
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('主机已保存'),
+        content: const Text('主机与身份已保存，代理尚未生效。关闭后可在主机设置中重新选择代理。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('留在此处'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && mounted) Navigator.pop(context);
+  }
+
   Future<void> submit() async {
-    if (busy || loading || !form.currentState!.validate()) return;
+    if (busy || loading) return;
+    if (_pendingProxyOnly) {
+      await _retryProxyOnly();
+      return;
+    }
+    if (!form.currentState!.validate()) return;
     if (mode == 'saved' && !identities.any((i) => i.id == identityId)) {
       setState(() => error = '请选择有效身份');
       return;
     }
     final chosen = identities.where((i) => i.id == identityId).firstOrNull;
-    final base = _savedHost ?? widget.profile;
+    final base = _savedHost ?? (widget.startsAsNew ? null : widget.profile);
     late final HostProfile profile;
     try {
       profile = HostProfile(
@@ -240,11 +311,13 @@ class _HostEditorState extends State<HostEditor> {
           await widget.proxies!.setHostProxyBinding(saved.id, proxyBinding);
         } catch (e) {
           if (mounted) {
-            setState(
-              () => error =
-                  '主机已保存，但代理设置失败：${userFacingError(e)}。'
-                  '可直接重试，不会重复创建主机。',
-            );
+            setState(() {
+              _pendingProxyOnly = true;
+              password.clear();
+              error =
+                  '主机与身份已保存，但代理设置失败：${userFacingError(e)}。'
+                  '表单已冻结，点击“重试代理绑定”只重试代理，不会重复保存主机或身份。';
+            });
           }
           return;
         }
@@ -288,9 +361,14 @@ class _HostEditorState extends State<HostEditor> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !busy,
+    canPop: !busy && !_pendingProxyOnly,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop && !busy) unawaited(_close());
+    },
     child: AlertDialog(
-      title: Text(widget.profile == null ? '添加主机' : '编辑主机'),
+      title: Text(
+        widget.profile == null || widget.startsAsNew ? '添加主机' : '编辑主机',
+      ),
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
@@ -304,7 +382,7 @@ class _HostEditorState extends State<HostEditor> {
                     padding: const EdgeInsets.only(bottom: 14),
                     child: TextFormField(
                       controller: fields[i],
-                      enabled: !busy && !(i == 3 && mode == 'saved'),
+                      enabled: !_frozen && !(i == 3 && mode == 'saved'),
                       autocorrect: false,
                       keyboardType: i == 2
                           ? TextInputType.number
@@ -363,7 +441,7 @@ class _HostEditorState extends State<HostEditor> {
                 const Divider(height: 24),
                 InkWell(
                   borderRadius: BorderRadius.circular(8),
-                  onTap: busy ? null : pickIcon,
+                  onTap: _frozen ? null : pickIcon,
                   child: InputDecorator(
                     decoration: const InputDecoration(
                       labelText: '连接图标',
@@ -386,7 +464,7 @@ class _HostEditorState extends State<HostEditor> {
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: startup,
-                  enabled: !busy,
+                  enabled: !_frozen,
                   autocorrect: false,
                   decoration: const InputDecoration(
                     labelText: '启动命令（可选）',
@@ -404,7 +482,7 @@ class _HostEditorState extends State<HostEditor> {
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: environment,
-                  enabled: !busy,
+                  enabled: !_frozen,
                   autocorrect: false,
                   maxLines: 3,
                   decoration: const InputDecoration(
@@ -443,13 +521,13 @@ class _HostEditorState extends State<HostEditor> {
                         child: Text('使用保存的身份 / 私钥'),
                       ),
                     ],
-                    onChanged: busy ? null : (v) => setState(() => mode = v!),
+                    onChanged: _frozen ? null : (v) => setState(() => mode = v!),
                   ),
                   const SizedBox(height: 12),
                   if (mode == 'password')
                     TextFormField(
                       controller: password,
-                      enabled: !busy,
+                      enabled: !_frozen,
                       obscureText: true,
                       autocorrect: false,
                       enableSuggestions: false,
@@ -477,7 +555,7 @@ class _HostEditorState extends State<HostEditor> {
                             ),
                           )
                           .toList(),
-                      onChanged: busy
+                      onChanged: _frozen
                           ? null
                           : (v) => setState(() {
                               identityId = v!;
@@ -487,7 +565,7 @@ class _HostEditorState extends State<HostEditor> {
                             }),
                     ),
                   TextButton.icon(
-                    onPressed: busy ? null : addIdentity,
+                    onPressed: _frozen ? null : addIdentity,
                     icon: const Icon(Icons.key_outlined),
                     label: const Text('添加身份 / 私钥'),
                   ),
@@ -585,7 +663,7 @@ class _HostEditorState extends State<HostEditor> {
                               IconButton(
                                 tooltip: '上移',
                                 icon: const Icon(Icons.arrow_upward, size: 18),
-                                onPressed: busy || i == 0
+                                onPressed: _frozen || i == 0
                                     ? null
                                     : () => setState(() {
                                         final id = jumpHostIds.removeAt(i);
@@ -598,7 +676,7 @@ class _HostEditorState extends State<HostEditor> {
                                   Icons.arrow_downward,
                                   size: 18,
                                 ),
-                                onPressed: busy || i == jumpHostIds.length - 1
+                                onPressed: _frozen || i == jumpHostIds.length - 1
                                     ? null
                                     : () => setState(() {
                                         final id = jumpHostIds.removeAt(i);
@@ -608,7 +686,7 @@ class _HostEditorState extends State<HostEditor> {
                               IconButton(
                                 tooltip: '移除跳板',
                                 icon: const Icon(Icons.close, size: 18),
-                                onPressed: busy
+                                onPressed: _frozen
                                     ? null
                                     : () => setState(
                                         () => jumpHostIds.removeAt(i),
@@ -622,7 +700,7 @@ class _HostEditorState extends State<HostEditor> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
-                      onPressed: busy || jumpHostIds.length >= 4
+                      onPressed: _frozen || jumpHostIds.length >= 4
                           ? null
                           : addJumpHost,
                       icon: const Icon(Icons.add, size: 18),
@@ -645,12 +723,12 @@ class _HostEditorState extends State<HostEditor> {
       ),
       actions: [
         TextButton(
-          onPressed: busy ? null : () => Navigator.pop(context),
+          onPressed: busy ? null : _close,
           child: const Text('取消'),
         ),
         FilledButton(
           onPressed: busy || loading ? null : submit,
-          child: const Text('保存'),
+          child: Text(_pendingProxyOnly ? '重试代理绑定' : '保存'),
         ),
       ],
     ),

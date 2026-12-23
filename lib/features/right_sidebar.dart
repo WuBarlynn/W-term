@@ -61,6 +61,7 @@ class RightSidebar extends StatelessWidget {
   final List<RightSidebarItem> items;
   final ValueChanged<RightSidebarPanel> onSelected;
   final VoidCallback onHide;
+  final VoidCallback? onExitFocus;
 
   const RightSidebar({
     super.key,
@@ -68,6 +69,7 @@ class RightSidebar extends StatelessWidget {
     required this.items,
     required this.onSelected,
     required this.onHide,
+    this.onExitFocus,
   });
 
   @override
@@ -113,6 +115,23 @@ class RightSidebar extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (onExitFocus != null)
+                  IconButton(
+                    key: const ValueKey('side-panel-exit-focus-button'),
+                    tooltip: '退出聚焦模式',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    onPressed: onExitFocus,
+                    icon: const Icon(
+                      Icons.fullscreen_exit,
+                      size: 18,
+                      color: Color(0xffffc66d),
+                    ),
+                  ),
                 IconButton(
                   key: const ValueKey('side-panel-hide-button'),
                   tooltip: '隐藏侧边栏',

@@ -76,7 +76,7 @@ class WTermSecureStorage extends FlutterSecureStorage {
     final cached = _snapshot;
     if (cached != null) return cached;
     final raw = await _containerRead(containerKey);
-    if (raw == null || raw.isEmpty) {
+    if (raw == null) {
       final absent = _ContainerSnapshot(
         <String, String?>{},
         _ContainerHealth.absent,
@@ -89,13 +89,24 @@ class WTermSecureStorage extends FlutterSecureStorage {
       final decoded = jsonDecode(raw);
       if (decoded is Map && decoded['v'] == 1 && decoded['items'] is Map) {
         final items = <String, String?>{};
+        var invalid = false;
         for (final entry in (decoded['items'] as Map).entries) {
           final key = entry.key;
-          if (key is! String) continue;
           final value = entry.value;
-          items[key] = value is String ? value : null;
+          if (key is! String || (value != null && value is! String)) {
+            invalid = true;
+            break;
+          }
+          // Only a JSON null is a delete tombstone; every other type is a
+          // damaged container rather than something to reinterpret as null.
+          items[key] = value as String?;
         }
-        parsed = _ContainerSnapshot(items, _ContainerHealth.valid);
+        parsed = invalid
+            ? const _ContainerSnapshot(
+                <String, String?>{},
+                _ContainerHealth.corrupt,
+              )
+            : _ContainerSnapshot(items, _ContainerHealth.valid);
       } else {
         parsed = const _ContainerSnapshot(
           <String, String?>{},

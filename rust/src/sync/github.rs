@@ -13,7 +13,6 @@ const KEY_FILE: &str = "wterm-key.json";
 const PACKET_LIMIT: usize = 24 * 1024 * 1024;
 const KEY_LIMIT: usize = 16 * 1024;
 const META_LIMIT: usize = 1024 * 1024;
-const WALK_LIMIT: usize = 64;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,6 +170,7 @@ impl GitHub {
             ("GET", p) if p.starts_with("/git/trees/") => "读取文件目录",
             ("GET", p) if p.starts_with("/git/blobs/") => "读取同步文件",
             ("GET", p) if p.starts_with("/commits") => "读取同步历史",
+            ("GET", p) if p.starts_with("/compare/") => "核对提交历史",
             ("POST", "/git/blobs") => "上传加密文件",
             ("POST", "/git/trees") => "创建文件目录",
             ("POST", "/git/commits") => "创建同步提交",
@@ -296,20 +296,37 @@ impl GitHub {
         })
     }
     async fn contains(&self, head: &str, wanted: &str) -> Result<bool> {
-        let mut cursor = head.to_string();
-        let mut seen = BTreeSet::new();
-        for _ in 0..WALK_LIMIT {
-            if cursor == wanted {
-                return Ok(true);
-            }
-            ensure!(seen.insert(cursor.clone()), "GitHub 提交历史存在循环");
-            let c = self.commit(&cursor).await?;
-            match c.parents.first() {
-                Some(parent) => cursor = parent.clone(),
-                None => return Ok(false),
-            }
+        if head == wanted {
+            return Ok(true);
         }
-        anyhow::bail!("提交历史超过核对上限，已保留待处理状态")
+        // One compare request answers ancestry for arbitrarily long histories;
+        // walking parents one request per commit hit the old 64-commit ceiling.
+        let r = match self
+            .request(
+                Method::GET,
+                &format!("/compare/{wanted}...{head}"),
+                None,
+                200,
+                META_LIMIT,
+            )
+            .await
+        {
+            Ok(r) => r,
+            Err(error) => {
+                if error
+                    .downcast_ref::<HttpFailure>()
+                    .is_some_and(|e| e.status == 404)
+                {
+                    return Ok(false);
+                }
+                return Err(error);
+            }
+        };
+        match r["status"].as_str().context("GitHub 比较结果无效")? {
+            "ahead" | "identical" => Ok(true),
+            "behind" | "diverged" => Ok(false),
+            _ => anyhow::bail!("GitHub 比较结果未知"),
+        }
     }
     async fn blob(&self, id: &str, limit: usize) -> Result<Vec<u8>> {
         let r = self

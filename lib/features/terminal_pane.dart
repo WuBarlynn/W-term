@@ -65,13 +65,17 @@ class TerminalPane extends StatefulWidget {
   final VoidCallback? onToggleFiles;
   final VoidCallback? onOpenForwarding;
   final VoidCallback? onOpenAi;
+  final VoidCallback? onHideAi;
   final VoidCallback? onOpenMonitor;
+  final VoidCallback? onHideMonitor;
   final VoidCallback? onOpenBackground;
   final VoidCallback? onOpenTmux;
+  final VoidCallback? onHideTmux;
   final VoidCallback? onShowAi;
   final VoidCallback? onShowMonitor;
   final VoidCallback? onShowTmux;
   final VoidCallback? onOpenPanel;
+  final VoidCallback? onHideFiles;
   final bool filesOpen;
   final bool aiOpen;
   final bool monitorOpen;
@@ -106,13 +110,17 @@ class TerminalPane extends StatefulWidget {
     this.onToggleFiles,
     this.onOpenForwarding,
     this.onOpenAi,
+    this.onHideAi,
     this.onOpenMonitor,
+    this.onHideMonitor,
     this.onOpenBackground,
     this.onOpenTmux,
+    this.onHideTmux,
     this.onShowAi,
     this.onShowMonitor,
     this.onShowTmux,
     this.onOpenPanel,
+    this.onHideFiles,
     this.filesOpen = false,
     this.aiOpen = false,
     this.monitorOpen = false,
@@ -2252,6 +2260,10 @@ class _TerminalPaneState extends State<TerminalPane> {
       await _showConnectionInfoDialog();
     } else if (value == 'files-toggle') {
       widget.onToggleFiles?.call();
+    } else if (value == 'panel-toggle') {
+      widget.onOpenPanel?.call();
+    } else if (value == 'focus-exit') {
+      widget.onExitFocus?.call();
     } else if (value == 'forwarding') {
       widget.onOpenForwarding?.call();
     } else if (value == 'snippets') {
@@ -2450,9 +2462,13 @@ class _TerminalPaneState extends State<TerminalPane> {
   Widget _toolbar() => LayoutBuilder(
     builder: (context, constraints) {
       final compact = widget.phone || constraints.maxWidth < 520;
+      // A split pane can be much narrower than the window. Keep the essential
+      // actions and fold the rest into the pane menu instead of overflowing.
+      final dense = constraints.maxWidth < 340;
       // Landscape phones keep the shortcut keys on the second row instead of a
-      // fourth bar at the bottom of the terminal.
-      final inlineKeys = widget.landscapePhone;
+      // fourth bar at the bottom of the terminal, but only when that row has
+      // room for them.
+      final inlineKeys = widget.landscapePhone && constraints.maxWidth >= 520;
       final broadcasting = widget.broadcastScope != BroadcastScope.off;
       final showMetrics =
           !broadcasting &&
@@ -2548,24 +2564,17 @@ class _TerminalPaneState extends State<TerminalPane> {
                       color: Colors.white.withValues(alpha: .08),
                     ),
                   if (widget.onToggleFiles != null)
-                    IconButton(
-                      tooltip: widget.filesOpen ? '收起文件面板' : '打开文件面板',
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 36,
-                        height: 30,
-                      ),
-                      onPressed: widget.onToggleFiles,
-                      icon: Icon(
-                        widget.filesOpen
-                            ? Icons.folder_open
-                            : Icons.folder_outlined,
-                        color: widget.filesOpen
-                            ? const Color(0xff8ecdf5)
-                            : const Color(0xffa5adba),
-                        size: 18,
-                      ),
+                    _PanelActionButton(
+                      open: widget.filesOpen,
+                      onShow: widget.onOpenFiles ?? widget.onToggleFiles,
+                      onHide: widget.onHideFiles ?? widget.onToggleFiles,
+                      showTooltip: '打开文件面板',
+                      hideTooltip: '收起文件面板',
+                      showIcon: Icons.folder_outlined,
+                      hideIcon: Icons.folder_open,
+                      iconSize: 18,
+                      width: 36,
+                      height: 30,
                     ),
                 ],
               ),
@@ -2573,53 +2582,47 @@ class _TerminalPaneState extends State<TerminalPane> {
           if (!widget.phone &&
               constraints.maxWidth >= 700 &&
               widget.onOpenAi != null)
-            IconButton(
-              tooltip: widget.aiOpen ? '关闭 AI 助手' : 'AI 助手',
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 34, height: 30),
-              onPressed: widget.onOpenAi,
-              icon: Icon(
-                Icons.auto_awesome,
-                color: widget.aiOpen
-                    ? const Color(0xff8ecdf5)
-                    : const Color(0xffa5adba),
-                size: 17,
-              ),
+            _PanelActionButton(
+              open: widget.aiOpen,
+              onShow: widget.onShowAi ?? widget.onOpenAi,
+              onHide: widget.onHideAi ?? widget.onOpenAi,
+              showTooltip: 'AI 助手',
+              hideTooltip: '关闭 AI 助手',
+              showIcon: Icons.auto_awesome,
+              hideIcon: Icons.auto_awesome,
+              iconSize: 17,
+              width: 34,
+              height: 30,
             ),
           if (!widget.phone &&
               constraints.maxWidth >= 700 &&
               widget.onOpenMonitor != null)
-            IconButton(
-              tooltip: widget.monitorOpen ? '关闭系统监控' : '系统监控',
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 34, height: 30),
-              onPressed: widget.onOpenMonitor,
-              icon: Icon(
-                Icons.monitor_heart_outlined,
-                color: widget.monitorOpen
-                    ? const Color(0xff8ecdf5)
-                    : const Color(0xffa5adba),
-                size: 17,
-              ),
+            _PanelActionButton(
+              open: widget.monitorOpen,
+              onShow: widget.onShowMonitor ?? widget.onOpenMonitor,
+              onHide: widget.onHideMonitor ?? widget.onOpenMonitor,
+              showTooltip: '系统监控',
+              hideTooltip: '关闭系统监控',
+              showIcon: Icons.monitor_heart_outlined,
+              hideIcon: Icons.monitor_heart_outlined,
+              iconSize: 17,
+              width: 34,
+              height: 30,
             ),
           if (!widget.phone &&
               constraints.maxWidth >= 700 &&
               widget.onOpenTmux != null)
-            IconButton(
-              tooltip: widget.tmuxOpen ? '关闭 tmux 面板' : 'tmux 会话',
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 34, height: 30),
-              onPressed: widget.onOpenTmux,
-              icon: Icon(
-                Icons.view_agenda_outlined,
-                color: widget.tmuxOpen
-                    ? const Color(0xff8ecdf5)
-                    : const Color(0xffa5adba),
-                size: 17,
-              ),
+            _PanelActionButton(
+              open: widget.tmuxOpen,
+              onShow: widget.onShowTmux ?? widget.onOpenTmux,
+              onHide: widget.onHideTmux ?? widget.onOpenTmux,
+              showTooltip: 'tmux 会话',
+              hideTooltip: '关闭 tmux 面板',
+              showIcon: Icons.view_agenda_outlined,
+              hideIcon: Icons.view_agenda_outlined,
+              iconSize: 17,
+              width: 34,
+              height: 30,
             ),
           if (widget.onSplitBack != null)
             IconButton(
@@ -2636,22 +2639,20 @@ class _TerminalPaneState extends State<TerminalPane> {
             ),
           // Phone second row: the file panel and the right sidebar live here
           // instead of floating over the terminal grid.
-          if (widget.phone && widget.onToggleFiles != null)
-            IconButton(
-              tooltip: widget.filesOpen ? '收起文件面板' : '打开文件面板',
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 38, height: 36),
-              onPressed: widget.onToggleFiles,
-              icon: Icon(
-                widget.filesOpen ? Icons.folder_open : Icons.folder_outlined,
-                color: widget.filesOpen
-                    ? const Color(0xff8ecdf5)
-                    : const Color(0xffa5adba),
-                size: 18,
-              ),
+          if (widget.phone && !dense && widget.onToggleFiles != null)
+            _PanelActionButton(
+              open: widget.filesOpen,
+              onShow: widget.onOpenFiles ?? widget.onToggleFiles,
+              onHide: widget.onHideFiles ?? widget.onToggleFiles,
+              showTooltip: '打开文件面板',
+              hideTooltip: '收起文件面板',
+              showIcon: Icons.folder_outlined,
+              hideIcon: Icons.folder_open,
+              iconSize: 18,
+              width: 38,
+              height: 36,
             ),
-          if (widget.phone && widget.onOpenPanel != null)
+          if (widget.phone && !dense && widget.onOpenPanel != null)
             IconButton(
               tooltip: widget.panelOpen ? '关闭侧边栏' : '侧边栏',
               visualDensity: VisualDensity.compact,
@@ -2668,13 +2669,13 @@ class _TerminalPaneState extends State<TerminalPane> {
                 size: 18,
               ),
             ),
-          if (widget.phone)
+          if (widget.phone && constraints.maxWidth >= 220)
             TerminalCommandOverlay(
               connectionId: widget.session.connectionId,
               onOpenBackground: widget.onOpenBackground,
               inline: true,
             ),
-          if (widget.focusMode && widget.onExitFocus != null)
+          if (widget.focusMode && widget.onExitFocus != null && !dense)
             IconButton(
               key: const ValueKey('focus-exit-toolbar-button'),
               tooltip: '退出聚焦模式',
@@ -2830,6 +2831,16 @@ class _TerminalPaneState extends State<TerminalPane> {
                   PopupMenuItem(
                     value: 'files-toggle',
                     child: Text(widget.filesOpen ? '收起文件面板' : '打开文件面板'),
+                  ),
+                if (widget.onOpenPanel != null)
+                  PopupMenuItem(
+                    value: 'panel-toggle',
+                    child: Text(widget.panelOpen ? '关闭侧边栏' : '侧边栏'),
+                  ),
+                if (widget.focusMode && widget.onExitFocus != null)
+                  const PopupMenuItem(
+                    value: 'focus-exit',
+                    child: Text('退出聚焦模式'),
                   ),
                 if (widget.onOpenForwarding != null)
                   const PopupMenuItem(value: 'forwarding', child: Text('端口转发')),
@@ -2992,41 +3003,110 @@ class _TerminalPaneState extends State<TerminalPane> {
     ),
   );
 
+  static const _phoneToolbarHeight = 44.0;
+
+  /// Decides which auxiliary bars fit under the terminal. The terminal itself
+  /// keeps at least one complete cell row; lower-priority bars are dropped
+  /// only for the current frame, so closing the keyboard restores them without
+  /// writing any user setting.
+  ({
+    bool completions,
+    bool pinned,
+    bool compose,
+    bool compactCompose,
+    bool shortcutBar,
+  })
+  _chromePlan(double width, double height) {
+    final composeWanted = pluginSettings.showComposeBar && !ended;
+    final completionsWanted = widget.active && !ended && _completions.isNotEmpty;
+    final pinnedWanted = pinnedCommands
+        .forHost(widget.session.hostId, tags: widget.hostTags)
+        .isNotEmpty;
+    final shortcutWanted =
+        !widget.landscapePhone &&
+        (widget.phone ? width < 520 : MediaQuery.sizeOf(context).width < 900);
+    if (!widget.phone) {
+      return (
+        completions: completionsWanted,
+        pinned: pinnedWanted,
+        compose: composeWanted,
+        compactCompose: false,
+        shortcutBar: shortcutWanted,
+      );
+    }
+    final cell = math.max(
+      1.0,
+      (terminalAppearance.fontSize * terminalAppearance.lineHeight)
+          .ceilToDouble(),
+    );
+    final insets =
+        _terminalInset * 2 + terminalAppearance.bottomPadding.toDouble();
+    final hardFloor = insets + cell;
+    final comfortable = insets + cell * 4;
+    var compactCompose = height < 420;
+    var showCompletions = completionsWanted;
+    var showPinned = pinnedWanted;
+    var showCompose = composeWanted;
+    var showKeys = shortcutWanted;
+    double aux() =>
+        (showCompose ? (compactCompose ? 42 : 60) : 0) +
+        (showPinned ? 40 : 0) +
+        (showCompletions ? 38 : 0) +
+        (showKeys ? 46 : 0);
+    bool fits(double need) =>
+        height - (_phoneToolbarHeight + 2) - aux() >= need;
+    if (!fits(comfortable)) {
+      compactCompose = true;
+      showPinned = false;
+    }
+    if (!fits(hardFloor)) showCompletions = false;
+    if (!fits(hardFloor)) showKeys = false;
+    if (!fits(hardFloor)) showCompose = false;
+    return (
+      completions: showCompletions,
+      pinned: showPinned,
+      compose: showCompose,
+      compactCompose: compactCompose,
+      shortcutBar: showKeys,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: (_) => widget.onActivate(),
-    child: Container(
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(
-            color: widget.active
-                ? Theme.of(context).colorScheme.primary
-                : Colors.transparent,
-            width: 2,
-          ),
-        ),
-      ),
-      child: Column(
-        children: [
-          Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: 8,
-              vertical: widget.phone ? 6 : 0,
-            ),
-            decoration: BoxDecoration(
-              color: widget.broadcastScope == BroadcastScope.off
-                  ? const Color(0xff161c24)
-                  : const Color(0xff2a2115),
-              border: Border(
-                bottom: BorderSide(
-                  color: terminalAppearance.activeTheme.foreground.withValues(
-                    alpha: .10,
-                  ),
-                ),
+    child: LayoutBuilder(
+      builder: (context, pane) {
+        final plan = _chromePlan(pane.maxWidth, pane.maxHeight);
+        return Container(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(
+                color: widget.active
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.transparent,
+                width: 2,
               ),
             ),
-            child: _toolbar(),
           ),
+          child: Column(
+            children: [
+              Container(
+                key: const ValueKey('terminal-pane-toolbar'),
+                height: widget.phone ? _phoneToolbarHeight : null,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  color: widget.broadcastScope == BroadcastScope.off
+                      ? const Color(0xff161c24)
+                      : const Color(0xff2a2115),
+                  border: Border(
+                    bottom: BorderSide(
+                      color: terminalAppearance.activeTheme.foreground
+                          .withValues(alpha: .10),
+                    ),
+                  ),
+                ),
+                child: _toolbar(),
+              ),
           Expanded(
             child: ListenableBuilder(
               listenable: pinnedCommands,
@@ -3445,7 +3525,7 @@ class _TerminalPaneState extends State<TerminalPane> {
               },
             ),
           ),
-          if (widget.active && !ended && _completions.isNotEmpty)
+          if (plan.completions)
             Container(
               height: 38,
               color: const Color(0xff141a21),
@@ -3488,7 +3568,9 @@ class _TerminalPaneState extends State<TerminalPane> {
               );
               final dock =
                   MediaQuery.sizeOf(context).width >= 1200 && pins.isNotEmpty;
-              if (pins.isEmpty || dock) return const SizedBox.shrink();
+              if (pins.isEmpty || dock || !plan.pinned) {
+                return const SizedBox.shrink();
+              }
               return Container(
                 height: 40,
                 color: const Color(0xff161c24),
@@ -3524,10 +3606,15 @@ class _TerminalPaneState extends State<TerminalPane> {
               );
             },
           ),
-          if (pluginSettings.showComposeBar && !ended)
+          if (plan.compose)
             Container(
               key: const ValueKey('terminal-compose-bar'),
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+              padding: EdgeInsets.fromLTRB(
+                8,
+                plan.compactCompose ? 4 : 6,
+                8,
+                plan.compactCompose ? 4 : 6,
+              ),
               color: Theme.of(context).colorScheme.surfaceContainerHighest,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -3536,32 +3623,48 @@ class _TerminalPaneState extends State<TerminalPane> {
                     child: TextField(
                       controller: compose,
                       minLines: 1,
-                      maxLines: 3,
+                      maxLines: plan.compactCompose ? 1 : 3,
                       style: const TextStyle(fontSize: 13),
-                      decoration: const InputDecoration(
-                        isDense: true,
+                      decoration: InputDecoration(
+                        isDense: !plan.compactCompose,
+                        isCollapsed: plan.compactCompose,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
                         hintText: '撰写命令，发送到当前输入目标',
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
                       ),
                     ),
                   ),
                   const SizedBox(width: 6),
                   IconButton(
                     tooltip: '发送撰写内容',
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
                     onPressed: _sendCompose,
                     icon: const Icon(Icons.send, size: 18),
                   ),
                 ],
               ),
             ),
-          if (!widget.landscapePhone && MediaQuery.sizeOf(context).width < 900)
+          if (plan.shortcutBar)
             Container(
               color: const Color(0xff161c24),
               height: 46,
               child: _shortcutStrip(),
             ),
-        ],
-      ),
+            ],
+          ),
+        );
+      },
     ),
   );
 
@@ -3602,6 +3705,69 @@ class _TerminalPaneState extends State<TerminalPane> {
         ),
     ],
   );
+}
+
+/// Toolbar toggle whose action is fixed when the press starts. Activating a
+/// split pane on pointer-down can rebuild the toolbar before the tap finishes;
+/// without this snapshot "open this pane's panel" would turn into "close it".
+class _PanelActionButton extends StatefulWidget {
+  final bool open;
+  final VoidCallback? onShow;
+  final VoidCallback? onHide;
+  final String showTooltip, hideTooltip;
+  final IconData showIcon, hideIcon;
+  final double iconSize, width, height;
+  const _PanelActionButton({
+    required this.open,
+    required this.onShow,
+    required this.onHide,
+    required this.showTooltip,
+    required this.hideTooltip,
+    required this.showIcon,
+    required this.hideIcon,
+    required this.iconSize,
+    required this.width,
+    required this.height,
+  });
+
+  @override
+  State<_PanelActionButton> createState() => _PanelActionButtonState();
+}
+
+class _PanelActionButtonState extends State<_PanelActionButton> {
+  bool? _openAtPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final open = widget.open;
+    return Listener(
+      onPointerDown: (_) => _openAtPress = open,
+      onPointerCancel: (_) => _openAtPress = null,
+      child: IconButton(
+        tooltip: open ? widget.hideTooltip : widget.showTooltip,
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: BoxConstraints.tightFor(
+          width: widget.width,
+          height: widget.height,
+        ),
+        onPressed: () {
+          final wasOpen = _openAtPress ?? open;
+          _openAtPress = null;
+          if (wasOpen) {
+            widget.onHide?.call();
+          } else {
+            widget.onShow?.call();
+          }
+        },
+        icon: Icon(
+          open ? widget.hideIcon : widget.showIcon,
+          color: open ? const Color(0xff8ecdf5) : const Color(0xffa5adba),
+          size: widget.iconSize,
+        ),
+      ),
+    );
+  }
 }
 
 class _LatencyBadge extends StatefulWidget {

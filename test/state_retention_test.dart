@@ -64,13 +64,16 @@ Future<void> pumpWorkspace(
   WidgetTester tester, {
   required Size size,
   bool addSession = true,
+  FakeViewPadding? viewPadding,
+  FakeViewPadding? padding,
+  FakeViewPadding? viewInsets,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
-  addTearDown(() {
-    tester.view.resetPhysicalSize();
-    tester.view.resetDevicePixelRatio();
-  });
+  if (viewPadding != null) tester.view.viewPadding = viewPadding;
+  if (padding != null) tester.view.padding = padding;
+  if (viewInsets != null) tester.view.viewInsets = viewInsets;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(WTermApp(home: Workspace(hostStore: _EmptyStore())));
   await tester.pumpAndSettle();
   if (addSession) {
@@ -274,6 +277,163 @@ void main() {
       );
       expect(tester.widget<TextField>(composeField).controller!.text, 'draft');
       expect(find.byType(TerminalView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await disposeTree(tester);
+    });
+  });
+
+  testWidgets('landscape keyboard keeps a full terminal row with compose bar', (
+    tester,
+  ) async {
+    final previousCompose = pluginSettings.showComposeBar;
+    pluginSettings.showComposeBar = true;
+    addTearDown(() => pluginSettings.showComposeBar = previousCompose);
+
+    await withPlatform(TargetPlatform.iOS, () async {
+      await pumpWorkspace(
+        tester,
+        size: const Size(874, 402),
+        viewPadding: const FakeViewPadding(left: 62, right: 62, bottom: 21),
+        padding: const FakeViewPadding(left: 62, right: 62),
+        viewInsets: const FakeViewPadding(bottom: 230),
+      );
+      expect(
+        find.byKey(const ValueKey('terminal-compose-bar')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSize(find.byKey(const ValueKey('session-bar'))).height,
+        38,
+      );
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('terminal-pane-toolbar')))
+            .height,
+        44,
+      );
+      expect(tester.takeException(), isNull);
+      final view = find.byType(TerminalView);
+      final state = tester.state<TerminalViewState>(view);
+      final rect = tester.getRect(view);
+      final cell = state.renderTerminal.cellSize;
+      final usable = rect.height - (state.widget.padding?.vertical ?? 0);
+      expect(usable, greaterThanOrEqualTo(cell.height));
+      expect(rect.bottom, lessThanOrEqualTo(402 - 230));
+      await disposeTree(tester);
+    });
+  });
+
+  testWidgets('small landscape phone with keyboard keeps a visible row', (
+    tester,
+  ) async {
+    final previousCompose = pluginSettings.showComposeBar;
+    pluginSettings.showComposeBar = true;
+    addTearDown(() => pluginSettings.showComposeBar = previousCompose);
+
+    await withPlatform(TargetPlatform.iOS, () async {
+      await pumpWorkspace(
+        tester,
+        size: const Size(667, 375),
+        viewInsets: const FakeViewPadding(bottom: 220),
+      );
+      expect(tester.takeException(), isNull);
+      final view = find.byType(TerminalView);
+      final state = tester.state<TerminalViewState>(view);
+      final rect = tester.getRect(view);
+      final cell = state.renderTerminal.cellSize;
+      final usable = rect.height - (state.widget.padding?.vertical ?? 0);
+      expect(usable, greaterThanOrEqualTo(cell.height));
+      expect(rect.bottom, lessThanOrEqualTo(375 - 220));
+      await disposeTree(tester);
+    });
+  });
+
+  testWidgets('narrow split panes fold toolbar actions instead of overflowing', (
+    tester,
+  ) async {
+    await withPlatform(TargetPlatform.iOS, () async {
+      await pumpWorkspace(tester, size: const Size(402, 874));
+      final dynamic workspace = tester.state(find.byType(Workspace));
+      workspace.debugAddSession();
+      await tester.pumpAndSettle();
+      workspace.debugSplitCurrentTab();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TerminalView), findsNWidgets(2));
+      expect(find.byTooltip('窗格操作'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+
+      // The dense pane still reaches the file panel through its menu.
+      await tester.tap(find.byTooltip('窗格操作').first);
+      await tester.pumpAndSettle();
+      expect(find.text('打开文件面板'), findsOneWidget);
+      await tester.tap(find.text('打开文件面板'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('right-sidebar')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await disposeTree(tester);
+    });
+  });
+
+  testWidgets('collapsing follows the pane whose content is shown', (
+    tester,
+  ) async {
+    await pumpWorkspace(tester, size: const Size(1920, 1080));
+    final dynamic workspace = tester.state(find.byType(Workspace));
+    workspace.debugAddSession();
+    await tester.pumpAndSettle();
+    workspace.debugSplitCurrentTab();
+    await tester.pumpAndSettle();
+    expect(find.byType(TerminalPane), findsNWidgets(2));
+
+    final firstPane = find.byType(TerminalPane).first;
+    final secondPane = find.byType(TerminalPane).last;
+    await tester.tap(
+      find.descendant(
+        of: secondPane,
+        matching: find.byTooltip('打开文件面板'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('right-sidebar')), findsOneWidget);
+
+    // Activating the first pane switches the panel content to it.
+    await tester.tap(find.byType(TerminalView).first);
+    await tester.pumpAndSettle();
+    final collapse = find.descendant(
+      of: firstPane,
+      matching: find.byTooltip('收起文件面板'),
+    );
+    expect(collapse, findsOneWidget);
+    await tester.tap(collapse);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('right-sidebar')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await disposeTree(tester);
+  });
+
+  testWidgets('covering panel in focus mode keeps one exit action', (
+    tester,
+  ) async {
+    await withPlatform(TargetPlatform.iOS, () async {
+      await pumpWorkspace(tester, size: const Size(402, 874));
+      await tester.tap(find.byTooltip('进入聚焦模式'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('侧边栏'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('right-sidebar')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('side-panel-exit-focus-button')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('focus-exit-button')), findsNothing);
+      await tester.tap(
+        find.byKey(const ValueKey('side-panel-exit-focus-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('进入聚焦模式'), findsOneWidget);
+      // Exiting focus keeps the panel the user was reading.
+      expect(find.byKey(const ValueKey('right-sidebar')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await disposeTree(tester);
     });

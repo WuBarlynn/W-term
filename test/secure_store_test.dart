@@ -137,4 +137,82 @@ void main() {
       );
     },
   );
+
+  test('empty container string is damaged and keeps its bytes', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      WTermSecureStorage.containerKey: '',
+    });
+    WTermSecureStorage.debugResetCache();
+    const store = WTermSecureStorage();
+    await expectLater(
+      store.write(key: 'b', value: 'new'),
+      throwsA(isA<StateError>()),
+    );
+    await expectLater(store.delete(key: 'b'), throwsA(isA<StateError>()));
+    expect(await store.read(key: 'b'), isNull);
+    expect(
+      await const FlutterSecureStorage().read(
+        key: WTermSecureStorage.containerKey,
+      ),
+      '',
+    );
+  });
+
+  test('wrong item value types make the whole container read-only', () async {
+    for (final original in [
+      '{"v":1,"items":{"a":42}}',
+      '{"v":1,"items":{"a":true}}',
+      '{"v":1,"items":{"a":[]}}',
+      '{"v":1,"items":{"a":{}}}',
+    ]) {
+      FlutterSecureStorage.setMockInitialValues({
+        WTermSecureStorage.containerKey: original,
+      });
+      WTermSecureStorage.debugResetCache();
+      const store = WTermSecureStorage();
+      await expectLater(
+        store.write(key: 'b', value: 'new'),
+        throwsA(isA<StateError>()),
+        reason: original,
+      );
+      await expectLater(
+        store.deleteAll(),
+        throwsA(isA<StateError>()),
+        reason: original,
+      );
+      expect(
+        await const FlutterSecureStorage().read(
+          key: WTermSecureStorage.containerKey,
+        ),
+        original,
+      );
+      // A damaged container must not be replaced by an empty table either.
+      expect(
+        await const FlutterSecureStorage().read(key: 'a'),
+        anyOf(isNull, original),
+      );
+    }
+  });
+
+  test('null items stay tombstones and normal keys still append', () async {
+    const original = '{"v":1,"items":{"a":null}}';
+    FlutterSecureStorage.setMockInitialValues({
+      WTermSecureStorage.containerKey: original,
+    });
+    WTermSecureStorage.debugResetCache();
+    const store = WTermSecureStorage();
+    await store.write(key: 'b', value: 'value-b');
+    final raw = await const FlutterSecureStorage().read(
+      key: WTermSecureStorage.containerKey,
+    );
+    final items = (jsonDecode(raw!) as Map)['items'] as Map;
+    expect(items['a'], isNull);
+    expect(items['b'], 'value-b');
+    expect(await store.read(key: 'a'), isNull);
+    expect(await store.read(key: 'b'), 'value-b');
+    // The tombstone prevents a stale legacy item from resurrecting the key.
+    await store.delete(key: 'b');
+    WTermSecureStorage.debugResetCache();
+    expect(await const WTermSecureStorage().read(key: 'b'), isNull);
+  });
 }

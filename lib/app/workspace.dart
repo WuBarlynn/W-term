@@ -473,6 +473,7 @@ class _WorkspaceState extends State<Workspace>
   Future<(ConnectionRequest, String, HostProfile?)?> prepareConnection(
     HostProfile? profile, {
     bool allowSave = true,
+    bool newRecord = false,
   }) async {
     final credentials = hostStore is IdentityStore
         ? hostStore as IdentityStore
@@ -508,6 +509,7 @@ class _WorkspaceState extends State<Workspace>
           proxies: proxyStore,
           proxyProfiles: proxyProfiles,
           proxyBinding: proxyBinding,
+          startsAsNew: newRecord,
         ),
       );
       if (profile == null || !mounted) return null;
@@ -665,6 +667,7 @@ class _WorkspaceState extends State<Workspace>
           : await prepareConnection(
               profile,
               allowSave: intent != _ConnectIntent.temporary,
+              newRecord: intent == _ConnectIntent.linkPrefill,
             );
       if (prepared == null) return;
       final (request, savedIdentityId, savedProfile) = prepared;
@@ -3376,6 +3379,17 @@ class _WorkspaceState extends State<Workspace>
       );
       selected = tabs.length - 1;
     });
+  }
+
+  /// Splits the current tab with the next opened session without dialogs.
+  @visibleForTesting
+  void debugSplitCurrentTab() {
+    if (selected < 0 || selected >= tabs.length) return;
+    final tab = tabs[selected];
+    final inside = sessionIds(tab.root);
+    final other = sessions.where((s) => !inside.contains(s.id)).firstOrNull;
+    if (other == null) return;
+    _moveSessionToSplit(other.id, tab.activeSessionId, SplitEdge.right);
   }
 
   void _reorderTab(int oldIndex, int newIndex) {
@@ -7062,19 +7076,25 @@ class _TabViewState extends State<_TabView> {
     widget.sidePanel.show(panel);
   }
 
-  /// Toolbar buttons toggle. Opening a different session's panel switches to
-  /// that session and keeps the panel open; the same target closes it.
+  /// Panel ownership follows the session whose content is on screen. A tap on
+  /// another pane's terminal switches the shown content, so the same pane's
+  /// toolbar button must hide it on the first press.
   void _togglePanel(RightSidebarPanel panel, {required String sessionId}) {
     final sameTarget =
         widget.sidePanel.open &&
         widget.sidePanel.panel == panel &&
-        _panelSessionId == sessionId &&
         widget.tab.activeSessionId == sessionId;
     if (sameTarget) {
       widget.sidePanel.hide();
       return;
     }
     _showPanel(panel, sessionId: sessionId);
+  }
+
+  void _hidePanel(RightSidebarPanel panel) {
+    if (widget.sidePanel.open && widget.sidePanel.panel == panel) {
+      widget.sidePanel.hide();
+    }
   }
 
   bool _panelAvailable(_Session active, RightSidebarPanel panel) =>
@@ -7160,7 +7180,6 @@ class _TabViewState extends State<_TabView> {
     final sameTarget =
         widget.sidePanel.open &&
         widget.sidePanel.panel == RightSidebarPanel.files &&
-        _panelSessionId == sessionId &&
         widget.tab.activeSessionId == sessionId;
     if (sameTarget) {
       widget.sidePanel.hide();
@@ -7370,6 +7389,7 @@ class _TabViewState extends State<_TabView> {
               _togglePanel(RightSidebarPanel.tmux, sessionId: id),
           onShowTmux: (id) => _showPanel(RightSidebarPanel.tmux, sessionId: id),
           onOpenPanel: _openPanelFor,
+          onHidePanel: _hidePanel,
           filesOpen: panelOpen && effectivePanel == RightSidebarPanel.files,
           openSidePanel: panelOpen ? effectivePanel : null,
           phone: widget.phone,
@@ -7389,6 +7409,11 @@ class _TabViewState extends State<_TabView> {
                 items: items,
                 onSelected: (panel) => _showPanel(panel),
                 onHide: widget.sidePanel.hide,
+                // A full-screen panel hides the pane toolbar, so focus mode
+                // needs its exit action in the panel header.
+                onExitFocus: widget.focusMode && panelOpen && !split
+                    ? widget.onExitFocus
+                    : null,
               )
             : null;
         // One stable subtree for every mode: closing the panel, entering focus
@@ -7479,6 +7504,7 @@ class _PaneTree extends StatelessWidget {
   final ValueChanged<String>? onToggleTmux;
   final ValueChanged<String>? onShowTmux;
   final ValueChanged<String>? onOpenPanel;
+  final ValueChanged<RightSidebarPanel>? onHidePanel;
   final bool phone;
   final bool landscapePhone;
   final bool panelCovered;
@@ -7521,6 +7547,7 @@ class _PaneTree extends StatelessWidget {
     this.onToggleTmux,
     this.onShowTmux,
     this.onOpenPanel,
+    this.onHidePanel,
     this.phone = false,
     this.landscapePhone = false,
     this.panelCovered = false,
@@ -7618,6 +7645,18 @@ class _PaneTree extends StatelessWidget {
       onOpenPanel: phone && onOpenPanel != null
           ? () => onOpenPanel!(session.id)
           : null,
+      onHideFiles: canSftp && onHidePanel != null
+          ? () => onHidePanel!(RightSidebarPanel.files)
+          : null,
+      onHideAi: !session.terminal.isLocal && onHidePanel != null
+          ? () => onHidePanel!(RightSidebarPanel.ai)
+          : null,
+      onHideMonitor: canSftp && onHidePanel != null
+          ? () => onHidePanel!(RightSidebarPanel.monitor)
+          : null,
+      onHideTmux: canSftp && onHidePanel != null
+          ? () => onHidePanel!(RightSidebarPanel.tmux)
+          : null,
       phone: phone,
       landscapePhone: landscapePhone,
       panelCovered: panelCovered,
@@ -7708,6 +7747,7 @@ class _PaneTree extends StatelessWidget {
             onToggleTmux: onToggleTmux,
             onShowTmux: onShowTmux,
             onOpenPanel: onOpenPanel,
+            onHidePanel: onHidePanel,
             phone: phone,
             landscapePhone: landscapePhone,
             panelCovered: panelCovered,
@@ -7754,6 +7794,7 @@ class _PaneTree extends StatelessWidget {
             onToggleTmux: onToggleTmux,
             onShowTmux: onShowTmux,
             onOpenPanel: onOpenPanel,
+            onHidePanel: onHidePanel,
             phone: phone,
             landscapePhone: landscapePhone,
             panelCovered: panelCovered,

@@ -144,6 +144,34 @@ impl Fake {
                     json!({"ref":"refs/heads/sync","object":{"type":"commit","sha":self.head}}),
                 )
             }
+            ("GET", p) if p.starts_with("/compare/") => {
+                let rest = &p[9..];
+                let (base, head) = rest.split_once("...").unwrap();
+                let mut cursor = Some(head.to_string());
+                let mut found = false;
+                let mut seen = BTreeSet::new();
+                while let Some(id) = cursor {
+                    if id == base {
+                        found = true;
+                        break;
+                    }
+                    if !seen.insert(id.clone()) {
+                        break;
+                    }
+                    cursor = self
+                        .commits
+                        .get(&id)
+                        .and_then(|c| c["parents"].as_array())
+                        .and_then(|parents| parents.first())
+                        .and_then(|parent| parent["sha"].as_str())
+                        .map(str::to_owned);
+                }
+                if found {
+                    (200, json!({"status":"ahead"}))
+                } else {
+                    (404, json!({"message":"Not Found"}))
+                }
+            }
             ("GET", p) if p.starts_with("/commits?") => {
                 let mut items = Vec::new();
                 let mut cursor = Some(self.head.clone());
@@ -1507,5 +1535,45 @@ async fn disconnect_and_reinitialize_preserve_scope_without_remote_mutation() ->
     assert_eq!(state::load(&db)?.unwrap().policy().local_only().len(), 1);
     service::run_with(&mut db, &client).await?;
     assert!(crate::api::vault::read_record(&db, "snippets")?.contains("echo private"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ancestry_check_supports_histories_longer_than_64_commits() -> Result<()> {
+    use crate::sync::service;
+    let server = Server::new().await;
+    let client = server.client();
+    let dir = tempfile::tempdir()?;
+    let mut db = service_db(&dir);
+    put_record(
+        &db,
+        "snippets",
+        r#"[{"id":"a","name":"A","command":"echo a"}]"#,
+    )?;
+    let code = service::initialize_with(&mut db, "create", PASSWORD, &client).await?;
+    service::confirm(&mut db, &code)?;
+    service::run_with(&mut db, &client).await?;
+    let first = server.data.lock().unwrap().head.clone();
+
+    // A long-lived sync repository accumulates remote commits; verifying that
+    // the stored baseline is still an ancestor must not stop at 64 commits.
+    {
+        let mut data = server.data.lock().unwrap();
+        for _ in 0..80 {
+            let head = data.head.clone();
+            let next = data.child(head);
+            data.head = next;
+        }
+    }
+    assert_ne!(server.data.lock().unwrap().head, first);
+
+    put_record(
+        &db,
+        "snippets",
+        r#"[{"id":"a","name":"A","command":"echo b"}]"#,
+    )?;
+    service::run_with(&mut db, &client).await?;
+    assert!(!service::settings(&mut db)?.pending);
+    assert!(crate::api::vault::read_record(&db, "snippets")?.contains("echo b"));
     Ok(())
 }

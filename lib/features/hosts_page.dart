@@ -30,6 +30,9 @@ class HostsPage extends StatefulWidget {
   final ValueChanged<HostProfile>? onConnect;
   final ValueChanged<List<HostProfile>>? onBatchConnect;
   final VoidCallback? onChanged;
+
+  /// Testable time source for single/double click detection.
+  final DateTime Function()? clock;
   const HostsPage({
     super.key,
     required this.store,
@@ -38,6 +41,7 @@ class HostsPage extends StatefulWidget {
     this.onConnect,
     this.onBatchConnect,
     this.onChanged,
+    this.clock,
   });
   @override
   State<HostsPage> createState() => HostsPageState();
@@ -859,7 +863,7 @@ class HostsPageState extends State<HostsPage> {
             onTap: saving
                 ? null
                 : () {
-                    final now = DateTime.now();
+                    final now = (widget.clock ?? DateTime.now)();
                     final previous = _lastHostTapAt;
                     final doubleTap =
                         _lastHostTapId == h.id &&
