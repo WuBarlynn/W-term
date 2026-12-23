@@ -9,7 +9,7 @@
 - 标签拖动图标：由 14 号整色改为 12 号 55% 不透明度，固定 18×32 命中区；`ReorderableDragStartListener` 与“拖动排序”提示保留。
 - 回归：新增“10 次聚焦/右栏开关循环”用例，断言同一 `TerminalPane` 实例、同一撰写草稿、仅一个 `TerminalView`、无异常；与 1.1.64 的旋转、抽屉、边距、横屏快捷键、文件面板开关用例共同通过。
 - 验证：Flutter 全量 **512 项**测试与 `flutter analyze` 通过；Rust 本轮未改动，基线 **132 passed / 20 ignored**，fmt/clippy 通过。
-- 发布：待补（标签发布后回填主分支/标签 CI、附件与 SHA256 复核结果）。
+- 发布：[v1.1.65](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.65) 完成。主分支 CI [51319919189](https://github.com/WuBarlynn/W-term/actions/runs/51319919189) 全绿；标签工作流 [51333419958](https://github.com/WuBarlynn/W-term/actions/runs/51333419958) 的 validate、windows、android、linux x64/arm64 成功，apple-release 连续三次在排队阶段因 macOS runner 容量被取消（每次约 15 分钟后 cancelled，未进入任何步骤），为避免取消后自动发布覆盖手工组装，最终取消该 run；iOS 未签名 IPA 在本机用同一 `scripts/package-ios-unsigned.sh` 从 `ea2c371` 构建并通过版本/架构校验。随后用本机 `W Term Vault Code Signing` 稳定证书签名的 macOS arm64/Intel DMG、本地 IPA 与本次 run 的 Windows/Android/Linux 产物运行 `scripts/verify-release-artifacts.sh 1.1.65 198`，全部通过后创建并公开 Release。重新下载 9 个附件后 `shasum -a 256 -c SHA256SUMS.txt` 全部 OK；IPA 为 1.1.65 (198) arm64；APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`；Linux x64/arm64 均含 `wterm.desktop` 与版本串；两个 macOS DMG 内 App 版本 1.1.65 (198)、架构正确，通过 `codesign --verify --deep --strict` 且 designated requirement leaf 为 `df8e0619fa950313da156675f69c72e0f54f76a9`。
 
 ## 1.1.64 手机排版、状态保持与数据安全复核（2026-12-23）
 

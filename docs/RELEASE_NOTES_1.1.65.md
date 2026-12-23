@@ -20,7 +20,9 @@ W Term 1.1.65（构建 198）提供 macOS Apple Silicon / Intel、iOS/iPadOS、W
 
 - Flutter 全量 **512 项**测试与 `flutter analyze` 通过（新增 10 次聚焦/面板循环回归；1.1.64 的状态保持、抽屉、边距、快捷键与面板开关用例继续通过）。
 - Rust 核心本轮未改动，继续使用基线 **132 passed / 20 ignored**；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
-- 主分支 CI 与标签工作流结果、9 个 Release 附件与 SHA256 复核结果将在发布后回填到 `docs/STATUS.md`。
+- 主分支 CI [51319919189](https://github.com/WuBarlynn/W-term/actions/runs/51319919189) 全绿（`ea2c371`）。
+- 标签工作流 [51333419958](https://github.com/WuBarlynn/W-term/actions/runs/51333419958) 的 validate、windows、android、linux x64/arm64 成功；apple-release 连续三次在排队阶段因 macOS runner 容量被取消，未执行任何步骤。iOS 未签名 IPA 改用本机同一 `scripts/package-ios-unsigned.sh` 从 `ea2c371` 构建（1.1.65 / 198 / arm64），与本次 run 的 Windows、Android、Linux 产物及本机稳定证书签名的 macOS arm64/Intel DMG 一起通过 `scripts/verify-release-artifacts.sh 1.1.65 198` 后发布。
+- Release 共 9 个附件。重新下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部 OK；IPA 版本 1.1.65 (198)、arm64；APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`；Linux x64/arm64 均含 `wterm.desktop` 与版本串；两个 macOS DMG 内 App 版本 1.1.65 (198)、架构正确，通过 `codesign --verify --deep --strict`，designated requirement leaf 为 `df8e0619fa950313da156675f69c72e0f54f76a9`。
 
 ## 尚未完成的验收
 
