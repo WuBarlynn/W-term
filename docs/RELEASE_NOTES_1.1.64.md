@@ -35,7 +35,8 @@ W Term 1.1.64（构建 197）提供 macOS Apple Silicon / Intel、iOS/iPadOS、W
 
 - Flutter 全量 **511 项**测试与 `flutter analyze` 通过；新增 `test/state_retention_test.dart`（聚焦/旋转保持草稿与窗格实例、横屏抽屉、手机边距、横屏快捷键、文件面板开关）、`test/handoff_scope_test.dart` 的广播确认快照与深链接预填回归、`test/secure_store_test.dart` 的未知版本/损坏容器/写入失败回归。
 - Rust 库测试 **132 passed / 20 ignored**（新增主机编辑三方合并与文件夹原子追加用例），`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 通过。
-- 主分支 CI 与标签工作流结果、9 个 Release 附件与 SHA256 复核结果将在发布后回填到 `docs/STATUS.md`。
+- 主分支 CI [51297305129](https://github.com/WuBarlynn/W-term/actions/runs/51297305129) 全绿；标签工作流 [51303798446](https://github.com/WuBarlynn/W-term/actions/runs/51303798446) 的 validate/windows/android/linux x64/arm64 成功，apple-release 首次因 macOS runner 容量取消、重跑后成功，publish 排队期间取消自动发布，按回退流程使用本次 CI 的 iOS IPA/Windows/Android/Linux 产物与本机 `W Term Vault Code Signing` 稳定证书签名的 macOS arm64/Intel DMG 本地组装发布。
+- Release 共 9 个附件（macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE、Windows Portable ZIP、Android APK、Linux x64/arm64 tar.gz 与 `SHA256SUMS.txt`）；重新下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过，IPA 版本 1.1.64 (197)，APK 含 `classes.dex` 与三个 ABI 的 `libapp.so`/`libwterm_core.so`（CI `apksigner` 固定签名校验通过），Linux 两架构含 `wterm.desktop` 与版本串，两个 macOS App 通过 `codesign --verify --deep --strict` 且 designated requirement leaf 为 `df8e0619fa950313da156675f69c72e0f54f76a9`。
 
 ## 尚未完成的验收
 

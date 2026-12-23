@@ -14,7 +14,7 @@
 - 主机写入（R4）：Rust 新增 `vault_save_host_checked`，在事务内对编辑基线与最新记录做三方合并：本表单未改字段保留最新值，双方改同一字段或记录已删除则整体回滚（含同事务新身份），不再用打开时的收藏/Wiki 覆盖其他窗口或同步结果。`HostEditor` 代理绑定失败后复用已保存主机与身份重试，不再重复创建；新建空文件夹改为 `vault_add_folder` 对最新列表原子追加，重名不重复。
 - MCP（R6/R7）：`read_file` 改为原生 `read_remote_file_limited`，元数据超限提前拒绝、读取最多“上限 + 1 字节”兜底并校验读取期间文件未变，不再先下载完整临时文件；`open_terminal` 等待绑定到本次连接 attempt，超时只取消匹配尝试，迟到的确认/交接不会创建多余会话。
 - 验证：Flutter 全量 **511 项**测试与 `flutter analyze` 通过（新增 `test/state_retention_test.dart` 6 项、`test/handoff_scope_test.dart` 广播/深链接 2 项、`test/secure_store_test.dart` 未知版本/损坏/写失败 3 项）；Rust 库测试 **132 passed / 20 ignored**（新增编辑合并与文件夹追加用例），`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 通过。
-- 发布：待补（标签发布后回填主分支/标签 CI、附件与 SHA256 复核结果）。
+- 发布：[v1.1.64](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.64) 完成。主分支 CI [51297305129](https://github.com/WuBarlynn/W-term/actions/runs/51297305129) 全绿；标签工作流 [51303798446](https://github.com/WuBarlynn/W-term/actions/runs/51303798446) 的 validate、windows、android、linux x64/arm64 成功，apple-release 首次因 macOS runner 容量取消、单独重跑后成功；publish 排队时取消自动发布，使用本次 run 的 iOS IPA/Windows/Android/Linux 产物与本机 `W Term Vault Code Signing` 稳定证书签名的 macOS arm64/Intel DMG 在本地组装，通过 `scripts/verify-release-artifacts.sh 1.1.64 197` 后创建并公开 Release。重新下载 9 个附件后 `shasum -a 256 -c SHA256SUMS.txt` 全部通过；IPA 版本 1.1.64 (197)，APK 含 classes.dex 与 arm64-v8a/armeabi-v7a/x86_64 的 `libapp.so` / `libwterm_core.so`（CI `apksigner` 固定签名校验通过），Linux 两架构含 `wterm.desktop` 与版本串；两个 macOS DMG 内 App 通过 `codesign --verify --deep --strict` 且 designated requirement leaf 为 `df8e0619fa950313da156675f69c72e0f54f76a9`。
 
 ## 1.1.63 macOS 钥匙串单容器与迁移（2026-12-22）
 

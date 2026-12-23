@@ -4,7 +4,7 @@
 > 仓库：`WuBarlynn/W-term`（公开 MIT 项目）
 > 当前版本：**1.1.64 (197)**
 > 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.64
-> 默认分支：`main`（最近发布验证提交待本次发布后回填，本文档更新前）
+> 默认分支：`main`（最近发布验证提交为 `Record v1.1.64 release verification`，本次文档提交）
 
 本文档用于冷启动交接。开始修改前，请同时阅读：
 
@@ -23,9 +23,9 @@
 | 项目 | 状态 |
 |---|---|
 | 当前版本 | 1.1.64 (197) |
-| 当前 Release | v1.1.64，发布流程进行中（附件与校验结果发布后回填） |
-| 主分支最终 CI | 发布后回填 |
-| 标签工作流 | 发布后回填 |
+| 当前 Release | v1.1.64，已发布，9 个附件与 `SHA256SUMS.txt` |
+| 主分支最终 CI | 成功（[51297305129](https://github.com/WuBarlynn/W-term/actions/runs/51297305129)：`validate` / `windows` / `android` / `linux x64` / `linux arm64`） |
+| 标签工作流 | [51303798446](https://github.com/WuBarlynn/W-term/actions/runs/51303798446) build 任务成功（apple-release 首次取消、重跑成功）；`publish` 排队时取消，按回退流程本地校验并发布 |
 | Flutter 测试 | 全量 **511 项通过**，`flutter analyze` 无问题 |
 | Rust 核心 | 本轮新增编辑安全保存与文件夹原子追加；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh` 通过，基线 **132 passed / 20 ignored** |
 | 版本常量 | `pubspec.yaml` `1.1.64+197`，`lib/app/update_checker.dart` `appVersion='1.1.64'` / `appBuild='197'`，README/STATUS/审计/路线图同步 |
