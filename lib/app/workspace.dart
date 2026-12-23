@@ -6123,12 +6123,17 @@ class _WorkspaceState extends State<Workspace>
                     index: index,
                     child: Tooltip(
                       message: '拖动排序',
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 4),
-                        child: Icon(
-                          Icons.drag_indicator,
-                          size: 14,
-                          color: scheme.onSurfaceVariant,
+                      child: SizedBox(
+                        width: 18,
+                        height: 32,
+                        child: Center(
+                          child: Icon(
+                            Icons.drag_indicator,
+                            size: 12,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: .55,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -6334,9 +6339,13 @@ class _WorkspaceState extends State<Workspace>
           _favoriteHosts.isNotEmpty && pluginSettings.showFavoritesBar;
       return SizedBox(
         key: const ValueKey('session-bar'),
+        // Landscape phones keep a 38-high first row and leave 44 for the pane
+        // second row, unless the compact tab preference asks for less.
         height: pluginSettings.compactTabs
-            ? (wide ? (Platform.isWindows ? 32 : 30) : 38)
-            : (wide ? 36 : 44),
+            ? (wide
+                  ? (Platform.isWindows ? 32 : 30)
+                  : (_landscapePhone ? 30 : 38))
+            : (wide ? 36 : (_landscapePhone ? 38 : 44)),
         child: Row(
           children: [
             if (Platform.isMacOS && !focusMode && (sidebarCollapsed || !wide))

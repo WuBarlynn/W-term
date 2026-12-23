@@ -237,4 +237,45 @@ void main() {
       await disposeTree(tester);
     });
   });
+
+  testWidgets('ten focus and panel cycles keep one pane and one draft', (
+    tester,
+  ) async {
+    final previousCompose = pluginSettings.showComposeBar;
+    pluginSettings.showComposeBar = true;
+    addTearDown(() => pluginSettings.showComposeBar = previousCompose);
+
+    await withPlatform(TargetPlatform.iOS, () async {
+      await pumpWorkspace(tester, size: const Size(402, 874));
+      final stateBefore = tester.state(find.byType(TerminalPane));
+      final composeField = find.descendant(
+        of: find.byKey(const ValueKey('terminal-compose-bar')),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(composeField, 'draft');
+
+      for (var i = 0; i < 10; i++) {
+        await tester.tap(find.byTooltip('进入聚焦模式'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('退出聚焦模式'));
+        await tester.pumpAndSettle();
+      }
+      for (var i = 0; i < 10; i++) {
+        await tester.tap(find.byTooltip('侧边栏'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('right-sidebar')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('side-panel-hide-button')));
+        await tester.pumpAndSettle();
+      }
+
+      expect(
+        identical(stateBefore, tester.state(find.byType(TerminalPane))),
+        isTrue,
+      );
+      expect(tester.widget<TextField>(composeField).controller!.text, 'draft');
+      expect(find.byType(TerminalView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await disposeTree(tester);
+    });
+  });
 }

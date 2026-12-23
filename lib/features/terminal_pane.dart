@@ -2641,7 +2641,7 @@ class _TerminalPaneState extends State<TerminalPane> {
               tooltip: widget.filesOpen ? '收起文件面板' : '打开文件面板',
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 36, height: 30),
+              constraints: const BoxConstraints.tightFor(width: 38, height: 36),
               onPressed: widget.onToggleFiles,
               icon: Icon(
                 widget.filesOpen ? Icons.folder_open : Icons.folder_outlined,
@@ -2656,7 +2656,7 @@ class _TerminalPaneState extends State<TerminalPane> {
               tooltip: widget.panelOpen ? '关闭侧边栏' : '侧边栏',
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 36, height: 30),
+              constraints: const BoxConstraints.tightFor(width: 38, height: 36),
               onPressed: widget.onOpenPanel,
               icon: Icon(
                 widget.panelOpen
@@ -2680,7 +2680,7 @@ class _TerminalPaneState extends State<TerminalPane> {
               tooltip: '退出聚焦模式',
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 34, height: 30),
+              constraints: const BoxConstraints.tightFor(width: 38, height: 36),
               onPressed: widget.onExitFocus,
               icon: const Icon(
                 Icons.fullscreen_exit,
@@ -2694,8 +2694,8 @@ class _TerminalPaneState extends State<TerminalPane> {
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
               constraints: BoxConstraints.tightFor(
-                width: compact ? 34 : 30,
-                height: 30,
+                width: compact ? 38 : 30,
+                height: compact ? 36 : 30,
               ),
               onPressed: () => widget.onBroadcastChanged!(BroadcastScope.off),
               icon: const Icon(
@@ -2731,8 +2731,8 @@ class _TerminalPaneState extends State<TerminalPane> {
                 ),
               ],
               child: SizedBox(
-                width: 30,
-                height: 30,
+                width: compact ? 36 : 30,
+                height: compact ? 36 : 30,
                 child: Icon(
                   Icons.podcasts,
                   color: broadcasting
@@ -2869,10 +2869,14 @@ class _TerminalPaneState extends State<TerminalPane> {
                 const PopupMenuItem(value: 'splitback', child: Text('拆回标签')),
               const PopupMenuItem(value: 'close', child: Text('关闭窗格')),
             ],
-            child: const SizedBox(
-              width: 30,
-              height: 30,
-              child: Icon(Icons.more_vert, color: Color(0xffa5adba), size: 17),
+            child: SizedBox(
+              width: compact ? 36 : 30,
+              height: compact ? 36 : 30,
+              child: const Icon(
+                Icons.more_vert,
+                color: Color(0xffa5adba),
+                size: 17,
+              ),
             ),
           ),
         ],
@@ -3005,10 +3009,22 @@ class _TerminalPaneState extends State<TerminalPane> {
       child: Column(
         children: [
           Container(
-            color: widget.broadcastScope == BroadcastScope.off
-                ? const Color(0xff161c24)
-                : const Color(0xff2a2115),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: widget.phone ? 6 : 0,
+            ),
+            decoration: BoxDecoration(
+              color: widget.broadcastScope == BroadcastScope.off
+                  ? const Color(0xff161c24)
+                  : const Color(0xff2a2115),
+              border: Border(
+                bottom: BorderSide(
+                  color: terminalAppearance.activeTheme.foreground.withValues(
+                    alpha: .10,
+                  ),
+                ),
+              ),
+            ),
             child: _toolbar(),
           ),
           Expanded(
