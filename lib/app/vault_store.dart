@@ -373,6 +373,10 @@ class NativeVaultSession
     json: jsonEncode(folders),
   );
   @override
+  Future<List<String>> addFolder(String path) async => List<String>.from(
+    jsonDecode(await native.vaultAddFolder(token: _token, path: path)) as List,
+  );
+  @override
   Future<void> importLegacy(List<HostProfile> hosts, List<String> folders) =>
       native.vaultImportLegacy(
         token: _token,
@@ -614,18 +618,25 @@ class NativeVaultSession
   @override
   Future<HostProfile> saveHost(
     HostProfile profile,
-    IdentityDraft? draft,
-  ) async {
+    IdentityDraft? draft, {
+    HostProfile? baseline,
+  }) async {
     try {
-      return HostProfile.fromJson(
-        jsonDecode(
-          await native.vaultSaveHost(
-            token: _token,
-            hostJson: jsonEncode(profile.toJson()),
-            identity: draft == null ? null : _input(draft),
-          ),
-        ) as Map<String, dynamic>,
-      );
+      final hostJson = jsonEncode(profile.toJson());
+      final identity = draft == null ? null : _input(draft);
+      final encoded = baseline == null
+          ? await native.vaultSaveHost(
+              token: _token,
+              hostJson: hostJson,
+              identity: identity,
+            )
+          : await native.vaultSaveHostChecked(
+              token: _token,
+              hostJson: hostJson,
+              expectedHostJson: jsonEncode(baseline.toJson()),
+              identity: identity,
+            );
+      return HostProfile.fromJson(jsonDecode(encoded) as Map<String, dynamic>);
     } finally {
       draft?.clear();
     }

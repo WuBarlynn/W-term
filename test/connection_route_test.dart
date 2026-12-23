@@ -36,8 +36,11 @@ class Library implements IdentityStore {
   @override
   Future<void> deleteIdentity(String id) async {}
   @override
-  Future<HostProfile> saveHost(HostProfile host, IdentityDraft? draft) async =>
-      host;
+  Future<HostProfile> saveHost(
+    HostProfile host,
+    IdentityDraft? draft, {
+    HostProfile? baseline,
+  }) async => host;
   @override
   Future<String> authenticateIdentity(
     String identityId,

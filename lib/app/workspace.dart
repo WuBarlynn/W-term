@@ -15,6 +15,8 @@ import 'update_checker.dart';
 import 'session_handoff.dart';
 
 import 'package:window_manager/window_manager.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 
 import 'workspace_layout.dart';
 import 'proxy_store.dart';
@@ -70,6 +72,7 @@ import '../features/hosts_page.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -153,7 +156,7 @@ class _ExternalSshPending {
   });
 }
 
-enum _ConnectIntent { temporary, createSaved }
+enum _ConnectIntent { temporary, createSaved, linkPrefill }
 
 class _RouteHop {
   final String name, host, username, identityId, trustKey, hostId;
@@ -185,6 +188,11 @@ class _WorkspaceState extends State<Workspace>
   SidePanelState _sidePanelFor(String tabId) =>
       _sidePanels.putIfAbsent(tabId, SidePanelState.new);
   bool showIdentities = false, sidebarCollapsed = false, focusMode = false;
+
+  /// Layout facts for the current frame, computed once in [build].
+  bool _phone = false;
+  bool _landscapePhone = false;
+  bool _wideLayout = true;
   double sidebarWidth = 256;
   int identitiesEpoch = 0;
   final sessions = <_Session>[];
@@ -609,7 +617,7 @@ class _WorkspaceState extends State<Workspace>
     bool handedOff = false;
     try {
       if (profile != null &&
-          intent != _ConnectIntent.temporary &&
+          intent == _ConnectIntent.createSaved &&
           profile.id.isNotEmpty) {
         final HostProfile latest;
         try {
@@ -1015,8 +1023,12 @@ class _WorkspaceState extends State<Workspace>
       }
       externalSsh?.secret = '';
       cleanup?.clearSecrets();
-      pending = null;
-      activeOperationId = null;
+      // A superseded attempt must not clear the identifiers of the attempt
+      // that replaced it.
+      if (currentAttempt == attempt) {
+        pending = null;
+        activeOperationId = null;
+      }
       if (!handedOff) {
         final cleanupId = rootId ?? currentId;
         if (cleanupId != null) {
@@ -1024,7 +1036,7 @@ class _WorkspaceState extends State<Workspace>
               .disconnect(connectionId: cleanupId)
               .catchError((Object _) {});
         }
-        connectionRootId = null;
+        if (currentAttempt == attempt) connectionRootId = null;
       }
       if (active()) {
         setState(() {
@@ -1504,10 +1516,19 @@ class _WorkspaceState extends State<Workspace>
       completer: completer,
     );
     unawaited(connect(host));
-    final session = await completer.future.timeout(
-      const Duration(minutes: 3),
-      onTimeout: () => throw StateError('连接超时或等待确认超时'),
-    );
+    // Bind the wait to this exact connection attempt so a late confirm or
+    // handoff cannot create a session after the caller already timed out.
+    final requestAttempt = attempt;
+    final _Session session;
+    try {
+      session = await completer.future.timeout(const Duration(minutes: 3));
+    } on TimeoutException {
+      if (requestAttempt == attempt) {
+        cancelConnect();
+        if (mounted) message('MCP 连接等待超时，已取消本次连接。');
+      }
+      throw StateError('连接超时或等待确认超时');
+    }
     return _mcpSessionInfo(session);
   }
 
@@ -1680,33 +1701,19 @@ class _WorkspaceState extends State<Workspace>
     if (target.isEmpty || target.contains('\x00')) {
       throw StateError('文件路径无效');
     }
-    final directory = await Directory.systemTemp.createTemp('wterm-mcp-file-');
-    try {
-      final localPath = '${directory.path}/file';
-      await native.downloadFile(
-        connectionId: session.terminal.connectionId,
-        remotePath: target,
-        localPath: localPath,
-      );
-      final file = File(localPath);
-      final size = await file.length();
-      if (size > maxBytes) {
-        throw StateError('文件大小 $size 字节超过 $maxBytes 字节上限');
-      }
-      final bytes = await file.readAsBytes();
-      return {
-        'sessionId': session.id,
-        'path': target,
-        'bytes': bytes.length,
-        'text': utf8.decode(bytes, allowMalformed: true),
-      };
-    } finally {
-      try {
-        await directory.delete(recursive: true);
-      } on FileSystemException {
-        // Temporary directory may already be gone.
-      }
-    }
+    // The native read enforces the limit before and during the transfer, so an
+    // oversized file never lands in a temporary file or the UI heap.
+    final bytes = await native.readRemoteFileLimited(
+      connectionId: session.terminal.connectionId,
+      path: target,
+      maxBytes: maxBytes,
+    );
+    return {
+      'sessionId': session.id,
+      'path': target,
+      'bytes': bytes.length,
+      'text': utf8.decode(bytes, allowMalformed: true),
+    };
   }
 
   @override
@@ -2659,7 +2666,9 @@ class _WorkspaceState extends State<Workspace>
       message('已有连接正在进行，请稍后重试深链接。');
       return;
     }
-    unawaited(connect(profile));
+    // A link only prefills a new connection form. It is not a saved-host
+    // launch, so the deleted-host guard must not reject it.
+    unawaited(connect(profile, null, _ConnectIntent.linkPrefill));
   }
 
   Future<void> _openExternalSsh(ExternalSshRequest request) async {
@@ -3332,6 +3341,42 @@ class _WorkspaceState extends State<Workspace>
 
   int get _activeTabIndex =>
       selected >= 0 && selected < tabs.length ? selected : -1;
+
+  bool get _activePanelOpen {
+    final index = _activeTabIndex;
+    return index >= 0 && _sidePanelFor(tabs[index].id).open;
+  }
+
+  /// Adds an in-memory session so widget tests can exercise the real tab and
+  /// pane layout without a native connection.
+  @visibleForTesting
+  void debugAddSession() {
+    // ignore: invalid_use_of_visible_for_testing_member
+    final terminal = TerminalSession.inMemory(
+      host: 'demo.example',
+      username: 'demo',
+      onEnded: () {},
+    );
+    final session = _Session(
+      terminal.connectionId,
+      'demo.example',
+      'demo',
+      '',
+      terminal,
+    );
+    _bindInputRouting(session);
+    setState(() {
+      sessions.add(session);
+      tabs.add(
+        WorkspaceTab(
+          id: HostProfile.newId(),
+          root: SessionPane(session.id),
+          activeSessionId: session.id,
+        ),
+      );
+      selected = tabs.length - 1;
+    });
+  }
 
   void _reorderTab(int oldIndex, int newIndex) {
     if (oldIndex < 0 || oldIndex >= tabs.length) return;
@@ -4648,7 +4693,14 @@ class _WorkspaceState extends State<Workspace>
       message('没有其他已连接的会话可广播。');
       return;
     }
-    final total = connected.length;
+    // Freeze the confirmed members (ids plus the exact session and connection
+    // instances) before asking. The dialog can stay open while background
+    // sessions connect or a pane reconnects; those must never receive input
+    // that the user did not confirm.
+    final confirmed = <String, _Session>{
+      for (final session in connected) session.id: session,
+    };
+    final total = confirmed.length;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -4671,11 +4723,23 @@ class _WorkspaceState extends State<Workspace>
       ),
     );
     if (ok != true || !mounted) return;
-    final activeIds = sessions
-        .where((session) => session.connected)
-        .map((session) => session.id)
-        .toSet();
-    if (activeIds.length < 2) {
+    final current = <String, _Session>{
+      for (final session in sessions)
+        if (session.connected) session.id: session,
+    };
+    final unchanged =
+        current.length == confirmed.length &&
+        confirmed.entries.every((entry) {
+          final live = current[entry.key];
+          return live != null &&
+              identical(live, entry.value) &&
+              identical(live.terminal, entry.value.terminal);
+        });
+    if (!unchanged) {
+      message('已连接会话在确认期间发生变化，本次广播未开启；请重新确认。');
+      return;
+    }
+    if (confirmed.length < 2) {
       message('已连接的会话不足，未开启广播。');
       return;
     }
@@ -4684,7 +4748,7 @@ class _WorkspaceState extends State<Workspace>
       _broadcastTabId = null;
       _broadcastSessions
         ..clear()
-        ..addAll(activeIds);
+        ..addAll(confirmed.keys);
     });
   }
 
@@ -4957,6 +5021,13 @@ class _WorkspaceState extends State<Workspace>
         showIdentities = false;
         sidebarCollapsed = false;
       });
+      // On phones the host tree lives in the drawer. Open it first, then locate
+      // once the list is mounted instead of silently doing nothing.
+      if (hostPanelKey.currentState == null) {
+        scaffoldKey.currentState?.openDrawer();
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+      }
       await hostPanelKey.currentState?.locateHost(hostId);
     } else if (choice == 'split') {
       await _showSplitMenu(tab, position);
@@ -6128,6 +6199,11 @@ class _WorkspaceState extends State<Workspace>
     onDropTab: _handleTabDrop,
     onLayoutCommitted: _scheduleLayoutSave,
     focusMode: focusMode,
+    phone: _phone,
+    landscapePhone: _landscapePhone,
+    onExitFocus: () {
+      if (mounted) setState(() => focusMode = false);
+    },
     sidePanel: _sidePanelFor(tab.id),
   );
 
@@ -6396,7 +6472,7 @@ class _WorkspaceState extends State<Workspace>
         if (byId[entry.hostId] != null) byId[entry.hostId]!,
     ].take(5).toList();
     final shownHosts = recentHosts.isNotEmpty ? recentHosts : homeHosts;
-    final narrow = MediaQuery.sizeOf(context).width < 760;
+    final narrow = !_wideLayout;
     void temporary() =>
         unawaited(connect(null, null, _ConnectIntent.temporary));
     final actions = <Widget>[
@@ -6569,7 +6645,31 @@ class _WorkspaceState extends State<Workspace>
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 760;
+    final media = MediaQuery.of(context);
+    final windowSize = media.size;
+    final viewPadding = media.viewPadding;
+    final safeWidth = windowSize.width - viewPadding.horizontal;
+    // Keep the real platform for devices, while allowing widget tests to
+    // simulate a phone through the standard Flutter platform override.
+    final platformOverride = debugDefaultTargetPlatformOverride;
+    final mobile =
+        Platform.isIOS ||
+        Platform.isAndroid ||
+        platformOverride == TargetPlatform.iOS ||
+        platformOverride == TargetPlatform.android;
+    // A phone is a compact *window*, not a desktop that happens to be rotated:
+    // the host tree belongs in the drawer in both orientations.
+    _phone = mobile && windowSize.shortestSide < 600;
+    _landscapePhone = _phone && windowSize.width > windowSize.height;
+    final wide = !_phone && (mobile ? safeWidth : windowSize.width) >= 760;
+    _wideLayout = wide;
+    // The drawer keeps a 292 logical content column next to the left safe area
+    // and always leaves a sliver of the page visible for closing it.
+    final drawerWidth = math.min(
+      292 + viewPadding.left,
+      math.max(200.0, windowSize.width - 48),
+    );
+    final drawerContent = math.max(200.0, drawerWidth - viewPadding.left);
     return CallbackShortcuts(
       bindings: _shortcutBindings(),
       child: Scaffold(
@@ -6577,13 +6677,13 @@ class _WorkspaceState extends State<Workspace>
         drawer: wide
             ? null
             : Drawer(
-                width: 292,
+                width: drawerWidth,
                 backgroundColor: Theme.of(context).brightness == Brightness.dark
                     ? const Color(0xff1b2128)
                     : const Color(0xfffafbfc),
                 child: SafeArea(
                   right: false,
-                  child: sidebar(drawer: true, width: 292),
+                  child: sidebar(drawer: true, width: drawerContent),
                 ),
               ),
         drawerEnableOpenDragGesture: true,
@@ -6654,7 +6754,12 @@ class _WorkspaceState extends State<Workspace>
                                           for (final tab in tabs) _tabView(tab),
                                         ],
                                       ),
-                                if (focusMode)
+                                // The pane second row owns the exit action while
+                                // a terminal is visible; the floating button
+                                // only covers the empty state and a full-screen
+                                // panel. The empty state keeps the labelled
+                                // button because nothing is covered there.
+                                if (focusMode && tabs.isEmpty)
                                   Positioned(
                                     top: 42,
                                     right: 12,
@@ -6697,6 +6802,33 @@ class _WorkspaceState extends State<Workspace>
                                                 ),
                                               ],
                                             ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                else if (focusMode && _activePanelOpen)
+                                  Positioned(
+                                    top: 8,
+                                    right: 8,
+                                    child: Tooltip(
+                                      message: '退出聚焦模式（F11）',
+                                      child: Material(
+                                        key: const ValueKey(
+                                          'focus-exit-button',
+                                        ),
+                                        color: Colors.black.withValues(
+                                          alpha: 0.45,
+                                        ),
+                                        shape: const CircleBorder(),
+                                        child: IconButton(
+                                          onPressed: () =>
+                                              setState(() => focusMode = false),
+                                          tooltip: '退出聚焦模式',
+                                          icon: const Icon(
+                                            Icons.fullscreen_exit,
+                                            size: 18,
+                                            color: Colors.white,
                                           ),
                                         ),
                                       ),
@@ -6821,6 +6953,9 @@ class _TabView extends StatefulWidget {
   onDropTab;
   final VoidCallback onLayoutCommitted;
   final bool focusMode;
+  final bool phone;
+  final bool landscapePhone;
+  final VoidCallback onExitFocus;
   final SidePanelState sidePanel;
   const _TabView({
     super.key,
@@ -6845,6 +6980,9 @@ class _TabView extends StatefulWidget {
     required this.onLayoutCommitted,
     required this.sidePanel,
     this.focusMode = false,
+    this.phone = false,
+    this.landscapePhone = false,
+    required this.onExitFocus,
   });
   @override
   State<_TabView> createState() => _TabViewState();
@@ -6853,6 +6991,11 @@ class _TabView extends StatefulWidget {
 class _TabViewState extends State<_TabView> {
   final Set<RightSidebarPanel> _visitedPanels = {};
   bool _compactFilesLayout = false;
+  bool _splitLayout = false;
+
+  /// Session whose panel content is currently shown. Needed because tapping a
+  /// pane button activates that pane before the button's onPressed runs.
+  String? _panelSessionId;
   double sidePanelWidth = 360;
   final _filesKeys = <String, GlobalKey<FilesPaneState>>{};
 
@@ -6898,11 +7041,31 @@ class _TabViewState extends State<_TabView> {
   }
 
   void _showPanel(RightSidebarPanel panel, {String? sessionId}) {
+    final targetSession = sessionId ?? widget.tab.activeSessionId;
     if (sessionId != null && widget.tab.activeSessionId != sessionId) {
       widget.onActivate(sessionId);
     }
     _visitedPanels.add(panel);
+    _panelSessionId = targetSession;
+    // A full-screen panel hides the terminal; release the keyboard before the
+    // grid is covered so keystrokes cannot reach an invisible shell.
+    if (!_splitLayout) FocusManager.instance.primaryFocus?.unfocus();
     widget.sidePanel.show(panel);
+  }
+
+  /// Toolbar buttons toggle. Opening a different session's panel switches to
+  /// that session and keeps the panel open; the same target closes it.
+  void _togglePanel(RightSidebarPanel panel, {required String sessionId}) {
+    final sameTarget =
+        widget.sidePanel.open &&
+        widget.sidePanel.panel == panel &&
+        _panelSessionId == sessionId &&
+        widget.tab.activeSessionId == sessionId;
+    if (sameTarget) {
+      widget.sidePanel.hide();
+      return;
+    }
+    _showPanel(panel, sessionId: sessionId);
   }
 
   bool _panelAvailable(_Session active, RightSidebarPanel panel) =>
@@ -6926,10 +7089,22 @@ class _TabViewState extends State<_TabView> {
     ];
     for (final panel in order) {
       if (_panelAvailable(active, panel)) {
-        _showPanel(panel);
+        _showPanel(panel, sessionId: active.id);
         return;
       }
     }
+  }
+
+  /// Phone second-row sidebar switch: opens the remembered panel, or closes
+  /// the panel that is already covering the terminal.
+  void _openPanelFor(String sessionId) {
+    final target = _byId(sessionId);
+    if (target == null) return;
+    if (widget.sidePanel.open) {
+      widget.sidePanel.hide();
+      return;
+    }
+    _openDefaultPanel(target);
   }
 
   void _openFilesAt(String sessionId, String path) {
@@ -6954,7 +7129,8 @@ class _TabViewState extends State<_TabView> {
     final cwd = target.terminal.currentDirectory;
     final wasOpen =
         widget.sidePanel.open &&
-        widget.sidePanel.panel == RightSidebarPanel.files;
+        widget.sidePanel.panel == RightSidebarPanel.files &&
+        _panelSessionId == sessionId;
     if (_compactFilesLayout) {
       FocusManager.instance.primaryFocus?.unfocus();
     }
@@ -6970,12 +7146,18 @@ class _TabViewState extends State<_TabView> {
   }
 
   void _toggleFilesFor(String sessionId) {
-    if (widget.sidePanel.open &&
-        widget.sidePanel.panel == RightSidebarPanel.files) {
+    final target = _byId(sessionId);
+    if (target == null || !_hasSftpCapability(target)) return;
+    final sameTarget =
+        widget.sidePanel.open &&
+        widget.sidePanel.panel == RightSidebarPanel.files &&
+        _panelSessionId == sessionId &&
+        widget.tab.activeSessionId == sessionId;
+    if (sameTarget) {
       widget.sidePanel.hide();
-    } else {
-      _openFilesFor(sessionId, open: true);
+      return;
     }
+    _openFilesFor(sessionId, open: true);
   }
 
   void _openForwardingFor(String sessionId) {
@@ -7031,7 +7213,10 @@ class _TabViewState extends State<_TabView> {
     };
     return LayoutBuilder(
       builder: (context, size) {
-        final split = size.maxWidth >= 850;
+        // Phones never split the right sidebar next to the terminal: the panel
+        // always covers it, so a landscape phone cannot lose its width twice.
+        final split = !widget.phone && size.maxWidth >= 850;
+        _splitLayout = split;
         _compactFilesLayout = !split;
         final panelOpen = widget.sidePanel.open;
         final requestedPanel = widget.sidePanel.panel;
@@ -7164,54 +7349,59 @@ class _TabViewState extends State<_TabView> {
           onOpenDirectoryAt: _openFilesAt,
           onToggleFiles: _toggleFilesFor,
           onOpenForwarding: _openForwardingFor,
-          onOpenAi: (id) => _showPanel(RightSidebarPanel.ai, sessionId: id),
-          onOpenMonitor: (id) =>
+          onToggleAi: (id) => _togglePanel(RightSidebarPanel.ai, sessionId: id),
+          onShowAi: (id) => _showPanel(RightSidebarPanel.ai, sessionId: id),
+          onToggleMonitor: (id) =>
+              _togglePanel(RightSidebarPanel.monitor, sessionId: id),
+          onShowMonitor: (id) =>
               _showPanel(RightSidebarPanel.monitor, sessionId: id),
           onOpenBackground: (id) =>
               _showPanel(RightSidebarPanel.background, sessionId: id),
-          onOpenTmux: (id) => _showPanel(RightSidebarPanel.tmux, sessionId: id),
+          onToggleTmux: (id) =>
+              _togglePanel(RightSidebarPanel.tmux, sessionId: id),
+          onShowTmux: (id) => _showPanel(RightSidebarPanel.tmux, sessionId: id),
+          onOpenPanel: _openPanelFor,
           filesOpen: panelOpen && effectivePanel == RightSidebarPanel.files,
           openSidePanel: panelOpen ? effectivePanel : null,
+          phone: widget.phone,
+          landscapePhone: widget.landscapePhone,
+          panelCovered: panelOpen && !split,
+          panelOpen: panelOpen,
+          focusMode: widget.focusMode,
+          onExitFocus: widget.onExitFocus,
           onLayoutChanged: () {
             if (mounted) setState(() {});
           },
           onLayoutCommitted: widget.onLayoutCommitted,
         );
-        if (widget.focusMode && !panelOpen) return panes;
-        if (!hasPanels) return panes;
-        final sidebar = RightSidebar(
-          selected: effectivePanel ?? items.first.panel,
-          items: items,
-          onSelected: (panel) => _showPanel(panel),
-          onHide: widget.sidePanel.hide,
-        );
-        final floating = SidePanelFloatingToggle(
-          onPressed: () => _openDefaultPanel(active),
-        );
-        if (!split) {
-          return Stack(
-            children: [
-              Positioned.fill(
-                child: Offstage(offstage: panelOpen, child: panes),
-              ),
-              Positioned.fill(
-                child: Offstage(offstage: !panelOpen, child: sidebar),
-              ),
-              if (!panelOpen) Positioned(right: 0, top: 48, child: floating),
-            ],
-          );
-        }
+        final sidebar = hasPanels
+            ? RightSidebar(
+                selected: effectivePanel ?? items.first.panel,
+                items: items,
+                onSelected: (panel) => _showPanel(panel),
+                onHide: widget.sidePanel.hide,
+              )
+            : null;
+        // One stable subtree for every mode: closing the panel, entering focus
+        // mode or rotating only changes padding and visibility, so the pane
+        // widgets (drafts, focus, scroll offsets, selections) keep their state.
+        // Only an overlay panel hides the terminal; a side-by-side panel leaves
+        // it visible and focused.
+        final covered = panelOpen && !split;
         return Stack(
           children: [
             Positioned.fill(
               child: Padding(
                 padding: EdgeInsets.only(
-                  right: panelOpen ? sidePanelWidth + 6 : 0,
+                  right: split && panelOpen ? sidePanelWidth + 6 : 0,
                 ),
-                child: panes,
+                child: Offstage(
+                  offstage: covered,
+                  child: ExcludeFocus(excluding: covered, child: panes),
+                ),
               ),
             ),
-            if (panelOpen)
+            if (split && panelOpen)
               Positioned(
                 right: sidePanelWidth,
                 top: 0,
@@ -7219,14 +7409,23 @@ class _TabViewState extends State<_TabView> {
                 width: 6,
                 child: _sidePanelResizeHandle(),
               ),
-            Positioned(
-              right: 0,
-              top: 0,
-              bottom: 0,
-              width: sidePanelWidth,
-              child: Offstage(offstage: !panelOpen, child: sidebar),
-            ),
-            if (!panelOpen) Positioned(right: 0, top: 48, child: floating),
+            if (sidebar != null)
+              Positioned(
+                left: split ? null : 0,
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: split ? sidePanelWidth : null,
+                child: Offstage(offstage: !panelOpen, child: sidebar),
+              ),
+            if (!panelOpen && hasPanels && !widget.phone)
+              Positioned(
+                right: 0,
+                top: 48,
+                child: SidePanelFloatingToggle(
+                  onPressed: () => _openDefaultPanel(active),
+                ),
+              ),
           ],
         );
       },
@@ -7263,10 +7462,20 @@ class _PaneTree extends StatelessWidget {
   final void Function(String sessionId, String path)? onOpenDirectoryAt;
   final ValueChanged<String>? onToggleFiles;
   final ValueChanged<String>? onOpenForwarding;
-  final ValueChanged<String>? onOpenAi;
-  final ValueChanged<String>? onOpenMonitor;
+  final ValueChanged<String>? onToggleAi;
+  final ValueChanged<String>? onShowAi;
+  final ValueChanged<String>? onToggleMonitor;
+  final ValueChanged<String>? onShowMonitor;
   final ValueChanged<String>? onOpenBackground;
-  final ValueChanged<String>? onOpenTmux;
+  final ValueChanged<String>? onToggleTmux;
+  final ValueChanged<String>? onShowTmux;
+  final ValueChanged<String>? onOpenPanel;
+  final bool phone;
+  final bool landscapePhone;
+  final bool panelCovered;
+  final bool panelOpen;
+  final bool focusMode;
+  final VoidCallback? onExitFocus;
   final RightSidebarPanel? openSidePanel;
   final bool filesOpen;
   final VoidCallback onLayoutChanged;
@@ -7295,10 +7504,20 @@ class _PaneTree extends StatelessWidget {
     this.onOpenDirectoryAt,
     this.onToggleFiles,
     this.onOpenForwarding,
-    this.onOpenAi,
-    this.onOpenMonitor,
+    this.onToggleAi,
+    this.onShowAi,
+    this.onToggleMonitor,
+    this.onShowMonitor,
     this.onOpenBackground,
-    this.onOpenTmux,
+    this.onToggleTmux,
+    this.onShowTmux,
+    this.onOpenPanel,
+    this.phone = false,
+    this.landscapePhone = false,
+    this.panelCovered = false,
+    this.panelOpen = false,
+    this.focusMode = false,
+    this.onExitFocus,
     this.openSidePanel,
     this.filesOpen = false,
     required this.onLayoutChanged,
@@ -7366,18 +7585,36 @@ class _PaneTree extends StatelessWidget {
       onOpenForwarding: canSftp && onOpenForwarding != null
           ? () => onOpenForwarding!(session.id)
           : null,
-      onOpenAi: !session.terminal.isLocal && onOpenAi != null
-          ? () => onOpenAi!(session.id)
+      onOpenAi: !session.terminal.isLocal && onToggleAi != null
+          ? () => onToggleAi!(session.id)
           : null,
-      onOpenMonitor: canSftp && onOpenMonitor != null
-          ? () => onOpenMonitor!(session.id)
+      onShowAi: !session.terminal.isLocal && onShowAi != null
+          ? () => onShowAi!(session.id)
+          : null,
+      onOpenMonitor: canSftp && onToggleMonitor != null
+          ? () => onToggleMonitor!(session.id)
+          : null,
+      onShowMonitor: canSftp && onShowMonitor != null
+          ? () => onShowMonitor!(session.id)
           : null,
       onOpenBackground: canSftp && onOpenBackground != null
           ? () => onOpenBackground!(session.id)
           : null,
-      onOpenTmux: canSftp && onOpenTmux != null
-          ? () => onOpenTmux!(session.id)
+      onOpenTmux: canSftp && onToggleTmux != null
+          ? () => onToggleTmux!(session.id)
           : null,
+      onShowTmux: canSftp && onShowTmux != null
+          ? () => onShowTmux!(session.id)
+          : null,
+      onOpenPanel: phone && onOpenPanel != null
+          ? () => onOpenPanel!(session.id)
+          : null,
+      phone: phone,
+      landscapePhone: landscapePhone,
+      panelCovered: panelCovered,
+      panelOpen: panelOpen,
+      focusMode: focusMode,
+      onExitFocus: onExitFocus,
       filesOpen: filesOpen && tab.activeSessionId == session.id,
       aiOpen:
           openSidePanel == RightSidebarPanel.ai &&
@@ -7454,10 +7691,20 @@ class _PaneTree extends StatelessWidget {
             onOpenDirectoryAt: onOpenDirectoryAt,
             onToggleFiles: onToggleFiles,
             onOpenForwarding: onOpenForwarding,
-            onOpenAi: onOpenAi,
-            onOpenMonitor: onOpenMonitor,
+            onToggleAi: onToggleAi,
+            onShowAi: onShowAi,
+            onToggleMonitor: onToggleMonitor,
+            onShowMonitor: onShowMonitor,
             onOpenBackground: onOpenBackground,
-            onOpenTmux: onOpenTmux,
+            onToggleTmux: onToggleTmux,
+            onShowTmux: onShowTmux,
+            onOpenPanel: onOpenPanel,
+            phone: phone,
+            landscapePhone: landscapePhone,
+            panelCovered: panelCovered,
+            panelOpen: panelOpen,
+            focusMode: focusMode,
+            onExitFocus: onExitFocus,
             openSidePanel: openSidePanel,
             filesOpen: filesOpen,
             onLayoutChanged: onLayoutChanged,
@@ -7490,10 +7737,20 @@ class _PaneTree extends StatelessWidget {
             onOpenDirectoryAt: onOpenDirectoryAt,
             onToggleFiles: onToggleFiles,
             onOpenForwarding: onOpenForwarding,
-            onOpenAi: onOpenAi,
-            onOpenMonitor: onOpenMonitor,
+            onToggleAi: onToggleAi,
+            onShowAi: onShowAi,
+            onToggleMonitor: onToggleMonitor,
+            onShowMonitor: onShowMonitor,
             onOpenBackground: onOpenBackground,
-            onOpenTmux: onOpenTmux,
+            onToggleTmux: onToggleTmux,
+            onShowTmux: onShowTmux,
+            onOpenPanel: onOpenPanel,
+            phone: phone,
+            landscapePhone: landscapePhone,
+            panelCovered: panelCovered,
+            panelOpen: panelOpen,
+            focusMode: focusMode,
+            onExitFocus: onExitFocus,
             openSidePanel: openSidePanel,
             filesOpen: filesOpen,
             onLayoutChanged: onLayoutChanged,

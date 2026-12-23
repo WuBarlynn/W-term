@@ -532,8 +532,9 @@ class HostsPageState extends State<HostsPage> {
     if (store is! FolderStore) return;
     setState(() => saving = true);
     try {
-      final next = [...folders, name];
-      await (store as FolderStore).writeFolders(next);
+      // Append against the latest stored list so a folder created in another
+      // window is not dropped and a duplicate name is not created.
+      final next = await (store as FolderStore).addFolder(name);
       if (mounted) {
         setState(() {
           folders = next;

@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cancel_sync`, `check_kind`, `identity_secrets`, `imported`, `key_database_mode`, `key_database`, `lease`, `open_database`, `put_record`, `read_private_key`, `read_record`, `registry`, `save_identity`, `validate_host_routes`, `validate_references`, `validate`, `with_vault`, `within_folder`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Host`, `OpenVault`, `Secrets`, `SensitiveInput`, `Snippet`, `VaultLease`
+// These functions are ignored because they are not marked as `pub`: `cancel_sync`, `check_kind`, `identity_secrets`, `imported`, `key_database_mode`, `key_database`, `lease`, `merge_host_edit`, `open_database`, `put_record`, `read_private_key`, `read_record`, `registry`, `save_host_inner`, `save_identity`, `validate_conversations`, `validate_host_routes`, `validate_references`, `validate`, `with_vault`, `within_folder`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ConversationMessage`, `Conversation`, `Host`, `OpenVault`, `Secrets`, `SensitiveInput`, `Snippet`, `VaultLease`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `deref_mut`, `deref`, `drop`, `drop`
 
 /// Expensive SQLCipher KDF runs on the bridge worker pool, never the Flutter UI.
@@ -159,6 +159,23 @@ Future<String> vaultSaveHost({
   identity: identity,
 );
 
+/// Edit-safe save. `expected_host_json` is the record exactly as the editor
+/// opened it: fields this editor did not change keep the latest stored value,
+/// a field changed by both sides aborts the transaction, and a record deleted
+/// meanwhile is never resurrected. The identity write shares the transaction,
+/// so a rejected host change also discards a new credential.
+Future<String> vaultSaveHostChecked({
+  required String token,
+  required String hostJson,
+  required String expectedHostJson,
+  IdentityInput? identity,
+}) => RustLib.instance.api.crateApiVaultVaultSaveHostChecked(
+  token: token,
+  hostJson: hostJson,
+  expectedHostJson: expectedHostJson,
+  identity: identity,
+);
+
 Future<String> vaultAuthenticateIdentity({
   required String token,
   required String identityId,
@@ -195,6 +212,12 @@ Future<void> vaultDeleteFolder({
   path: path,
   deleteHosts: deleteHosts,
 );
+
+/// Adds one empty folder against the latest stored list. Concurrent writers in
+/// other windows are preserved; a name that already exists (as a folder or as a
+/// host group) is not duplicated.
+Future<String> vaultAddFolder({required String token, required String path}) =>
+    RustLib.instance.api.crateApiVaultVaultAddFolder(token: token, path: path);
 
 /// Rename a whole subtree atomically, retaining host and identity IDs.
 Future<String> vaultRenameFolder({

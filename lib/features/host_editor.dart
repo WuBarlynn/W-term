@@ -44,6 +44,10 @@ class _HostEditorState extends State<HostEditor> {
   );
   List<SavedIdentity> identities = [];
   late List<String> jumpHostIds = [...?widget.profile?.jumpHostIds];
+
+  /// Set after the host record was written once, so retrying a failed proxy
+  /// binding updates that record instead of creating a second host.
+  HostProfile? _savedHost;
   late String proxyBinding = widget.proxyBinding;
   bool staleProxy = false;
   late String icon = widget.profile?.icon ?? '';
@@ -183,10 +187,11 @@ class _HostEditorState extends State<HostEditor> {
       return;
     }
     final chosen = identities.where((i) => i.id == identityId).firstOrNull;
+    final base = _savedHost ?? widget.profile;
     late final HostProfile profile;
     try {
       profile = HostProfile(
-        id: widget.profile?.id ?? HostProfile.newId(),
+        id: base?.id ?? HostProfile.newId(),
         name: fields[0].text.trim(),
         host: fields[1].text.trim(),
         port: int.parse(fields[2].text),
@@ -198,8 +203,8 @@ class _HostEditorState extends State<HostEditor> {
             .where((v) => v.isNotEmpty)
             .toSet()
             .toList(),
-        favorite: widget.profile?.favorite ?? false,
-        identityId: mode == 'saved' ? identityId : '',
+        favorite: base?.favorite ?? false,
+        identityId: mode == 'saved' ? identityId : (base?.identityId ?? ''),
         jumpHostIds: jumpHostIds,
         startupCommand: startup.text.trim(),
         environment: environment.text
@@ -207,14 +212,16 @@ class _HostEditorState extends State<HostEditor> {
             .map((line) => line.trim())
             .where((line) => line.isNotEmpty && !line.startsWith('#'))
             .toList(),
-        wiki: widget.profile?.wiki ?? '',
+        wiki: base?.wiki ?? '',
         icon: icon,
       );
     } on FormatException catch (e) {
       setState(() => error = e.message);
       return;
     }
-    final draft = mode == 'password'
+    // The credential draft belongs to the first save only; a retry updates the
+    // record that was already written.
+    final draft = mode == 'password' && _savedHost == null
         ? IdentityDraft(
             name: '${profile.name} · ${profile.username}',
             username: profile.username,
@@ -226,13 +233,18 @@ class _HostEditorState extends State<HostEditor> {
     try {
       final saved = widget.credentials == null
           ? profile
-          : await widget.credentials!.saveHost(profile, draft);
+          : await widget.credentials!.saveHost(profile, draft, baseline: base);
+      _savedHost = saved;
       if (widget.proxies != null) {
         try {
           await widget.proxies!.setHostProxyBinding(saved.id, proxyBinding);
         } catch (e) {
           if (mounted) {
-            setState(() => error = '主机已保存，但代理设置失败：${userFacingError(e)}');
+            setState(
+              () => error =
+                  '主机已保存，但代理设置失败：${userFacingError(e)}。'
+                  '可直接重试，不会重复创建主机。',
+            );
           }
           return;
         }

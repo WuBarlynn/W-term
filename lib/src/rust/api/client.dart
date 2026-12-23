@@ -7,8 +7,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `begin_transfer`, `clear_transfer_progress`, `download_file_inner`, `mutable_remote_path`, `numbered_upload_path`, `replace_upload`, `report_transfer_progress`, `transfer_cancel_set`, `transfer_cancelled`, `transfer_progress_map`, `upload_file_with_policy_inner`, `upload_metadata`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `begin_transfer`, `clear_transfer_progress`, `download_file_inner`, `mutable_remote_path`, `numbered_upload_path`, `pump_terminal_output`, `replace_upload`, `report_transfer_progress`, `transfer_cancel_set`, `transfer_cancelled`, `transfer_progress_map`, `upload_file_with_policy_inner`, `upload_metadata`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `TerminalPumpEnd`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Stops an in-flight upload/download at the next chunk boundary. Returns
 /// false when the operation is not currently registered.
@@ -254,6 +255,19 @@ Future<String> previewText({
 }) => RustLib.instance.api.crateApiClientPreviewText(
   connectionId: connectionId,
   path: path,
+);
+
+/// Reads a regular remote file with a hard byte ceiling. Metadata rejects
+/// oversized files before any transfer, and the read itself stops one byte
+/// past the limit so an unknown or growing size cannot stream the whole file.
+Future<Uint8List> readRemoteFileLimited({
+  required String connectionId,
+  required String path,
+  required int maxBytes,
+}) => RustLib.instance.api.crateApiClientReadRemoteFileLimited(
+  connectionId: connectionId,
+  path: path,
+  maxBytes: maxBytes,
 );
 
 Future<AuthChallenge?> authChallenge({required String connectionId}) => RustLib

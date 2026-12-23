@@ -31,6 +31,11 @@ class FolderHosts extends MemoryHosts
   @override
   Future<void> writeFolders(List<String> next) async => folders = [...next];
   @override
+  Future<List<String>> addFolder(String path) async {
+    if (!folders.contains(path)) folders = [...folders, path];
+    return [...folders];
+  }
+  @override
   Future<String> renameFolder(String path, String name) async => path;
   @override
   Future<void> deleteFolder(String path, {bool deleteHosts = false}) async {}

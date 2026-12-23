@@ -1,6 +1,6 @@
 # 真机验收矩阵（D3）
 
-更新日期：2026-12-22。当前环境只有本地 macOS 构建机与 GitHub Actions CI，没有可用的 Windows x64、iPhone/iPad、Android、Ubuntu 桌面真机或隔离弱网测试网络；下表中所有真机流程均标记为 **未执行（环境受限）**，不以 CI 构建、模拟器、容器或单元测试替代真机结论。
+更新日期：2026-12-23。当前环境只有本地 macOS 构建机与 GitHub Actions CI，没有可用的 Windows x64、iPhone/iPad、Android、Ubuntu 桌面真机或隔离弱网测试网络；下表中所有真机流程均标记为 **未执行（环境受限）**，不以 CI 构建、模拟器、容器或单元测试替代真机结论。
 
 | 环境 | 必测流程 | 结果 | 记录内容 |
 | --- | --- | --- | --- |
@@ -15,13 +15,13 @@
 
 ## 已执行的自动化替代证据
 
-- Flutter 全量测试与 `flutter analyze`（当前 500 项通过）。
-- Rust 库测试（130 通过 / 20 忽略）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`。
+- Flutter 全量测试与 `flutter analyze`（当前 511 项通过）。
+- Rust 库测试（132 通过 / 20 忽略）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`。
 - `scripts/test-core.sh`：隔离回环 SSH/SFTP 夹具、Probe/代理/跳板/转发/SFTP/交互认证/终端正常 EOF 尾帧测试。
 - `scripts/test-vault-bridge.sh`：SQLCipher 保险库桥接。
 - 主分支与标签 GitHub Actions：macOS/iOS 模拟器构建、Windows Release + 安装器冒烟、Android APK 结构与固定签名指纹校验、Linux x64 / arm64 构建与包结构/ELF/版本字符串校验、发布附件校验与 `SHA256SUMS.txt`。
 - Linux 补充：arm64 包在 Ubuntu 24.04 arm64 容器（Xvfb + D-Bus）通过 `ldd` 与 12 秒启动冒烟。
-- 右侧栏状态/面板切换/悬浮拉手、监控解析与渐进刷新/悬停提示/网卡对齐/`ps` 过滤、AI 审批/预设/全上下文/思考回传/Enter 发送/侧栏布局、后台终端记录/未读、tmux 会话解析/新建、终端按钮路由由 `test/right_sidebar_test.dart`、`test/system_metrics_test.dart`、`test/system_monitor_panel_test.dart`、`test/ai_assistant_test.dart`、`test/ai_assistant_panel_test.dart`、`test/background_terminal_test.dart`、`test/tmux_sessions_test.dart`、`test/terminal_pane_input_route_test.dart` 覆盖；同步状态浮窗/同步设置/入口位置/浮窗锚定/后台同步关闭续跑/完成提示/窄屏/历史恢复由 `test/sync_status_popover_test.dart`、`test/workspace_layout_test.dart`、`test/sync_dialog_test.dart` 自动化覆盖；macOS 钥匙串单容器迁移由 `test/secure_store_test.dart` 覆盖；AI/MCP 终端执行记录浮层由 `test/background_terminal_test.dart` 覆盖；真实 macOS Gatekeeper 更新替换流程与稳定签名证书 Secret 下的标签构建仍需实机/发布验收；MCP 协议分发/工具确认令牌（单次使用、参数绑定）/无需审批模式/HTTP 认证/后台终端弹窗由 `test/mcp_server_test.dart` 覆盖，外部 SSH 链接（`ssh://`、Xshell、iTerm2 与启动参数）解析由 `test/deep_links_test.dart` 覆盖；真实 GitHub 双设备、各平台浮窗操作手感、外部 AI 客户端 MCP 连接与真实浏览器/堡垒机协议唤起仍需实机验收；检查更新 403 回退、发布 Atom/附件 HTML 解析与限流跳过由 `test/update_checker_test.dart` 本地 HTTP 测试覆盖，各平台真实代理/企业网络下的更新流程仍需实机验收。
+- 右侧栏状态/面板切换/悬浮拉手、监控解析与渐进刷新/悬停提示/网卡对齐/`ps` 过滤、AI 审批/预设/全上下文/思考回传/Enter 发送/侧栏布局、后台终端记录/未读、tmux 会话解析/新建、终端按钮路由由 `test/right_sidebar_test.dart`、`test/system_metrics_test.dart`、`test/system_monitor_panel_test.dart`、`test/ai_assistant_test.dart`、`test/ai_assistant_panel_test.dart`、`test/background_terminal_test.dart`、`test/tmux_sessions_test.dart`、`test/terminal_pane_input_route_test.dart` 覆盖；同步状态浮窗/同步设置/入口位置/浮窗锚定/后台同步关闭续跑/完成提示/窄屏/历史恢复由 `test/sync_status_popover_test.dart`、`test/workspace_layout_test.dart`、`test/sync_dialog_test.dart` 自动化覆盖；macOS 钥匙串单容器迁移由 `test/secure_store_test.dart` 覆盖；AI/MCP 终端执行记录浮层由 `test/background_terminal_test.dart` 覆盖；真实 macOS Gatekeeper 更新替换流程与稳定签名证书 Secret 下的标签构建仍需实机/发布验收；MCP 协议分发/工具确认令牌（单次使用、参数绑定）/无需审批模式/HTTP 认证/后台终端弹窗由 `test/mcp_server_test.dart` 覆盖，外部 SSH 链接（`ssh://`、Xshell、iTerm2 与启动参数）解析由 `test/deep_links_test.dart` 覆盖；真实 GitHub 双设备、各平台浮窗操作手感、外部 AI 客户端 MCP 连接与真实浏览器/堡垒机协议唤起仍需实机验收；检查更新 403 回退、发布 Atom/附件 HTML 解析与限流跳过由 `test/update_checker_test.dart` 本地 HTTP 测试覆盖，各平台真实代理/企业网络下的更新流程仍需实机验收；1.1.64 的手机状态保持/抽屉/边距/第二行快捷键由 `test/state_retention_test.dart` 覆盖，广播确认快照与深链接预填由 `test/handoff_scope_test.dart` 覆盖，macOS 未知版本/损坏容器/写入失败由 `test/secure_store_test.dart` 覆盖，主机编辑三方合并与文件夹原子追加由 `rust/src/api/vault.rs` 单元测试覆盖；真实输入法、键盘起落与小高度压力仍需真机验收。
 
 ## 真机执行要求
 

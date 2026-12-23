@@ -954,12 +954,49 @@ pub fn vault_save_host(
     host_json: String,
     identity: Option<IdentityInput>,
 ) -> Result<String> {
+    save_host_inner(token, host_json, None, identity)
+}
+
+/// Edit-safe save. `expected_host_json` is the record exactly as the editor
+/// opened it: fields this editor did not change keep the latest stored value,
+/// a field changed by both sides aborts the transaction, and a record deleted
+/// meanwhile is never resurrected. The identity write shares the transaction,
+/// so a rejected host change also discards a new credential.
+pub fn vault_save_host_checked(
+    token: String,
+    host_json: String,
+    expected_host_json: String,
+    identity: Option<IdentityInput>,
+) -> Result<String> {
+    save_host_inner(token, host_json, Some(expected_host_json), identity)
+}
+
+fn save_host_inner(
+    token: String,
+    host_json: String,
+    expected_host_json: Option<String>,
+    identity: Option<IdentityInput>,
+) -> Result<String> {
     let identity = identity.map(SensitiveInput);
     validate("hosts", &format!("[{host_json}]"))?;
     let mut host: Host = serde_json::from_str(&host_json)?;
+    let baseline = match expected_host_json {
+        Some(raw) => {
+            validate("hosts", &format!("[{raw}]"))?;
+            Some(serde_json::from_str::<Host>(&raw)?)
+        }
+        None => None,
+    };
     with_vault(&token, |db| {
         ensure!(imported(db)?, "请先完成迁移");
         let tx = db.transaction()?;
+        let mut hosts: Vec<Host> = serde_json::from_str(&read_record(&tx, "hosts")?)?;
+        if let Some(baseline) = baseline {
+            ensure!(baseline.id == host.id, "主机记录不匹配");
+            let current = hosts.iter().find(|h| h.id == host.id);
+            let current = current.context("主机已被删除，无法保存本次修改")?;
+            host = merge_host_edit(&host, &baseline, current)?;
+        }
         if let Some(input) = identity {
             host.identity_id = save_identity(&tx, input)?;
         }
@@ -972,7 +1009,6 @@ pub fn vault_save_host(
             )?;
         }
         let json = serde_json::to_string(&host)?;
-        let mut hosts: Vec<Host> = serde_json::from_str(&read_record(&tx, "hosts")?)?;
         hosts.retain(|h| h.id != host.id);
         hosts.push(host);
         validate_host_routes(&hosts)?;
@@ -980,6 +1016,50 @@ pub fn vault_save_host(
         tx.commit()?;
         Ok(json)
     })
+}
+
+/// Three-way merge for one host record. Only fields this editor changed are
+/// written; everything else keeps the latest stored value.
+fn merge_host_edit(edited: &Host, baseline: &Host, current: &Host) -> Result<Host> {
+    let mut merged = serde_json::to_value(current)?;
+    let edited = serde_json::to_value(edited)?;
+    let baseline = serde_json::to_value(baseline)?;
+    let (Some(merged_map), Some(edited_map), Some(baseline_map)) = (
+        merged.as_object_mut(),
+        edited.as_object(),
+        baseline.as_object(),
+    ) else {
+        return Err(anyhow!("主机记录格式无效"));
+    };
+    let null = serde_json::Value::Null;
+    let mut keys: Vec<&String> = baseline_map.keys().collect();
+    for key in edited_map.keys() {
+        if !baseline_map.contains_key(key) {
+            keys.push(key);
+        }
+    }
+    for key in keys {
+        let edited_value = edited_map.get(key).unwrap_or(&null);
+        let baseline_value = baseline_map.get(key).unwrap_or(&null);
+        if edited_value == baseline_value {
+            continue;
+        }
+        let current_value = merged_map.get(key).unwrap_or(&null);
+        if current_value == edited_value {
+            continue;
+        }
+        if current_value != baseline_value {
+            return Err(anyhow!(
+                "主机字段 {key} 已被其他窗口修改，请重新打开主机后再保存"
+            ));
+        }
+        if edited_value.is_null() {
+            merged_map.remove(key);
+        } else {
+            merged_map.insert(key.clone(), edited_value.clone());
+        }
+    }
+    serde_json::from_value(merged).map_err(|_| anyhow!("主机记录格式无效"))
 }
 pub async fn vault_authenticate_identity(
     token: String,
@@ -1074,6 +1154,35 @@ pub fn vault_delete_folder(token: String, path: String, delete_hosts: bool) -> R
         Ok(())
     })
 }
+/// Adds one empty folder against the latest stored list. Concurrent writers in
+/// other windows are preserved; a name that already exists (as a folder or as a
+/// host group) is not duplicated.
+pub fn vault_add_folder(token: String, path: String) -> Result<String> {
+    let path = path.trim().to_string();
+    ensure!(
+        !path.is_empty()
+            && path.len() <= 4096
+            && path.split('/').count() <= 16
+            && !path
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
+            && !path.chars().any(char::is_control),
+        "请输入有效的文件夹名称"
+    );
+    with_vault(&token, |db| {
+        ensure!(imported(db)?, "请先完成迁移");
+        let tx = db.transaction()?;
+        let mut folders: Vec<String> = serde_json::from_str(&read_record(&tx, "folders")?)?;
+        let hosts: Vec<Host> = serde_json::from_str(&read_record(&tx, "hosts")?)?;
+        if !folders.iter().any(|f| f == &path) && !hosts.iter().any(|h| h.group == path) {
+            folders.push(path);
+            put_record(&tx, "folders", &serde_json::to_string(&folders)?)?;
+            tx.commit()?;
+        }
+        Ok(serde_json::to_string(&folders)?)
+    })
+}
+
 /// Rename a whole subtree atomically, retaining host and identity IDs.
 pub fn vault_rename_folder(token: String, path: String, name: String) -> Result<String> {
     let leaf = name.trim();
@@ -2194,6 +2303,79 @@ mod tests {
         )
         .is_err());
         vault_lock(opened.token)?;
+        Ok(())
+    }
+
+    #[test]
+    fn checked_host_edit_keeps_concurrent_fields_and_rejects_conflicts() -> Result<()> {
+        let _serial = SERIAL.lock().unwrap();
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("checked.db").to_string_lossy().to_string();
+        let token = vault_open(path, "checked host fixture password".into(), true)?.token;
+        vault_import_legacy(token.clone(), "[]".into(), "[]".into())?;
+        let host = |name: &str, wiki: &str| {
+            serde_json::json!({
+                "id": "a", "name": name, "host": "a.example", "username": "wterm",
+                "port": 22, "group": "", "tags": [], "favorite": false, "wiki": wiki
+            })
+            .to_string()
+        };
+        let baseline = vault_save_host(token.clone(), host("Alpha", "old wiki"), None)?;
+        // Another window changes fields this editor does not touch.
+        vault_set_host_wiki(token.clone(), "a".into(), "new wiki".into())?;
+        vault_set_host_favorite(token.clone(), vec!["a".into()], true)?;
+
+        let saved = vault_save_host_checked(
+            token.clone(),
+            host("Alpha 2", "old wiki"),
+            baseline.clone(),
+            None,
+        )?;
+        let saved: serde_json::Value = serde_json::from_str(&saved)?;
+        assert_eq!(saved["name"], "Alpha 2");
+        assert_eq!(saved["wiki"], "new wiki");
+        assert_eq!(saved["favorite"], true);
+
+        // Both sides changed the name: the save is rejected and nothing lands.
+        assert!(vault_save_host_checked(
+            token.clone(),
+            host("Mine", "new wiki"),
+            baseline.clone(),
+            None
+        )
+        .is_err());
+        let hosts: Vec<serde_json::Value> =
+            serde_json::from_str(&vault_read(token.clone(), "hosts".into())?)?;
+        assert_eq!(hosts.len(), 1);
+        assert_eq!(hosts[0]["name"], "Alpha 2");
+
+        // A record deleted meanwhile is never resurrected.
+        vault_delete_hosts(token.clone(), vec!["a".into()])?;
+        assert!(vault_save_host_checked(token.clone(), host("Back", ""), baseline, None).is_err());
+        assert_eq!(vault_read(token.clone(), "hosts".into())?, "[]");
+        vault_lock(token)?;
+        Ok(())
+    }
+
+    #[test]
+    fn folder_add_matches_latest_list_without_duplicates() -> Result<()> {
+        let _serial = SERIAL.lock().unwrap();
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("folders.db").to_string_lossy().to_string();
+        let token = vault_open(path, "folder add fixture password".into(), true)?.token;
+        vault_import_legacy(token.clone(), "[]".into(), "[\"Work\"]".into())?;
+        let added: Vec<String> =
+            serde_json::from_str(&vault_add_folder(token.clone(), "Personal".into())?)?;
+        assert_eq!(added, vec!["Work", "Personal"]);
+        let again: Vec<String> =
+            serde_json::from_str(&vault_add_folder(token.clone(), "Personal".into())?)?;
+        assert_eq!(again.len(), 2);
+        let work: Vec<String> =
+            serde_json::from_str(&vault_add_folder(token.clone(), "Work".into())?)?;
+        assert_eq!(work.len(), 2);
+        assert!(vault_add_folder(token.clone(), "a//b".into()).is_err());
+        assert!(vault_add_folder(token.clone(), "  ".into()).is_err());
+        vault_lock(token)?;
         Ok(())
     }
 }

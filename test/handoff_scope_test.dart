@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/download_batch.dart';
+import 'package:wterm/app/deep_links.dart';
 import 'package:wterm/app/host_store.dart';
 import 'package:wterm/app/identity_store.dart';
 import 'package:wterm/app/transfer_cancel.dart';
@@ -31,8 +32,9 @@ class MemoryHosts implements HostStore, IdentityStore {
   @override
   Future<HostProfile> saveHost(
     HostProfile profile,
-    IdentityDraft? draft,
-  ) async {
+    IdentityDraft? draft, {
+    HostProfile? baseline,
+  }) async {
     saves++;
     throw StateError('模拟存储已拦截保存请求');
   }
@@ -64,7 +66,11 @@ class FakeApi implements RustLibApi {
   }
 
   @override
-  dynamic noSuchMethod(Invocation call) => super.noSuchMethod(call);
+  dynamic noSuchMethod(Invocation call) {
+    // Detached in-memory sessions call disconnect on dispose.
+    if (call.isMethod) return Future<void>.value();
+    return super.noSuchMethod(call);
+  }
 }
 
 Future<void> showFiles(WidgetTester t, String? cwd) async {
@@ -203,5 +209,61 @@ void main() {
     await t.pumpAndSettle();
     final s = t.state<FilesPaneState>(find.byType(FilesPane));
     expect(s.selected, {'/home/demo/main.dart'});
+  });
+
+  testWidgets('R1 确认期间新增会话会中止本次广播', (t) async {
+    final store = MemoryHosts()..rows = [];
+    await t.pumpWidget(WTermApp(home: Workspace(hostStore: store)));
+    await t.pumpAndSettle();
+    final dynamic workspace = t.state(find.byType(Workspace));
+    workspace.debugAddSession();
+    workspace.debugAddSession();
+    await t.pumpAndSettle();
+
+    await t.tap(find.byTooltip('广播输入').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('全部已连接会话'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('向全部 2 台已连接会话广播输入'), findsOneWidget);
+
+    // A third session appears while the confirmation dialog is still open.
+    workspace.debugAddSession();
+    await t.pumpAndSettle();
+    await t.tap(find.text('开始广播'));
+    await t.pumpAndSettle();
+
+    expect(find.textContaining('已连接会话在确认期间发生变化'), findsOneWidget);
+    expect(find.byTooltip('停止广播'), findsNothing);
+
+    // Retrying with a stable set starts the broadcast.
+    await t.tap(find.byTooltip('广播输入').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('全部已连接会话'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('向全部 3 台已连接会话广播输入'), findsOneWidget);
+    await t.tap(find.text('开始广播'));
+    await t.pumpAndSettle();
+    expect(find.byTooltip('停止广播'), findsOneWidget);
+  });
+
+  testWidgets('R3 深链接预填不被当成已删除主机', (t) async {
+    final store = KeychainHostStore();
+    await t.pumpWidget(WTermApp(home: Workspace(hostStore: store)));
+    await t.pumpAndSettle();
+    pendingDeepLink.value = Uri.parse(
+      'wterm://connect?host=demo.invalid&username=demo',
+    );
+    await t.pumpAndSettle();
+    expect(find.byType(ConnectDialog), findsOneWidget);
+    expect(find.textContaining('已被删除'), findsNothing);
+    await t.tap(
+      find.descendant(
+        of: find.byType(ConnectDialog),
+        matching: find.widgetWithText(TextButton, '取消'),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(await store.read(), isEmpty);
+    expect(find.byType(ConnectDialog), findsNothing);
   });
 }

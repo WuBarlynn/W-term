@@ -29,6 +29,14 @@ class MemoryLibrary
   }
 
   @override
+  Future<List<String>> addFolder(String path) async {
+    if (!folders.contains(path) && !hosts.any((h) => h.group == path)) {
+      folders = [...folders, path];
+    }
+    return [...folders];
+  }
+
+  @override
   Future<String> renameFolder(String path, String name) async {
     final parts = path.split('/')..removeLast();
     final destination = [...parts, name].join('/');
@@ -81,7 +89,11 @@ class MemoryLibrary
   }
 
   @override
-  Future<HostProfile> saveHost(HostProfile h, IdentityDraft? d) async {
+  Future<HostProfile> saveHost(
+    HostProfile h,
+    IdentityDraft? d, {
+    HostProfile? baseline,
+  }) async {
     final id = d == null ? h.identityId : await saveIdentity(d);
     final result = HostProfile.fromJson({...h.toJson(), 'identityId': id});
     hosts.removeWhere((v) => v.id == h.id);

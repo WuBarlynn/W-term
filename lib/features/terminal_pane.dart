@@ -68,11 +68,21 @@ class TerminalPane extends StatefulWidget {
   final VoidCallback? onOpenMonitor;
   final VoidCallback? onOpenBackground;
   final VoidCallback? onOpenTmux;
+  final VoidCallback? onShowAi;
+  final VoidCallback? onShowMonitor;
+  final VoidCallback? onShowTmux;
+  final VoidCallback? onOpenPanel;
   final bool filesOpen;
   final bool aiOpen;
   final bool monitorOpen;
   final bool backgroundOpen;
   final bool tmuxOpen;
+  final bool phone;
+  final bool landscapePhone;
+  final bool panelCovered;
+  final bool panelOpen;
+  final bool focusMode;
+  final VoidCallback? onExitFocus;
   final VoidCallback onActivate;
   final VoidCallback? onSplitHorizontal;
   final VoidCallback? onSplitVertical;
@@ -99,11 +109,21 @@ class TerminalPane extends StatefulWidget {
     this.onOpenMonitor,
     this.onOpenBackground,
     this.onOpenTmux,
+    this.onShowAi,
+    this.onShowMonitor,
+    this.onShowTmux,
+    this.onOpenPanel,
     this.filesOpen = false,
     this.aiOpen = false,
     this.monitorOpen = false,
     this.backgroundOpen = false,
     this.tmuxOpen = false,
+    this.phone = false,
+    this.landscapePhone = false,
+    this.panelCovered = false,
+    this.panelOpen = false,
+    this.focusMode = false,
+    this.onExitFocus,
     required this.onActivate,
     this.onSplitHorizontal,
     this.onSplitVertical,
@@ -233,6 +253,9 @@ class _TerminalPaneState extends State<TerminalPane> {
     }
     if (widget.active != oldWidget.active) {
       _updateCursorBlink();
+    }
+    if (widget.panelCovered && !oldWidget.panelCovered && focus.hasFocus) {
+      focus.unfocus();
     }
     if (!widget.active) _removeSelectionMenu();
     _wasActive = widget.active;
@@ -583,7 +606,10 @@ class _TerminalPaneState extends State<TerminalPane> {
       widget.session.sendToCurrentSession(text, record: record);
 
   void _focus() {
-    if (mounted && widget.active) focus.requestFocus();
+    // A terminal hidden behind a full-screen panel must never keep or request
+    // the input focus: the keyboard would type into an invisible shell.
+    if (!mounted || !widget.active || widget.panelCovered) return;
+    focus.requestFocus();
   }
 
   void _selectionForCopy() {
@@ -2169,8 +2195,9 @@ class _TerminalPaneState extends State<TerminalPane> {
     if (value == 'reconnect') {
       widget.onReconnect?.call();
     } else if (value == 'ai') {
-      if (widget.onOpenAi != null) {
-        widget.onOpenAi!();
+      final show = widget.onShowAi ?? widget.onOpenAi;
+      if (show != null) {
+        show();
       } else {
         await showDialog<void>(
           context: context,
@@ -2180,8 +2207,9 @@ class _TerminalPaneState extends State<TerminalPane> {
     } else if (value == 'share-image') {
       await shareImage();
     } else if (value == 'tmux') {
-      if (widget.onOpenTmux != null) {
-        widget.onOpenTmux!();
+      final show = widget.onShowTmux ?? widget.onOpenTmux;
+      if (show != null) {
+        show();
       } else {
         await showDialog<void>(
           context: context,
@@ -2192,8 +2220,9 @@ class _TerminalPaneState extends State<TerminalPane> {
         );
       }
     } else if (value == 'monitor') {
-      if (widget.onOpenMonitor != null) {
-        widget.onOpenMonitor!();
+      final show = widget.onShowMonitor ?? widget.onOpenMonitor;
+      if (show != null) {
+        show();
       } else {
         await showDialog<void>(
           context: context,
@@ -2412,12 +2441,18 @@ class _TerminalPaneState extends State<TerminalPane> {
       pluginSettings.showSessionInfo ||
       (pluginSettings.showMachineInfo && !widget.session.isLocal);
 
+  /// Phones get a tighter frame so columns are not lost to blank margins.
+  double get _terminalInset => widget.phone ? 6 : 12;
+
   bool get _hasMetrics =>
       _latencyMs != null || _cpuPercent != null || _memoryPercent != null;
 
   Widget _toolbar() => LayoutBuilder(
     builder: (context, constraints) {
-      final compact = constraints.maxWidth < 520;
+      final compact = widget.phone || constraints.maxWidth < 520;
+      // Landscape phones keep the shortcut keys on the second row instead of a
+      // fourth bar at the bottom of the terminal.
+      final inlineKeys = widget.landscapePhone;
       final broadcasting = widget.broadcastScope != BroadcastScope.off;
       final showMetrics =
           !broadcasting &&
@@ -2438,8 +2473,13 @@ class _TerminalPaneState extends State<TerminalPane> {
             '${ended ? '已断开 · ' : ''}${widget.session.title}'
             '${broadcasting ? ' · 广播共 $sessions 台' : ''}',
             broadcasting,
-            flex: showMetrics ? 2 : 3,
+            flex: inlineKeys ? 1 : (showMetrics ? 2 : 3),
           ),
+          if (inlineKeys)
+            Expanded(
+              flex: 4,
+              child: SizedBox(height: 34, child: _shortcutStrip(inline: true)),
+            ),
           if (showMetrics)
             Expanded(
               flex: constraints.maxWidth >= 1000 ? 6 : 4,
@@ -2470,7 +2510,8 @@ class _TerminalPaneState extends State<TerminalPane> {
                 size: 17,
               ),
             ),
-          if (constraints.maxWidth >= 360 &&
+          if (!widget.phone &&
+              constraints.maxWidth >= 360 &&
               (widget.onOpenForwarding != null || widget.onToggleFiles != null))
             Container(
               height: 30,
@@ -2529,7 +2570,9 @@ class _TerminalPaneState extends State<TerminalPane> {
                 ],
               ),
             ),
-          if (constraints.maxWidth >= 700 && widget.onOpenAi != null)
+          if (!widget.phone &&
+              constraints.maxWidth >= 700 &&
+              widget.onOpenAi != null)
             IconButton(
               tooltip: widget.aiOpen ? '关闭 AI 助手' : 'AI 助手',
               visualDensity: VisualDensity.compact,
@@ -2544,7 +2587,9 @@ class _TerminalPaneState extends State<TerminalPane> {
                 size: 17,
               ),
             ),
-          if (constraints.maxWidth >= 700 && widget.onOpenMonitor != null)
+          if (!widget.phone &&
+              constraints.maxWidth >= 700 &&
+              widget.onOpenMonitor != null)
             IconButton(
               tooltip: widget.monitorOpen ? '关闭系统监控' : '系统监控',
               visualDensity: VisualDensity.compact,
@@ -2559,7 +2604,9 @@ class _TerminalPaneState extends State<TerminalPane> {
                 size: 17,
               ),
             ),
-          if (constraints.maxWidth >= 700 && widget.onOpenTmux != null)
+          if (!widget.phone &&
+              constraints.maxWidth >= 700 &&
+              widget.onOpenTmux != null)
             IconButton(
               tooltip: widget.tmuxOpen ? '关闭 tmux 面板' : 'tmux 会话',
               visualDensity: VisualDensity.compact,
@@ -2585,6 +2632,60 @@ class _TerminalPaneState extends State<TerminalPane> {
                 Icons.close_fullscreen,
                 color: Color(0xffa5adba),
                 size: 16,
+              ),
+            ),
+          // Phone second row: the file panel and the right sidebar live here
+          // instead of floating over the terminal grid.
+          if (widget.phone && widget.onToggleFiles != null)
+            IconButton(
+              tooltip: widget.filesOpen ? '收起文件面板' : '打开文件面板',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 36, height: 30),
+              onPressed: widget.onToggleFiles,
+              icon: Icon(
+                widget.filesOpen ? Icons.folder_open : Icons.folder_outlined,
+                color: widget.filesOpen
+                    ? const Color(0xff8ecdf5)
+                    : const Color(0xffa5adba),
+                size: 18,
+              ),
+            ),
+          if (widget.phone && widget.onOpenPanel != null)
+            IconButton(
+              tooltip: widget.panelOpen ? '关闭侧边栏' : '侧边栏',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 36, height: 30),
+              onPressed: widget.onOpenPanel,
+              icon: Icon(
+                widget.panelOpen
+                    ? Icons.view_sidebar
+                    : Icons.view_sidebar_outlined,
+                color: widget.panelOpen
+                    ? const Color(0xff8ecdf5)
+                    : const Color(0xffa5adba),
+                size: 18,
+              ),
+            ),
+          if (widget.phone)
+            TerminalCommandOverlay(
+              connectionId: widget.session.connectionId,
+              onOpenBackground: widget.onOpenBackground,
+              inline: true,
+            ),
+          if (widget.focusMode && widget.onExitFocus != null)
+            IconButton(
+              key: const ValueKey('focus-exit-toolbar-button'),
+              tooltip: '退出聚焦模式',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 30),
+              onPressed: widget.onExitFocus,
+              icon: const Icon(
+                Icons.fullscreen_exit,
+                color: Color(0xffffc66d),
+                size: 18,
               ),
             ),
           if (widget.onBroadcastChanged != null && broadcasting)
@@ -2947,10 +3048,10 @@ class _TerminalPaneState extends State<TerminalPane> {
                                     TerminalView(
                                       key: _terminalViewKey,
                                       padding: EdgeInsets.fromLTRB(
-                                        12,
-                                        12,
-                                        12,
-                                        12 +
+                                        _terminalInset,
+                                        _terminalInset,
+                                        _terminalInset,
+                                        _terminalInset +
                                             terminalAppearance.bottomPadding
                                                 .toDouble(),
                                       ),
@@ -3314,14 +3415,15 @@ class _TerminalPaneState extends State<TerminalPane> {
                         right: 0,
                         child: _pinnedDock(pins),
                       ),
-                    Positioned(
-                      top: 10,
-                      right: dock ? 66 : 10,
-                      child: TerminalCommandOverlay(
-                        connectionId: widget.session.connectionId,
-                        onOpenBackground: widget.onOpenBackground,
+                    if (!widget.phone)
+                      Positioned(
+                        top: 10,
+                        right: dock ? 66 : 10,
+                        child: TerminalCommandOverlay(
+                          connectionId: widget.session.connectionId,
+                          onOpenBackground: widget.onOpenBackground,
+                        ),
                       ),
-                    ),
                   ],
                 );
               },
@@ -3436,42 +3538,53 @@ class _TerminalPaneState extends State<TerminalPane> {
                 ],
               ),
             ),
-          if (MediaQuery.sizeOf(context).width < 900)
+          if (!widget.landscapePhone && MediaQuery.sizeOf(context).width < 900)
             Container(
               color: const Color(0xff161c24),
               height: 46,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final key in const [
-                    ('Esc', '\x1b'),
-                    ('Tab', '\t'),
-                    ('Ctrl-C', '\x03'),
-                    ('Ctrl-D', '\x04'),
-                    ('Ctrl-L', '\x0c'),
-                    ('↑', '\x1b[A'),
-                    ('↓', '\x1b[B'),
-                    ('←', '\x1b[D'),
-                    ('→', '\x1b[C'),
-                  ])
-                    TextButton(
-                      onPressed: ended
-                          ? null
-                          : () {
-                              _sendInput(key.$2);
-                              _focus();
-                            },
-                      child: Text(
-                        key.$1,
-                        style: const TextStyle(color: Colors.white70),
-                      ),
-                    ),
-                ],
-              ),
+              child: _shortcutStrip(),
             ),
         ],
       ),
     ),
+  );
+
+  /// The nine on-screen keys shared by the portrait bottom bar and the
+  /// landscape second row. Sending, disabled state and focus return identical.
+  Widget _shortcutStrip({bool inline = false}) => ListView(
+    scrollDirection: Axis.horizontal,
+    padding: inline
+        ? const EdgeInsets.symmetric(horizontal: 4)
+        : EdgeInsets.zero,
+    children: [
+      for (final key in const [
+        ('Esc', '\x1b'),
+        ('Tab', '\t'),
+        ('Ctrl-C', '\x03'),
+        ('Ctrl-D', '\x04'),
+        ('Ctrl-L', '\x0c'),
+        ('↑', '\x1b[A'),
+        ('↓', '\x1b[B'),
+        ('←', '\x1b[D'),
+        ('→', '\x1b[C'),
+      ])
+        TextButton(
+          onPressed: ended
+              ? null
+              : () {
+                  _sendInput(key.$2);
+                  _focus();
+                },
+          style: inline
+              ? TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  minimumSize: const Size(44, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                )
+              : null,
+          child: Text(key.$1, style: const TextStyle(color: Colors.white70)),
+        ),
+    ],
   );
 }
 

@@ -837,6 +837,39 @@ pub async fn preview_text(connection_id: String, path: String) -> Result<String>
     String::from_utf8(bytes).context("File is not UTF-8 text")
 }
 
+/// Reads a regular remote file with a hard byte ceiling. Metadata rejects
+/// oversized files before any transfer, and the read itself stops one byte
+/// past the limit so an unknown or growing size cannot stream the whole file.
+pub async fn read_remote_file_limited(
+    connection_id: String,
+    path: String,
+    max_bytes: u64,
+) -> Result<Vec<u8>> {
+    let sftp = session::sftp(&connection_id).await?;
+    let before = sftp.metadata(&path).await?;
+    if !before.is_regular() {
+        bail!("Only regular files can be read");
+    }
+    if let Some(size) = before.size {
+        if size > max_bytes {
+            bail!("File size {size} bytes exceeds {max_bytes} byte limit");
+        }
+    }
+    let file = sftp.open(&path).await?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .await?;
+    if bytes.len() as u64 > max_bytes {
+        bail!("File size exceeds {max_bytes} byte limit");
+    }
+    let after = sftp.metadata(&path).await?;
+    if before.size != after.size || before.mtime != after.mtime {
+        bail!("Remote file changed during read; retry");
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod terminal_pump_tests {
     use super::{pump_terminal_output, TerminalPumpEnd};

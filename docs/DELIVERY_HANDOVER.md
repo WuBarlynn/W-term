@@ -1,10 +1,10 @@
 # W Term 完整交接文档（给后续 AI / 开发者）
 
-> 更新日期：2026-12-22
+> 更新日期：2026-12-23
 > 仓库：`WuBarlynn/W-term`（公开 MIT 项目）
-> 当前版本：**1.1.63 (196)**
-> 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.63
-> 默认分支：`main`（最近发布验证提交 `c05a3d8`，本文档更新前）
+> 当前版本：**1.1.64 (197)**
+> 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.64
+> 默认分支：`main`（最近发布验证提交待本次发布后回填，本文档更新前）
 
 本文档用于冷启动交接。开始修改前，请同时阅读：
 
@@ -14,7 +14,7 @@
 - [MCP.md](MCP.md)：MCP 服务端点、工具、确认协议、无需审批模式与安全边界
 - [EXTERNAL_SSH_LINKS.md](EXTERNAL_SSH_LINKS.md)：外部 SSH 链接协议
 - [MACOS_SIGNING.md](MACOS_SIGNING.md)：macOS 自签名、CI Secret、更新隔离与钥匙串单容器
-- [RELEASE_NOTES_1.1.63.md](RELEASE_NOTES_1.1.63.md)：当前版本说明
+- [RELEASE_NOTES_1.1.64.md](RELEASE_NOTES_1.1.64.md)：当前版本说明
 
 ---
 
@@ -22,19 +22,20 @@
 
 | 项目 | 状态 |
 |---|---|
-| 当前版本 | 1.1.63 (196) |
-| 当前 Release | v1.1.63，已发布，9 个附件与 `SHA256SUMS.txt` |
-| 主分支最终 CI | 成功（`validate` / `windows` / `android` / `linux x64` / `linux arm64`） |
-| 标签工作流 | build 任务全部成功；`publish` 因 macOS runner 容量排队被取消，按回退流程本地校验并发布 |
-| Flutter 测试 | 全量 **500 项通过**，`flutter analyze` 无问题 |
-| Rust 核心 | 最近几轮未改动；CI 继续运行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh`，基线 **130 passed / 20 ignored** |
-| 版本常量 | `pubspec.yaml` `1.1.63+196`，`lib/app/update_checker.dart` `appVersion='1.1.63'` / `appBuild='196'`，README/STATUS/审计/路线图同步 |
+| 当前版本 | 1.1.64 (197) |
+| 当前 Release | v1.1.64，发布流程进行中（附件与校验结果发布后回填） |
+| 主分支最终 CI | 发布后回填 |
+| 标签工作流 | 发布后回填 |
+| Flutter 测试 | 全量 **511 项通过**，`flutter analyze` 无问题 |
+| Rust 核心 | 本轮新增编辑安全保存与文件夹原子追加；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh` 通过，基线 **132 passed / 20 ignored** |
+| 版本常量 | `pubspec.yaml` `1.1.64+197`，`lib/app/update_checker.dart` `appVersion='1.1.64'` / `appBuild='197'`，README/STATUS/审计/路线图同步 |
 | 平台产物 | macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android 通用 APK（固定签名）、Ubuntu 24.04 Linux x64/arm64 tar.gz |
-| 本地未跟踪文件 | `docs/DEEPSEEK_OPTIMIZATION_HANDOFF.md`、`docs/reviews/`、`ios/Podfile*`、`macos/Podfile*`（**不要提交**） |
+| 本地未跟踪文件 | `docs/DEEPSEEK_OPTIMIZATION_HANDOFF.md`、`docs/DEEPSEEK_REVIEW_1.1.63.md`、`docs/reviews/`、`ios/Podfile*`、`macos/Podfile*`（**不要提交**） |
 | 已知运行环境 | 本机 macOS arm64，项目 `.toolchains/` 内有 Flutter 3.47.4 / Dart 3.13.3 / Rust 1.98.1；GitHub Actions 使用 `macos-15`、Ubuntu 24.04 x64/arm64 |
 
 ### 最近版本
 
+- **1.1.64 (197)**：按 1.1.63 增量复核完成手机排版与状态保持（聚焦/面板/旋转不重建终端、横屏主机抽屉、第二行工具栏与横屏快捷键、手机终端边距 12→6、AI/MCP 记录收进第二行），并修复广播确认期间成员变化、macOS 单容器未知版本/损坏保护、`wterm://connect` 预填误判、主机编辑三方合并与代理绑定重试、空文件夹原子追加、MCP 有界读取与连接等待超时取消。
 - **1.1.63 (196)**：macOS 新增 `WTermSecureStorage`，将约 7 个 `flutter_secure_storage_service` 钥匙串旧项惰性迁移并合并为单个 `W Term 安全存储` 容器项，减少每次更新后的连续钥匙串授权弹窗。
 - **1.1.62 (195)**：修复 macOS 更新 DMG 继承 `com.apple.quarantine` 及每次替换新临时证书导致 Gatekeeper 拒绝打开；CI 支持稳定 macOS 签名证书 Secret 与证书指纹校验；终端新增 AI/MCP 执行记录浮层；移除右上角普通后台终端快捷按钮（保留 MCP 后台终端入口）。
 - **1.1.61 (194)**：MCP 危险操作确认改为返回一次性 `confirmation_token` 给调用方 AI 向用户确认后重试；新增持久化无需审批模式；MCP 扩展至 46 个工具与 prompts；新增 `ssh://`、Xshell、iTerm2 外部 SSH 链接解析与一次性凭据临时连接；macOS/Windows/Linux 协议注册。
@@ -43,7 +44,7 @@
 - **1.1.58 (191)**：顶部栏空白清理、AI Markdown、AI 配置跨平台共享同步、SQLCipher `conversations` 历史与 8 分片 `ai-history-*` 兼容同步。
 - **1.1.57 (190)**：AI Enter 发送/去命令气泡/`reasoning_content` 回传；tmux 解析/新建修复；后台终端未读红点；系统监控渐进刷新/百分比/网卡对齐/过滤 `ps` 误报；侧栏拉手样式精简。
 
-更早历史见 `docs/STATUS.md`（含 1.1.0–1.1.59 每次发布 CI/标签工作流链接与附件验证结果）。
+更早历史见 `docs/STATUS.md`（含 1.1.0–1.1.64 每次发布 CI/标签工作流链接与附件验证结果）。
 
 ---
 
@@ -110,7 +111,7 @@
 | `windows/runner/` / `linux/` | Windows/Linux Runner，平台集成与协议注册（Windows `main.cpp` 使用 app_links `SendAppLinkToInstance`） |
 | `.github/workflows/build.yml` / `linux.yml` | 统一 Build 工作流 + Linux x64/arm64 可复用/手动工作流 |
 | `scripts/` | 构建/打包/发布校验/测试脚本；`macos-signing-fingerprint.txt` 稳定证书 SHA-256 指纹；`android-signing-fingerprint.txt` |
-| `test/` | 500 项 Flutter 测试 |
+| `test/` | 511 项 Flutter 测试 |
 | `docs/` | STATUS、功能审计、路线图、同步/转发/代理/保险库/签名/MCP/外部链接专题文档与 Release Notes |
 
 ---
@@ -214,7 +215,7 @@
 source scripts/env.sh            # CARGO_HOME/RUSTUP_HOME/PUB_CACHE/PATH，并设置 NO_PROXY
 flutter pub get --enforce-lockfile
 flutter analyze
-flutter test                     # 全量 500 项（macOS 测试环境执行）
+flutter test                     # 全量 511 项（macOS 测试环境执行）
 flutter test test/secure_store_test.dart   # 新包装器定向测试
 ```
 
@@ -242,7 +243,7 @@ WTERM_MACOS_ARCH=x86_64 bash scripts/package-macos-dmg.sh  # ...-intel.dmg
 - **本地构建 Pods 坑**：若 `xcodebuild` 报 `/Target Support Files/Pods-Runner/Pods-Runner-frameworks-Release-input-files.xcfilelist` 找不到，先在 `macos/Flutter/Flutter-Release.xcconfig` / `Flutter-Debug.xcconfig` 顶部临时加 `#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner-<config>.xcconfig"`（或完成本地 pod 集成），构建/打包后再 `git checkout --` 还原这些生成文件。`scripts/build-macos-signed.sh` 生成后要核对 `codesign --verify --deep --strict`、`Authority=W Term Vault Code Signing` 与 designated requirement leaf `df8e0619...`。
 - 本地 Apple 调试构建/模拟器构建会改 `ios/Podfile*`、`macos/Podfile*`、xcconfig、pbxproj、workspace 文件与 `analysis_options.yaml`；提交前 revert 生成改动（`git status` 只保留业务源码/文档）。
 - 测试工具：`test/secure_store_test.dart` 验证迁移单容器/墓碑；`test/mcp_server_test.dart`（5 项）覆盖工具/prompts/确认令牌单次使用与参数绑定/无需审批/HTTP 认证/后台终端弹窗；`test/deep_links_test.dart`（7 项）覆盖外部链接；`test/background_terminal_test.dart`（4 项）覆盖 AI/MCP 命令记录浮层；其余 490 项见 `test/`。
-- Rust CI 基线：**130 passed / 20 ignored**（最近几轮未改 Rust，CI 仍执行 fmt/clippy/test-core/vault bridge）。
+- Rust CI 基线：**132 passed / 20 ignored**（本轮新增编辑安全保存与文件夹原子追加用例；CI 继续执行 fmt/clippy/test-core/vault bridge）。
 
 ---
 
@@ -313,10 +314,10 @@ WTERM_MACOS_ARCH=x86_64 bash scripts/package-macos-dmg.sh  # ...-intel.dmg
 
 ## 10. 交接检查清单
 
-- [ ] 已读 `docs/STATUS.md` 顶部（1.1.63/1.1.62/1.1.61……）与 `docs/CLOUDTERM_FEATURE_AUDIT.md`“仍未完成”。
+- [ ] 已读 `docs/STATUS.md` 顶部（1.1.64/1.1.63/1.1.62……）与 `docs/CLOUDTERM_FEATURE_AUDIT.md`“仍未完成”。
 - [ ] `git status` 仅业务改动；未跟踪的 Podfile、xcconfig、`docs/reviews/`、`docs/DEEPSEEK_OPTIMIZATION_HANDOFF.md` 不被提交。
 - [ ] 版本常量三处同步；Release Notes 已创建；README/docs 已同步。
-- [ ] `flutter analyze`、`flutter test` 通过（当前 500 项）；Rust 改动时跑 fmt/clippy/test-core/vault bridge/codegen。
+- [ ] `flutter analyze`、`flutter test` 通过（当前 511 项）；Rust 改动时跑 fmt/clippy/test-core/vault bridge/codegen。
 - [ ] 主分支 CI 全绿后再打 `v*` 标签。
 - [ ] 标签构建或回退流程完成，9 项附件与校验值、签名/版本已复核，STATUS/HANDOVER/Release Notes 证据已更新并推送。
 - [ ] 未向终端添加自动命令/探针；未恢复普通右上角后台终端按钮；未提交任何密钥/真实数据；未启用被延期的云端范围。

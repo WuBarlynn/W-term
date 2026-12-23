@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
 import 'secure_store.dart';
 
 class HostProfile {
@@ -158,6 +159,9 @@ abstract interface class HostMutationStore {
 abstract interface class FolderStore {
   Future<List<String>> readFolders();
   Future<void> writeFolders(List<String> folders);
+
+  /// Appends one folder against the latest stored list and returns the result.
+  Future<List<String>> addFolder(String path);
 }
 
 class KeychainHostStore implements HostStore, FolderStore {
@@ -195,6 +199,16 @@ class KeychainHostStore implements HostStore, FolderStore {
       key: 'wterm.host-folders.v1',
       value: jsonEncode({'version': 1, 'folders': folders}),
     );
+  }
+
+  @override
+  Future<List<String>> addFolder(String path) async {
+    final folders = await readFolders();
+    if (!folders.contains(path)) {
+      folders.add(path);
+      await writeFolders(folders);
+    }
+    return folders;
   }
 
   @override

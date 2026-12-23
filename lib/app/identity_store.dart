@@ -35,7 +35,15 @@ abstract interface class IdentityStore {
   Future<List<SavedIdentity>> identities();
   Future<String> saveIdentity(IdentityDraft draft);
   Future<void> deleteIdentity(String id);
-  Future<HostProfile> saveHost(HostProfile profile, IdentityDraft? draft);
+
+  /// Saves a host and optional new credential in one transaction. [baseline]
+  /// is the record as the editor opened it: fields this edit did not change
+  /// keep the latest stored value instead of overwriting concurrent edits.
+  Future<HostProfile> saveHost(
+    HostProfile profile,
+    IdentityDraft? draft, {
+    HostProfile? baseline,
+  });
   Future<String> authenticateIdentity(
     String identityId,
     String connectionId,

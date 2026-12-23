@@ -41,6 +41,12 @@ class FakeVault implements VaultSession {
   Future<void> writeFolders(List<String> f) async {
     folders = f;
   }
+
+  @override
+  Future<List<String>> addFolder(String path) async {
+    if (!folders.contains(path)) folders = [...folders, path];
+    return folders;
+  }
 }
 
 class FakeService implements VaultService {
