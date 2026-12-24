@@ -307,6 +307,10 @@ struct Conversation {
     #[serde(rename = "updatedAt")]
     updated_at: u64,
     messages: Vec<ConversationMessage>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    host: String,
+    #[serde(default, rename = "hostName", skip_serializing_if = "String::is_empty")]
+    host_name: String,
 }
 
 fn validate_conversations(json: &str) -> Result<()> {
@@ -332,6 +336,14 @@ fn validate_conversations(json: &str) -> Result<()> {
             "AI 对话标题无效"
         );
         ensure!(item.updated_at >= item.created_at, "AI 对话时间无效");
+        ensure!(
+            item.host.len() <= 512 && !item.host.contains('\0'),
+            "AI 对话主机绑定无效"
+        );
+        ensure!(
+            item.host_name.len() <= 256 && !item.host_name.contains('\0'),
+            "AI 对话主机名称无效"
+        );
         ensure!(item.messages.len() <= 500, "AI 对话消息过多");
         for message in &item.messages {
             ensure!(
@@ -2276,6 +2288,8 @@ mod tests {
             "title": "检查 nginx",
             "createdAt": 1000,
             "updatedAt": 2000,
+            "host": "id:host-aliyun",
+            "hostName": "root@aliyun",
             "messages": [
                 {"role": "user", "content": "检查状态"},
                 {"role": "assistant", "content": "运行正常", "command": "uptime", "reasoningContent": "检查负载"}
@@ -2300,6 +2314,16 @@ mod tests {
             opened.token.clone(),
             "conversations".into(),
             bad.to_string()
+        )
+        .is_err());
+        let bad_host = serde_json::json!([{
+            "id": "c-1", "title": "bad host", "createdAt": 1000, "updatedAt": 2000,
+            "host": "id:\u{0}host", "messages": []
+        }]);
+        assert!(vault_write(
+            opened.token.clone(),
+            "conversations".into(),
+            bad_host.to_string()
         )
         .is_err());
         vault_lock(opened.token)?;

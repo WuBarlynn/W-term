@@ -2,9 +2,9 @@
 
 > 更新日期：2026-12-23
 > 仓库：`WuBarlynn/W-term`（公开 MIT 项目）
-> 当前版本：**1.1.66 (199)**
-> 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.66
-> 默认分支：`main`（最近发布验证提交为 `Record v1.1.66 release verification`）
+> 当前版本：**1.1.67 (200)**
+> 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67
+> 默认分支：`main`（1.1.67 发布验证提交在发布后回填）
 
 本文档用于冷启动交接。开始修改前，请同时阅读：
 
@@ -14,7 +14,7 @@
 - [MCP.md](MCP.md)：MCP 服务端点、工具、确认协议、无需审批模式与安全边界
 - [EXTERNAL_SSH_LINKS.md](EXTERNAL_SSH_LINKS.md)：外部 SSH 链接协议
 - [MACOS_SIGNING.md](MACOS_SIGNING.md)：macOS 自签名、CI Secret、更新隔离与钥匙串单容器
-- [RELEASE_NOTES_1.1.66.md](RELEASE_NOTES_1.1.66.md)：当前版本说明
+- [RELEASE_NOTES_1.1.67.md](RELEASE_NOTES_1.1.67.md)：当前版本说明
 
 ---
 
@@ -22,19 +22,20 @@
 
 | 项目 | 状态 |
 |---|---|
-| 当前版本 | 1.1.66 (199) |
-| 当前 Release | [v1.1.66](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.66) 已发布，9 个附件，SHA256 复核通过 |
-| 主分支最终 CI | [51361120749](https://github.com/WuBarlynn/W-term/actions/runs/51361120749) 全绿（`a1a64f7`） |
-| 标签工作流 | [51368202913](https://github.com/WuBarlynn/W-term/actions/runs/51368202913)：windows/android/linux 成功；validate 与 apple-release 排队因 macOS runner 容量取消，IPA 本机构建后本地组装发布 |
-| Flutter 测试 | 全量 **524 项通过**，`flutter analyze` 无问题 |
-| Rust 核心 | 修复同步祖先核对；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh` 通过，**133 passed / 20 ignored** |
-| 版本常量 | `pubspec.yaml` `1.1.66+199`，`lib/app/update_checker.dart` `appVersion='1.1.66'` / `appBuild='199'`，README/STATUS/审计/路线图同步 |
+| 当前版本 | 1.1.67 (200) |
+| 当前 Release | v1.1.67，发布流程进行中（附件与校验结果发布后回填） |
+| 主分支最终 CI | 发布后回填 |
+| 标签工作流 | 发布后回填 |
+| Flutter 测试 | 全量 **527 项通过**，`flutter analyze` 无问题 |
+| Rust 核心 | 对话绑定字段校验；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh` 通过，基线 **133 passed / 20 ignored** |
+| 版本常量 | `pubspec.yaml` `1.1.67+200`，`lib/app/update_checker.dart` `appVersion='1.1.67'` / `appBuild='200'`，README/STATUS/审计/路线图同步 |
 | 平台产物 | macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android 通用 APK（固定签名）、Ubuntu 24.04 Linux x64/arm64 tar.gz |
 | 本地未跟踪文件 | `docs/DEEPSEEK_OPTIMIZATION_HANDOFF.md`、`docs/DEEPSEEK_REVIEW_1.1.63.md`、`docs/reviews/`、`ios/Podfile*`、`macos/Podfile*`（**不要提交**） |
 | 已知运行环境 | 本机 macOS arm64，项目 `.toolchains/` 内有 Flutter 3.47.4 / Dart 3.13.3 / Rust 1.98.1；GitHub Actions 使用 `macos-15`、Ubuntu 24.04 x64/arm64 |
 
 ### 最近版本
 
+- **1.1.67 (200)**：AI 对话历史改为按主机绑定（`host`/`hostName`），面板、历史列表、自动选中、新建、导入与切换窗格都只使用当前主机的对话；旧版无绑定对话首次打开时归属当前主机，其他主机不再看到。
 - **1.1.66 (199)**：按 1.1.65 复核修复横屏键盘下的手机有效行数、窄分屏工具栏溢出、面板归属与首次收起、深链接新建语义、代理重试丢修改与安全容器类型校验，并修复 GitHub 同步在提交历史超过 64 条时的核对失败。
 - **1.1.65 (198)**：按 1.1.63 复核补齐手机第二行尺寸与分隔（横屏第一行 38、第二行 44，低对比分隔线，36–38 触控区）、降低标签拖动图标视觉权重，并新增 10 次聚焦/右栏开关循环回归。
 - **1.1.64 (197)**：按 1.1.63 增量复核完成手机排版与状态保持（聚焦/面板/旋转不重建终端、横屏主机抽屉、第二行工具栏与横屏快捷键、手机终端边距 12→6、AI/MCP 记录收进第二行），并修复广播确认期间成员变化、macOS 单容器未知版本/损坏保护、`wterm://connect` 预填误判、主机编辑三方合并与代理绑定重试、空文件夹原子追加、MCP 有界读取与连接等待超时取消。
@@ -46,7 +47,7 @@
 - **1.1.58 (191)**：顶部栏空白清理、AI Markdown、AI 配置跨平台共享同步、SQLCipher `conversations` 历史与 8 分片 `ai-history-*` 兼容同步。
 - **1.1.57 (190)**：AI Enter 发送/去命令气泡/`reasoning_content` 回传；tmux 解析/新建修复；后台终端未读红点；系统监控渐进刷新/百分比/网卡对齐/过滤 `ps` 误报；侧栏拉手样式精简。
 
-更早历史见 `docs/STATUS.md`（含 1.1.0–1.1.66 每次发布 CI/标签工作流链接与附件验证结果）。
+更早历史见 `docs/STATUS.md`（含 1.1.0–1.1.67 每次发布 CI/标签工作流链接与附件验证结果）。
 
 ---
 
@@ -316,10 +317,10 @@ WTERM_MACOS_ARCH=x86_64 bash scripts/package-macos-dmg.sh  # ...-intel.dmg
 
 ## 10. 交接检查清单
 
-- [ ] 已读 `docs/STATUS.md` 顶部（1.1.66/1.1.65/1.1.64……）与 `docs/CLOUDTERM_FEATURE_AUDIT.md`“仍未完成”。
+- [ ] 已读 `docs/STATUS.md` 顶部（1.1.67/1.1.66/1.1.65……）与 `docs/CLOUDTERM_FEATURE_AUDIT.md`“仍未完成”。
 - [ ] `git status` 仅业务改动；未跟踪的 Podfile、xcconfig、`docs/reviews/`、`docs/DEEPSEEK_OPTIMIZATION_HANDOFF.md` 不被提交。
 - [ ] 版本常量三处同步；Release Notes 已创建；README/docs 已同步。
-- [ ] `flutter analyze`、`flutter test` 通过（当前 524 项）；Rust 改动时跑 fmt/clippy/test-core/vault bridge/codegen。
+- [ ] `flutter analyze`、`flutter test` 通过（当前 527 项）；Rust 改动时跑 fmt/clippy/test-core/vault bridge/codegen。
 - [ ] 主分支 CI 全绿后再打 `v*` 标签。
 - [ ] 标签构建或回退流程完成，9 项附件与校验值、签名/版本已复核，STATUS/HANDOVER/Release Notes 证据已更新并推送。
 - [ ] 未向终端添加自动命令/探针；未恢复普通右上角后台终端按钮；未提交任何密钥/真实数据；未启用被延期的云端范围。

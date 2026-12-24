@@ -49,24 +49,36 @@ class AiConversation {
   final String id, title;
   final DateTime createdAt, updatedAt;
   final List<AiConversationMessage> messages;
+
+  /// Host binding. `host` is the stable key (`id:<hostId>` for saved hosts or
+  /// `endpoint:<user>@<host>` for ad-hoc sessions) and `hostName` is only for
+  /// display. Legacy conversations start empty and are adopted by the first
+  /// host that opens them after upgrading.
+  final String host, hostName;
   const AiConversation({
     required this.id,
     required this.title,
     required this.createdAt,
     required this.updatedAt,
     required this.messages,
+    this.host = '',
+    this.hostName = '',
   });
 
   AiConversation copyWith({
     String? title,
     DateTime? updatedAt,
     List<AiConversationMessage>? messages,
+    String? host,
+    String? hostName,
   }) => AiConversation(
     id: id,
     title: title ?? this.title,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     messages: messages ?? this.messages,
+    host: host ?? this.host,
+    hostName: hostName ?? this.hostName,
   );
 
   Map<String, Object?> toJson() => {
@@ -75,6 +87,8 @@ class AiConversation {
     'createdAt': createdAt.millisecondsSinceEpoch,
     'updatedAt': updatedAt.millisecondsSinceEpoch,
     'messages': [for (final message in messages) message.toJson()],
+    if (host.isNotEmpty) 'host': host,
+    if (hostName.isNotEmpty) 'hostName': hostName,
   };
 
   static AiConversation? fromJson(Object? raw) {
@@ -101,14 +115,45 @@ class AiConversation {
       if (item == null) return null;
       parsed.add(item);
     }
+    final rawHost = raw['host'];
+    final rawHostName = raw['hostName'];
+    final host = rawHost is String &&
+            rawHost.length <= 512 &&
+            !rawHost.contains('\u0000')
+        ? rawHost
+        : '';
+    final hostName = rawHostName is String &&
+            rawHostName.length <= 256 &&
+            !rawHostName.contains('\u0000')
+        ? rawHostName
+        : '';
     return AiConversation(
       id: id,
       title: title.trim().isEmpty ? '新对话' : title,
       createdAt: DateTime.fromMillisecondsSinceEpoch(createdAt),
       updatedAt: DateTime.fromMillisecondsSinceEpoch(updatedAt),
       messages: List.unmodifiable(parsed),
+      host: host,
+      hostName: hostName,
     );
   }
+}
+
+/// Stable conversation binding key for a terminal session.
+String aiHostKeyFor({
+  required String hostId,
+  required String host,
+  required String username,
+}) => hostId.trim().isNotEmpty
+    ? 'id:${hostId.trim()}'
+    : 'endpoint:${username.trim()}@${host.trim()}';
+
+/// Human-readable host label shown in the AI panel and history.
+String aiHostLabelFor({required String host, required String username}) {
+  final name = host.trim();
+  if (name.isEmpty) return '本机';
+  final user = username.trim();
+  return user.isEmpty ? name : '$user@$name';
 }
 
 String aiConversationTitleFrom(String text) {
@@ -185,6 +230,8 @@ List<AiConversation> normalizeAiConversations(
           ? entry.createdAt
           : entry.updatedAt,
       messages: List.unmodifiable(messages),
+      host: _truncateUtf8(entry.host, 512),
+      hostName: _truncateUtf8(entry.hostName, 256),
     );
     var size = _conversationBytes(conversation);
     if (size > maxBytes) {

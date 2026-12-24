@@ -535,22 +535,81 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         // A history read failure must not block the assistant.
       }
       if (!mounted) return;
+      final (all, adopted) = _adoptLegacy(history);
+      final visible = _visibleHistory(all);
       setState(() {
         settings = saved;
         loading = false;
         conversations
           ..clear()
-          ..addAll(history);
-        if (history.isNotEmpty) {
-          activeConversationId = history.first.id;
-          messages
-            ..clear()
-            ..addAll(history.first.messages.map(_messageFromConversation));
+          ..addAll(all);
+        activeConversationId = visible.isNotEmpty ? visible.first.id : null;
+        messages.clear();
+        if (visible.isNotEmpty) {
+          messages.addAll(visible.first.messages.map(_messageFromConversation));
         }
       });
+      if (adopted) _scheduleSave();
     } catch (_) {
       if (mounted) setState(() => loading = false);
     }
+  }
+
+  String get _hostKey => aiHostKeyFor(
+    hostId: widget.session.hostId,
+    host: widget.session.host,
+    username: widget.session.username,
+  );
+
+  String get _hostLabel => aiHostLabelFor(
+    host: widget.session.host,
+    username: widget.session.username,
+  );
+
+  /// Conversations shown for the current host. Legacy entries without a host
+  /// are adopted on load, so they are never shared publicly afterwards.
+  List<AiConversation> _visibleHistory([List<AiConversation>? source]) => [
+    for (final conversation in source ?? conversations)
+      if (conversation.host.isEmpty || conversation.host == _hostKey)
+        conversation,
+  ];
+
+  (List<AiConversation>, bool) _adoptLegacy(List<AiConversation> source) {
+    var adopted = false;
+    final next = <AiConversation>[];
+    for (final conversation in source) {
+      if (conversation.host.isEmpty) {
+        next.add(
+          conversation.copyWith(host: _hostKey, hostName: _hostLabel),
+        );
+        adopted = true;
+      } else {
+        next.add(conversation);
+      }
+    }
+    return (next, adopted);
+  }
+
+  @override
+  void didUpdateWidget(covariant AiAssistantPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldKey = aiHostKeyFor(
+      hostId: oldWidget.session.hostId,
+      host: oldWidget.session.host,
+      username: oldWidget.session.username,
+    );
+    if (oldKey == _hostKey) return;
+    // A sidebar follows the active pane; switching hosts must not keep the
+    // previous host's conversation visible or writable.
+    _request?.cancel();
+    _request = null;
+    setState(() {
+      busy = false;
+      error = null;
+      activeConversationId = null;
+      messages.clear();
+    });
+    unawaited(_reloadHistory());
   }
 
   void _historyRevisionChanged() {
@@ -584,14 +643,16 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     try {
       final history = await store.readConversations();
       if (!mounted || busy) return;
+      final (all, adopted) = _adoptLegacy(history);
+      final visible = _visibleHistory(all);
       setState(() {
         conversations
           ..clear()
-          ..addAll(history);
+          ..addAll(all);
         final activeId = activeConversationId;
         final active = activeId == null
             ? null
-            : history.where((item) => item.id == activeId).firstOrNull;
+            : visible.where((item) => item.id == activeId).firstOrNull;
         if (active != null) {
           messages
             ..clear()
@@ -599,13 +660,14 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         } else if (activeId != null) {
           activeConversationId = null;
           messages.clear();
-        } else if (messages.isEmpty && history.isNotEmpty) {
-          activeConversationId = history.first.id;
+        } else if (messages.isEmpty && visible.isNotEmpty) {
+          activeConversationId = visible.first.id;
           messages
             ..clear()
-            ..addAll(history.first.messages.map(_messageFromConversation));
+            ..addAll(visible.first.messages.map(_messageFromConversation));
         }
       });
+      if (adopted) _scheduleSave();
     } catch (_) {
       // Keep the in-memory conversation if synced history cannot be read.
     }
@@ -684,6 +746,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
         messages: List.unmodifiable(stored),
+        host: _hostKey,
+        hostName: _hostLabel,
       ),
     );
     _replaceConversations(normalizeAiConversations(conversations));
@@ -734,7 +798,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
 
   void _selectConversation(String id) {
     if (busy) return;
-    final conversation = conversations
+    final conversation = _visibleHistory()
         .where((item) => item.id == id)
         .firstOrNull;
     if (conversation == null) return;
@@ -770,7 +834,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     conversations.removeWhere((item) => item.id == id);
     _replaceConversations(normalizeAiConversations(conversations));
     await _writeNow();
-    if (!mounted) return List.unmodifiable(conversations);
+    if (!mounted) return List.unmodifiable(_visibleHistory());
     setState(() {
       if (activeConversationId == id) {
         activeConversationId = null;
@@ -778,7 +842,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         error = null;
       }
     });
-    return List.unmodifiable(conversations);
+    return List.unmodifiable(_visibleHistory());
   }
 
   Future<void> _openHistoryDialog() async {
@@ -786,7 +850,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     await showDialog<void>(
       context: context,
       builder: (context) => _AiHistoryDialog(
-        conversations: List.unmodifiable(conversations),
+        conversations: List.unmodifiable(_visibleHistory()),
+        hostLabel: _hostLabel,
         activeId: activeConversationId,
         busy: busy,
         onSelect: _selectConversation,
@@ -866,10 +931,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       final imported = decodeAiHistoryExport(
         utf8.decode(await source.readAsBytes()),
       );
-      final merged = mergeAiConversations(conversations, imported);
+      final (adopted, _) = _adoptLegacy(imported);
+      final merged = mergeAiConversations(conversations, adopted);
       _replaceConversations(merged);
+      final visible = _visibleHistory(merged);
       if (activeConversationId != null) {
-        final active = merged
+        final active = visible
             .where((item) => item.id == activeConversationId)
             .firstOrNull;
         if (active != null) {
@@ -882,7 +949,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       _showMessage('已导入 ${imported.length} 个对话');
       if (!mounted) return null;
       setState(() {});
-      return List.unmodifiable(conversations);
+      return List.unmodifiable(_visibleHistory());
     } catch (e) {
       _showMessage('导入失败：${userFacingError(e)}');
       return null;
@@ -1222,7 +1289,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                         ),
                       ),
                       Text(
-                        '${settings.model} · $permissionLabel',
+                        '$_hostLabel · ${settings.model} · $permissionLabel',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1498,6 +1565,7 @@ class _AiMessage {
 
 class _AiHistoryDialog extends StatefulWidget {
   final List<AiConversation> conversations;
+  final String hostLabel;
   final String? activeId;
   final bool busy;
   final ValueChanged<String> onSelect;
@@ -1506,6 +1574,7 @@ class _AiHistoryDialog extends StatefulWidget {
   final Future<void> Function() onExport;
   const _AiHistoryDialog({
     required this.conversations,
+    required this.hostLabel,
     required this.activeId,
     required this.busy,
     required this.onSelect,
@@ -1588,7 +1657,7 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
         children: [
           const Icon(Icons.history_rounded, size: 20),
           const SizedBox(width: 8),
-          const Expanded(child: Text('历史对话')),
+          Expanded(child: Text('历史对话 · ${widget.hostLabel}')),
           Text(
             '${items.length} 个',
             style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),

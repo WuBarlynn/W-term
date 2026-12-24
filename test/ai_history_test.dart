@@ -51,6 +51,56 @@ void main() {
     );
   });
 
+  test('host binding survives normalization, encode and sync shards', () {
+    final at = DateTime.fromMillisecondsSinceEpoch(1700000000000);
+    final bound = AiConversation(
+      id: 'c-bound',
+      title: 'Aliyun 排查',
+      createdAt: at,
+      updatedAt: at,
+      messages: const [
+        AiConversationMessage(role: 'user', content: '检查磁盘'),
+      ],
+      host: 'id:host-aliyun',
+      hostName: 'root@aliyun',
+    );
+    final normalized = normalizeAiConversations([bound]).single;
+    expect([normalized.host, normalized.hostName], [
+      'id:host-aliyun',
+      'root@aliyun',
+    ]);
+    final decoded = decodeAiConversations(
+      encodeAiConversations([normalized]),
+    ).single;
+    expect([decoded.host, decoded.hostName], [
+      'id:host-aliyun',
+      'root@aliyun',
+    ]);
+    final raw = jsonDecode(
+      jsonEncode(SyncedAiHistoryCodec.encodeProfiles([bound])),
+    ) as Map<String, dynamic>;
+    final synced = SyncedAiHistoryCodec.decodeProfiles(raw).single;
+    expect([synced.host, synced.hostName], [
+      'id:host-aliyun',
+      'root@aliyun',
+    ]);
+    // Legacy entries without binding stay empty until a host adopts them.
+    final legacy = decodeAiConversations(
+      encodeAiConversations([
+        AiConversation(
+          id: 'c-legacy',
+          title: '旧对话',
+          createdAt: at,
+          updatedAt: at,
+          messages: const [
+            AiConversationMessage(role: 'user', content: '旧问题'),
+          ],
+        ),
+      ]),
+    ).single;
+    expect(legacy.host, isEmpty);
+  });
+
   test('history shards use compatible profiles and round-trip', () {
     final now = DateTime.fromMillisecondsSinceEpoch(1700000000000);
     final source = [
