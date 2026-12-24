@@ -11,7 +11,7 @@
 - 界面：AI 面板标题显示当前主机（如 `root@aliyun`），历史弹窗标题显示 `历史对话 · <主机>`，便于确认绑定对象。
 - 存储校验：Rust `Conversation` 接受可选 `host`/`hostName` 并校验长度与 NUL 字符，拒绝非法绑定；旧版对话 JSON 继续通过。
 - 验证：Flutter 全量 **527 项**测试与 `flutter analyze` 通过（新增主机隔离、旧对话迁移、编码/同步分片保留绑定用例）；Rust 全量通过（含对话绑定校验）。
-- 发布：待补（标签发布后回填主分支/标签 CI、附件与 SHA256 复核结果）。
+- 发布：[v1.1.67](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67) 完成。主分支 CI [51515924566](https://github.com/WuBarlynn/W-term/actions/runs/51515924566) 全绿（`efead81`）；标签工作流 [51519387745](https://github.com/WuBarlynn/W-term/actions/runs/51519387745) 的 validate、windows、android、linux x64/arm64、apple-release 与 publish 全部成功并由 CI 自动发布。由于仓库未配置 `MACOS_SIGNING_CERT_P12`/`MACOS_SIGNING_CERT_PASSWORD` Secret，CI 回退到临时自签名证书（DMG leaf `6e5553e1…`），不符合稳定签名要求；已将两个 macOS DMG 替换为本机 `W Term Vault Code Signing` 稳定证书签名版本并重新生成 SHA256SUMS。重新下载 9 个附件后 `shasum -a 256 -c SHA256SUMS.txt` 全部 OK；IPA 为 1.1.67 (200)；APK 含 classes.dex 与三个 ABI 的 `libapp.so`/`libwterm_core.so`；Linux x64/arm64 均含 `wterm.desktop` 与版本串；替换后的两个 DMG 版本 1.1.67 (200)、架构正确，通过 `codesign --verify --deep --strict`，designated requirement leaf 为 `df8e0619fa950313da156675f69c72e0f54f76a9`。后续发布前需在仓库 Secrets 配置稳定证书，避免 CI 自动发布再次使用临时证书。
 
 ## 1.1.66 横屏有效行数、窄分屏与同步核对（2026-12-23）
 

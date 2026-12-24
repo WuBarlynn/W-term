@@ -20,7 +20,9 @@ W Term 1.1.67（构建 200）提供 macOS Apple Silicon / Intel、iOS/iPadOS、W
 
 - Flutter 全量 **527 项**测试与 `flutter analyze` 通过，新增主机隔离、旧对话迁移、编码/同步分片绑定字段与历史弹窗主机标题用例。
 - Rust 全量测试通过（含对话绑定字段校验），`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过。
-- 主分支 CI 与标签工作流结果、9 个 Release 附件与 SHA256 复核结果将在发布后回填到 `docs/STATUS.md`。
+- 主分支 CI [51515924566](https://github.com/WuBarlynn/W-term/actions/runs/51515924566) 全绿（`efead81`）；标签工作流 [51519387745](https://github.com/WuBarlynn/W-term/actions/runs/51519387745) 全部成功并由 CI 自动发布。由于仓库未配置 macOS 签名 Secret，CI 回退临时证书；发布后将两个 DMG 替换为本机 `W Term Vault Code Signing` 稳定签名版本，并重新生成了 SHA256SUMS。
+- Release 共 9 个附件。重新下载后 `shasum -a 256 -c SHA256SUMS.txt` 全部 OK；IPA 1.1.67 (200)；APK 含 classes.dex 与三个 ABI 的 `libapp.so`/`libwterm_core.so`；Linux 双架构含 `wterm.desktop` 与版本串；DMG 版本 1.1.67 (200)、架构正确，`codesign --verify --deep --strict` 通过，leaf 为 `df8e0619fa950313da156675f69c72e0f54f76a9`。
+- 后续发布前需在仓库 Secrets 配置 `MACOS_SIGNING_CERT_P12` 与 `MACOS_SIGNING_CERT_PASSWORD`，避免 CI 自动发布再次使用临时证书。
 
 ## 尚未完成的验收
 

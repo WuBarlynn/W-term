@@ -4,7 +4,7 @@
 > 仓库：`WuBarlynn/W-term`（公开 MIT 项目）
 > 当前版本：**1.1.67 (200)**
 > 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67
-> 默认分支：`main`（1.1.67 发布验证提交在发布后回填）
+> 默认分支：`main`（最近发布验证提交为 `Record v1.1.67 release verification`）
 
 本文档用于冷启动交接。开始修改前，请同时阅读：
 
@@ -23,9 +23,9 @@
 | 项目 | 状态 |
 |---|---|
 | 当前版本 | 1.1.67 (200) |
-| 当前 Release | v1.1.67，发布流程进行中（附件与校验结果发布后回填） |
-| 主分支最终 CI | 发布后回填 |
-| 标签工作流 | 发布后回填 |
+| 当前 Release | [v1.1.67](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67) 已发布，9 个附件，SHA256 复核通过；DMG 已替换为本机稳定签名版本 |
+| 主分支最终 CI | [51515924566](https://github.com/WuBarlynn/W-term/actions/runs/51515924566) 全绿（`efead81`） |
+| 标签工作流 | [51519387745](https://github.com/WuBarlynn/W-term/actions/runs/51519387745)：全部成功并由 publish 自动发布；CI 因缺少 macOS 签名 Secret 使用临时证书，DMG 已本地重签替换 |
 | Flutter 测试 | 全量 **527 项通过**，`flutter analyze` 无问题 |
 | Rust 核心 | 对话绑定字段校验；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh` 通过，基线 **133 passed / 20 ignored** |
 | 版本常量 | `pubspec.yaml` `1.1.67+200`，`lib/app/update_checker.dart` `appVersion='1.1.67'` / `appBuild='200'`，README/STATUS/审计/路线图同步 |
