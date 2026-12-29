@@ -578,6 +578,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   bool loading = true, busy = false;
   AiContextMode contextMode = AiContextMode.all;
   AiContextSnapshot? _pendingContext;
+  String? _pendingQuestion;
   bool backgroundBusy = false;
   bool _historyReloadPending = false;
   int _settingsGeneration = 0;
@@ -728,6 +729,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final hostChanged = oldKey != _hostKey;
     final endedChanged = oldWidget.session.ended != widget.session.ended;
     if (!connectionChanged && !hostChanged && !endedChanged) return;
+    _pendingContext = null;
+    _pendingQuestion = null;
     drafts[oldWidget.session.connectionId] = input.text;
     _sessionGeneration++;
     _stop(reason: '目标连接已切换，本轮已停止');
@@ -768,7 +771,15 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           saved.permission.index < settings.permission.index ||
           saved.baseUrl != settings.baseUrl ||
           saved.model != settings.model;
-      setState(() => settings = saved);
+      final previewInvalid =
+          saved.baseUrl != settings.baseUrl || saved.model != settings.model;
+      setState(() {
+        settings = saved;
+        if (previewInvalid) {
+          _pendingContext = null;
+          _pendingQuestion = null;
+        }
+      });
       if (tightened && _turn != null) {
         _stop(reason: '权限或环境已收紧，本轮已停止');
       }
@@ -1293,36 +1304,71 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     connectionId: widget.session.connectionId,
   );
 
+  String _contextModeLabel(AiContextMode mode) => switch (mode) {
+    AiContextMode.none => '不附带',
+    AiContextMode.selection => '选区',
+    AiContextMode.recent => '最近行数',
+    AiContextMode.all => '全部',
+  };
+
   Future<void> _previewContext() async {
     final snapshot = _captureContext();
     _pendingContext = snapshot;
-    final safe = redactAiSensitive(snapshot.text);
-    await showDialog<void>(
+    _pendingQuestion = input.text.trim();
+    final safe = snapshot.text;
+    final action = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('发送上下文预览'),
         content: SizedBox(
           width: 640,
           height: 420,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              safe.isEmpty ? '（当前没有可发送的终端输出）' : safe,
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontFamilyFallback: monoFontFallback,
-                fontSize: 12,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '目标 $_hostLabel · 环境 ${settings.model} · 来源 ${_contextModeLabel(snapshot.mode)} · ${snapshot.lineCount} 行'
+                '${snapshot.truncated ? ' · 已截断' : ''}',
+                style: const TextStyle(fontSize: 12),
               ),
-            ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    safe.isEmpty ? '（当前没有可发送的终端输出）' : safe,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontFamilyFallback: monoFontFallback,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
           TextButton(
+            onPressed: () => Navigator.pop(context, 'refresh'),
+            child: const Text('刷新'),
+          ),
+          TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('关闭'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'send'),
+            child: const Text('按此发送'),
           ),
         ],
       ),
     );
+    if (!mounted) return;
+    if (action == 'refresh') {
+      await _previewContext();
+      return;
+    }
+    if (action == 'send') await _send();
   }
 
   Future<void> _toggleTools() async {
@@ -1341,7 +1387,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       builder: (_) => AiSettingsDialog(settings: settings, store: widget.store),
     );
     if (next != null && mounted) {
-      setState(() => settings = next);
+      setState(() {
+        if (next.baseUrl != settings.baseUrl || next.model != settings.model) {
+          _pendingContext = null;
+          _pendingQuestion = null;
+        }
+        settings = next;
+      });
       unawaited(_reloadSettings());
     }
   }
@@ -1393,7 +1445,14 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     _turn = turn;
     _rejectedCommands.clear();
     _executedCommands.clear();
-    _executedCommands.clear();
+    final pending = _pendingContext;
+    final pendingMatches =
+        pending != null &&
+        pending.connectionId == widget.session.connectionId &&
+        (_pendingQuestion == null || _pendingQuestion == question);
+    final snapshot = pendingMatches ? pending : _captureContext();
+    _pendingContext = null;
+    _pendingQuestion = null;
     setState(() {
       busy = true;
       phase = '正在连接';
@@ -1404,7 +1463,6 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       input.clear();
     });
     _persistCurrentConversation();
-    _pendingContext = null;
     _scrollDown();
     try {
       final service =
@@ -1412,7 +1470,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           AiService(settings: settings, history: history);
       final reply = await service.askStream(
         question: question,
-        context: (_pendingContext ?? _captureContext()).text,
+        context: snapshot.text,
         request: request,
         onDelta: (delta) {
           if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
@@ -1804,6 +1862,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       AiContextMode.none => AiContextMode.all,
                     };
                     _pendingContext = null;
+                    _pendingQuestion = null;
                   }),
                   icon: Icon(
                     switch (contextMode) {
