@@ -27,6 +27,8 @@ class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
   final scroll = ScrollController();
   bool busy = false;
   String? error;
+  final drafts = <String, String>{};
+  int _generation = 0;
 
   BackgroundTerminal get _terminal => widget.terminal ?? backgroundTerminal;
 
@@ -45,6 +47,13 @@ class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
         _entriesChanged,
       );
       _terminal.addListener(_entriesChanged);
+    }
+    if (oldWidget.connectionId != widget.connectionId) {
+      drafts[oldWidget.connectionId] = input.text;
+      _generation++;
+      input.text = drafts[widget.connectionId] ?? '';
+      busy = false;
+      error = null;
     }
     if (oldWidget.connectionId != widget.connectionId ||
         (!oldWidget.active && widget.active)) {
@@ -74,17 +83,22 @@ class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
   Future<void> _run() async {
     final command = input.text.trim();
     if (command.isEmpty || busy || !widget.connected) return;
+    final connectionId = widget.connectionId;
+    final generation = _generation;
     setState(() {
       busy = true;
       error = null;
     });
     input.clear();
+    drafts[connectionId] = '';
     try {
-      await _terminal.run(widget.connectionId, command, source: '手动');
+      await _terminal.run(connectionId, command, source: '手动');
     } catch (e) {
-      if (mounted) setState(() => error = userFacingError(e));
+      if (mounted && generation == _generation) {
+        setState(() => error = userFacingError(e));
+      }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted && generation == _generation) setState(() => busy = false);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (scroll.hasClients) {
           scroll.animateTo(

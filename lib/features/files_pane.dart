@@ -1508,15 +1508,16 @@ class FilesPaneState extends State<FilesPane> {
     }
     Directory? temporary;
     String? local;
-    final task = DownloadTask(entry.name, entry.path);
-    setState(() {
-      error = null;
-      downloadTask = task;
-      downloadEntry = entry;
-    });
     if (!usesFileShareSheet) {
       final destination = await getSaveLocation(suggestedName: entry.name);
       if (destination == null || !mounted) return;
+      final task = DownloadTask(entry.name, entry.path);
+      setState(() {
+        error = null;
+        downloadTask = task;
+        downloadEntry = entry;
+      });
+      transferCenter.acknowledgeSingleDownloadFailure();
       transferCenter.trackSingleDownload(task);
       try {
         await task.run(
@@ -1582,7 +1583,13 @@ class FilesPaneState extends State<FilesPane> {
       _notify(task.status);
       return;
     }
-    setState(() => busy = true);
+    final task = DownloadTask(entry.name, entry.path);
+    setState(() {
+      error = null;
+      downloadTask = task;
+      downloadEntry = entry;
+      busy = true;
+    });
     await task.run(
       fetch: () async {
         temporary = await createAppTemporaryDirectory('wterm-download-');
