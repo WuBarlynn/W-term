@@ -55,7 +55,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  CommandResult dco_decode_box_autoadd_command_result(dynamic raw);
+
+  @protected
   ForwardRule dco_decode_box_autoadd_forward_rule(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_i_32(dynamic raw);
 
   @protected
   IdentityInput dco_decode_box_autoadd_identity_input(dynamic raw);
@@ -79,6 +85,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  CommandResult dco_decode_command_result(dynamic raw);
+
+  @protected
   DirectoryListing dco_decode_directory_listing(dynamic raw);
 
   @protected
@@ -86,6 +95,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ForwardRule dco_decode_forward_rule(dynamic raw);
+
+  @protected
+  int dco_decode_i_32(dynamic raw);
 
   @protected
   IdentityInput dco_decode_identity_input(dynamic raw);
@@ -149,6 +161,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
 
   @protected
   IdentityInput? dco_decode_opt_box_autoadd_identity_input(dynamic raw);
@@ -271,7 +286,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CommandResult sse_decode_box_autoadd_command_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ForwardRule sse_decode_box_autoadd_forward_rule(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
   IdentityInput sse_decode_box_autoadd_identity_input(
@@ -305,6 +328,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  CommandResult sse_decode_command_result(SseDeserializer deserializer);
+
+  @protected
   DirectoryListing sse_decode_directory_listing(SseDeserializer deserializer);
 
   @protected
@@ -312,6 +338,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ForwardRule sse_decode_forward_rule(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   IdentityInput sse_decode_identity_input(SseDeserializer deserializer);
@@ -393,6 +422,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
   IdentityInput? sse_decode_opt_box_autoadd_identity_input(
@@ -500,9 +532,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VaultOpened sse_decode_vault_opened(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
-
-  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
     SseSerializer serializer,
@@ -539,10 +568,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_command_result(
+    CommandResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_forward_rule(
     ForwardRule self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_identity_input(
@@ -584,6 +622,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_command_result(CommandResult self, SseSerializer serializer);
+
+  @protected
   void sse_encode_directory_listing(
     DirectoryListing self,
     SseSerializer serializer,
@@ -594,6 +635,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_forward_rule(ForwardRule self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_identity_input(IdentityInput self, SseSerializer serializer);
@@ -702,6 +746,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_identity_input(
@@ -828,9 +875,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_vault_opened(VaultOpened self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
 }
 
 // Section: wire_class

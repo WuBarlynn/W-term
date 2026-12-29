@@ -35,8 +35,36 @@ class BackgroundTerminal extends ChangeNotifier {
     Future<String> Function(String connectionId, String command)? executor,
   }) : executor = executor ?? _nativeExecutor;
 
-  static Future<String> _nativeExecutor(String connectionId, String command) =>
-      native.runCommand(connectionId: connectionId, command: command);
+  static Future<String> _nativeExecutor(
+    String connectionId,
+    String command,
+  ) async {
+    final result = await native.runCommandResult(
+      connectionId: connectionId,
+      command: command,
+    );
+    final output = [
+      if (result.stdout.isNotEmpty) result.stdout,
+      if (result.stderr.isNotEmpty) result.stderr,
+    ].join();
+    if (result.timedOut) {
+      throw StateError('命令超时，结果未知');
+    }
+    if (result.truncated) {
+      return '$output\n（输出已截断）';
+    }
+    if (result.exitCode == null) {
+      return output.isEmpty ? '（无输出，退出状态未知）' : '$output\n（退出状态未知）';
+    }
+    if (result.exitCode != 0) {
+      throw StateError(
+        output.trim().isEmpty
+            ? '命令退出码 ${result.exitCode}'
+            : '$output\n命令退出码 ${result.exitCode}',
+      );
+    }
+    return output;
+  }
 
   List<BackgroundCommandEntry> entriesFor(String connectionId) =>
       List.unmodifiable(_entries[connectionId] ?? const []);

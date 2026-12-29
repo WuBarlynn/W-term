@@ -427,6 +427,12 @@ List<AiConversation> mergeAiConversations(
   }
   for (final conversation in imported) {
     final existing = byId[conversation.id];
+    if (existing != null &&
+        existing.host.isNotEmpty &&
+        conversation.host.isNotEmpty &&
+        existing.host != conversation.host) {
+      continue;
+    }
     if (existing == null ||
         conversation.updatedAt.isAfter(existing.updatedAt)) {
       byId[conversation.id] = conversation;
