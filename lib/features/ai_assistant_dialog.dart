@@ -9,6 +9,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../app/ai_approval.dart';
 import '../app/ai_assistant.dart';
 import '../app/ai_history.dart';
 import '../app/file_export.dart';
@@ -20,7 +21,14 @@ import '../app/temporary_directory.dart';
 
 class AiSettingsDialog extends StatefulWidget {
   final AiSettings settings;
-  const AiSettingsDialog({super.key, required this.settings});
+  final AiStore store;
+  final Future<AiProfileSet> Function()? loadProfiles;
+  const AiSettingsDialog({
+    super.key,
+    required this.settings,
+    this.store = const AiStore(),
+    this.loadProfiles,
+  });
   @override
   State<AiSettingsDialog> createState() => _AiSettingsDialogState();
 }
@@ -40,8 +48,11 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   late String providerId = _providerFor(widget.settings.baseUrl);
   List<AiProfile> profiles = [];
   late String activeId = 'default';
-  bool profilesReady = false, saving = false;
+  bool profilesReady = false, saving = false, loadFailed = false;
+  bool _editedDuringLoad = false;
+  final drafts = <String, AiSettings>{};
   String? error;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -50,14 +61,41 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   }
 
   Future<void> _loadProfiles() async {
-    final set = await const AiStore().loadProfiles();
-    if (!mounted) return;
+    final generation = ++_loadGeneration;
     setState(() {
-      profiles = set.profiles;
-      activeId = set.active?.id ?? profiles.first.id;
-      profilesReady = true;
-      _apply(set.active?.settings ?? widget.settings);
+      profilesReady = false;
+      loadFailed = false;
+      error = null;
     });
+    try {
+      final set = await (widget.loadProfiles ?? widget.store.loadProfiles)();
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        profiles = set.profiles;
+        activeId = set.active?.id ?? profiles.first.id;
+        profilesReady = true;
+        loadFailed = false;
+        if (!_editedDuringLoad) {
+          _apply(set.active?.settings ?? widget.settings);
+        }
+      });
+    } catch (e) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        loadFailed = true;
+        profilesReady = false;
+        error = '无法读取 AI 环境：${userFacingError(e)}';
+      });
+    }
+  }
+
+  void _markEdited() {
+    if (!profilesReady) _editedDuringLoad = true;
+  }
+
+  void _stashDraft() {
+    if (activeId.isEmpty) return;
+    drafts[activeId] = _current();
   }
 
   String _providerFor(String baseUrl) {
@@ -80,6 +118,8 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
     permission = value.permission;
     providerId = _providerFor(value.baseUrl);
   }
+
+  bool get _canEdit => profilesReady && !saving && !loadFailed;
 
   AiSettings _current() => AiSettings(
     baseUrl: base.text.trim(),
@@ -172,6 +212,7 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   }
 
   Future<void> save() async {
+    if (!_canEdit) return;
     final baseUrl = base.text.trim();
     final modelName = model.text.trim();
     final contextCount = int.tryParse(contextLines.text);
@@ -215,15 +256,21 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
       if (updated.isEmpty) {
         updated.add(AiProfile(id: 'default', name: '默认环境', settings: next));
       }
-      await const AiStore().saveProfiles(
-        AiProfileSet(
-          profiles: updated,
-          activeId: updated.any((profile) => profile.id == activeId)
-              ? activeId
-              : updated.first.id,
-        ),
+      final active = updated.any((profile) => profile.id == activeId)
+          ? activeId
+          : updated.first.id;
+      await widget.store.saveProfiles(
+        AiProfileSet(profiles: updated, activeId: active),
       );
-      if (mounted) Navigator.pop(context, next);
+      final verified = await widget.store.loadProfiles();
+      final saved = verified.active?.settings;
+      if (saved == null ||
+          saved.permission != next.permission ||
+          saved.model != next.model ||
+          verified.activeId != active) {
+        throw StateError('保存后读取到的活动环境与刚才提交的不一致');
+      }
+      if (mounted) Navigator.pop(context, saved);
     } catch (e) {
       if (mounted) setState(() => error = userFacingError(e));
     } finally {
@@ -240,6 +287,11 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
       child: SingleChildScrollView(
         child: Column(
           children: [
+            if (!profilesReady && !loadFailed)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: LinearProgressIndicator(),
+              ),
             if (profilesReady)
               Row(
                 children: [
@@ -254,28 +306,29 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                             child: Text(profile.name),
                           ),
                       ],
-                      onChanged: saving
+                      onChanged: !_canEdit
                           ? null
                           : (value) {
                               final profile = profiles
                                   .where((item) => item.id == value)
                                   .firstOrNull;
                               if (profile == null) return;
+                              _stashDraft();
                               setState(() {
                                 activeId = profile.id;
-                                _apply(profile.settings);
+                                _apply(drafts[profile.id] ?? profile.settings);
                               });
                             },
                     ),
                   ),
                   IconButton(
                     tooltip: '新增 AI 环境',
-                    onPressed: saving ? null : _addProfile,
+                    onPressed: !_canEdit ? null : _addProfile,
                     icon: const Icon(Icons.add, size: 18),
                   ),
                   IconButton(
                     tooltip: '删除当前环境',
-                    onPressed: saving || profiles.length <= 1
+                    onPressed: !_canEdit || profiles.length <= 1
                         ? null
                         : _deleteProfile,
                     icon: const Icon(Icons.delete_outline, size: 18),
@@ -296,7 +349,7 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                   child: Text('自定义（OpenAI 兼容）'),
                 ),
               ],
-              onChanged: saving
+              onChanged: !_canEdit
                   ? null
                   : (value) {
                       if (value == null || value == 'custom') {
@@ -317,7 +370,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: base,
+              enabled: _canEdit,
               onChanged: (_) {
+                _markEdited();
                 final next = _providerFor(base.text);
                 if (next != providerId) setState(() => providerId = next);
               },
@@ -331,11 +386,15 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: model,
+              enabled: _canEdit,
+              onChanged: (_) => _markEdited(),
               decoration: const InputDecoration(labelText: '模型'),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: key,
+              enabled: _canEdit,
+              onChanged: (_) => _markEdited(),
               obscureText: true,
               enableSuggestions: false,
               autocorrect: false,
@@ -350,6 +409,8 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                 Expanded(
                   child: TextField(
                     controller: contextLines,
+                    enabled: _canEdit,
+                    onChanged: (_) => _markEdited(),
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: '附带最近行数（0 = 全部）',
@@ -360,6 +421,8 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                 Expanded(
                   child: TextField(
                     controller: timeout,
+                    enabled: _canEdit,
+                    onChanged: (_) => _markEdited(),
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(labelText: '超时（秒）'),
                   ),
@@ -381,8 +444,12 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                   child: Text('完全访问（自动执行）'),
                 ),
               ],
-              onChanged: (value) =>
-                  setState(() => permission = value ?? AiPermission.ask),
+              onChanged: !_canEdit
+                  ? null
+                  : (value) {
+                      _markEdited();
+                      setState(() => permission = value ?? AiPermission.ask);
+                    },
             ),
             if (permission == AiPermission.readOnly)
               const Padding(
@@ -406,6 +473,8 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: prompt,
+              enabled: _canEdit,
+              onChanged: (_) => _markEdited(),
               minLines: 4,
               maxLines: 8,
               decoration: const InputDecoration(
@@ -430,7 +499,12 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
         onPressed: saving ? null : () => Navigator.pop(context),
         child: const Text('取消'),
       ),
-      FilledButton(onPressed: saving ? null : save, child: const Text('保存')),
+      if (loadFailed)
+        TextButton(onPressed: _loadProfiles, child: const Text('重试')),
+      FilledButton(
+        onPressed: _canEdit ? save : null,
+        child: const Text('保存'),
+      ),
     ],
   );
 }
@@ -467,12 +541,20 @@ class AiAssistantDialog extends StatelessWidget {
   );
 }
 
+typedef AiServiceFactory =
+    AiService Function({
+      required AiSettings settings,
+      required List<AiHistoryEntry> history,
+    });
+
 class AiAssistantPanel extends StatefulWidget {
   final TerminalSession session;
   final BackgroundTerminal? backgroundTerminal;
   final AiHistoryStorage? historyStore;
   final VoidCallback? onOpenBackground;
   final bool active;
+  final AiStore store;
+  final AiServiceFactory? serviceFactory;
   const AiAssistantPanel({
     super.key,
     required this.session,
@@ -480,6 +562,8 @@ class AiAssistantPanel extends StatefulWidget {
     this.historyStore,
     this.onOpenBackground,
     this.active = true,
+    this.store = const AiStore(),
+    this.serviceFactory,
   });
 
   @override
@@ -495,10 +579,19 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   String? activeConversationId;
   AiSettings settings = const AiSettings();
   bool loading = true, busy = false, fullContext = true;
-  bool _historyReloadPending = false, _settingsReloadPending = false;
+  bool backgroundBusy = false;
+  bool _historyReloadPending = false;
+  int _settingsGeneration = 0;
+  int _appliedSettingsGeneration = 0;
+  int _sessionGeneration = 0;
   Future<void> _saveChain = Future<void>.value();
   String? error;
+  String phase = '';
   AiRequestController? _request;
+  _AiTurn? _turn;
+  final drafts = <String, String>{};
+  bool _approvalOpen = false;
+  final _rejectedCommands = <String>{};
 
   BackgroundTerminal get _background =>
       widget.backgroundTerminal ?? backgroundTerminal;
@@ -527,7 +620,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
 
   Future<void> _load() async {
     try {
-      final saved = await const AiStore().load();
+      final saved = await widget.store.load();
       var history = const <AiConversation>[];
       try {
         history = await widget.historyStore?.readConversations() ?? const [];
@@ -537,6 +630,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       if (!mounted) return;
       final (all, adopted) = _adoptLegacy(history);
       final visible = _visibleHistory(all);
+      _appliedSettingsGeneration = _settingsGeneration;
       setState(() {
         settings = saved;
         loading = false;
@@ -559,7 +653,15 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     hostId: widget.session.hostId,
     host: widget.session.host,
     username: widget.session.username,
+    port: widget.session.port,
   );
+
+  String get _legacyHostKey => aiLegacyEndpointHostKey(
+    host: widget.session.host,
+    username: widget.session.username,
+  );
+
+  String get _draftKey => widget.session.connectionId;
 
   String get _hostLabel => aiHostLabelFor(
     host: widget.session.host,
@@ -570,7 +672,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   /// are adopted on load, so they are never shared publicly afterwards.
   List<AiConversation> _visibleHistory([List<AiConversation>? source]) => [
     for (final conversation in source ?? conversations)
-      if (conversation.host.isEmpty || conversation.host == _hostKey)
+      if (aiHostKeyMatches(
+        stored: conversation.host,
+        current: _hostKey,
+        legacy: widget.session.hostId.trim().isEmpty ? _legacyHostKey : null,
+        port: widget.session.port,
+      ))
         conversation,
   ];
 
@@ -597,19 +704,27 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       hostId: oldWidget.session.hostId,
       host: oldWidget.session.host,
       username: oldWidget.session.username,
+      port: oldWidget.session.port,
     );
-    if (oldKey == _hostKey) return;
-    // A sidebar follows the active pane; switching hosts must not keep the
-    // previous host's conversation visible or writable.
-    _request?.cancel();
-    _request = null;
-    setState(() {
-      busy = false;
-      error = null;
-      activeConversationId = null;
-      messages.clear();
-    });
-    unawaited(_reloadHistory());
+    final connectionChanged =
+        oldWidget.session.connectionId != widget.session.connectionId;
+    final hostChanged = oldKey != _hostKey;
+    final endedChanged = oldWidget.session.ended != widget.session.ended;
+    if (!connectionChanged && !hostChanged && !endedChanged) return;
+    drafts[oldWidget.session.connectionId] = input.text;
+    _sessionGeneration++;
+    _stop(reason: '目标连接已切换，本轮已停止');
+    input.text = drafts[_draftKey] ?? '';
+    if (hostChanged) {
+      setState(() {
+        error = null;
+        activeConversationId = null;
+        messages.clear();
+      });
+      unawaited(_reloadHistory());
+    } else if (mounted) {
+      setState(() => error = null);
+    }
   }
 
   void _historyRevisionChanged() {
@@ -621,20 +736,39 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   void _configRevisionChanged() {
-    if (busy) {
-      _settingsReloadPending = true;
-      return;
-    }
     unawaited(_reloadSettings());
   }
 
-  Future<void> _reloadSettings() async {
+  Future<bool> _reloadSettings() async {
+    final generation = ++_settingsGeneration;
     try {
-      final saved = await const AiStore().load();
-      if (mounted && !busy) setState(() => settings = saved);
+      final saved = await widget.store.load();
+      if (!mounted || generation < _appliedSettingsGeneration) return false;
+      if (generation != _settingsGeneration) return false;
+      _appliedSettingsGeneration = generation;
+      final tightened =
+          saved.permission.index < settings.permission.index ||
+          saved.baseUrl != settings.baseUrl ||
+          saved.model != settings.model;
+      setState(() => settings = saved);
+      if (tightened && _turn != null) {
+        _stop(reason: '权限或环境已收紧，本轮已停止');
+      }
+      return true;
     } catch (_) {
-      // Keep the currently loaded AI configuration.
+      if (mounted) {
+        setState(() => error = '无法刷新 AI 设置，已保持当前权限，不会放宽');
+      }
+      return false;
     }
+  }
+
+  Future<bool> _ensureLatestSettings() async {
+    if (_appliedSettingsGeneration >= _settingsGeneration &&
+        _settingsGeneration > 0) {
+      return true;
+    }
+    return _reloadSettings();
   }
 
   Future<void> _reloadHistory() async {
@@ -1055,21 +1189,31 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   Future<void> _settings() async {
     final next = await showDialog<AiSettings>(
       context: context,
-      builder: (_) => AiSettingsDialog(settings: settings),
+      builder: (_) => AiSettingsDialog(settings: settings, store: widget.store),
     );
-    if (next != null && mounted) setState(() => settings = next);
+    if (next != null && mounted) {
+      setState(() => settings = next);
+      unawaited(_reloadSettings());
+    }
   }
+
+  bool _ownsTurn(_AiTurn turn) =>
+      identical(_turn, turn) &&
+      identical(_request, turn.request) &&
+      turn.sessionGeneration == _sessionGeneration &&
+      turn.connectionId == widget.session.connectionId &&
+      !turn.session.ended;
 
   Future<void> _send() async {
     final question = input.text.trim();
     if (question.isEmpty || busy) return;
+    await _ensureLatestSettings();
+    if (!mounted) return;
     if (settings.apiKey.trim().isEmpty &&
-        settings.baseUrl.trim() != 'http://127.0.0.1:11434/v1' &&
-        settings.baseUrl.trim() != 'http://localhost:11434/v1') {
+        !aiAllowsEmptyApiKey(settings.baseUrl)) {
       await _settings();
       if (settings.apiKey.trim().isEmpty &&
-          settings.baseUrl.trim() != 'http://127.0.0.1:11434/v1' &&
-          settings.baseUrl.trim() != 'http://localhost:11434/v1') {
+          !aiAllowsEmptyApiKey(settings.baseUrl)) {
         return;
       }
     }
@@ -1085,9 +1229,23 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         .toList();
     final bubble = _AiMessage.assistant('', null);
     final request = AiRequestController();
+    final turn = _AiTurn(
+      id: 'r-${DateTime.now().microsecondsSinceEpoch}',
+      connectionId: widget.session.connectionId,
+      hostKey: _hostKey,
+      sessionGeneration: _sessionGeneration,
+      settingsGeneration: _appliedSettingsGeneration,
+      session: widget.session,
+      request: request,
+      permission: settings.permission,
+      bubble: bubble,
+    );
     _request = request;
+    _turn = turn;
+    _rejectedCommands.clear();
     setState(() {
       busy = true;
+      phase = '正在连接';
       error = null;
       messages
         ..add(_AiMessage.user(question))
@@ -1097,61 +1255,77 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     _persistCurrentConversation();
     _scrollDown();
     try {
-      final reply = await AiService(settings: settings, history: history)
-          .askStream(
+      final service =
+          widget.serviceFactory?.call(settings: settings, history: history) ??
+          AiService(settings: settings, history: history);
+      final reply = await service.askStream(
             question: question,
             context: _context(),
             request: request,
             onDelta: (delta) {
-              if (!mounted || request.isCancelled) return;
-              setState(() => bubble.text += delta);
+              if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
+              setState(() {
+                phase = '正在回复';
+                bubble.text += delta;
+              });
               _scrollDown();
             },
             runTool: (command) async {
-              if (request.isCancelled) return null;
-              if (!await _allowed(command)) return null;
-              if (request.isCancelled) return null;
+              if (!_ownsTurn(turn) || request.isCancelled) return null;
+              if (!await _allowed(
+                command,
+                source: '模型工具',
+                channel: '后台终端',
+                turn: turn,
+              )) {
+                return null;
+              }
+              if (!_ownsTurn(turn) || request.isCancelled) return null;
+              if (turn.session.ended) return null;
+              turn.toolSubmitted = true;
+              if (mounted && _ownsTurn(turn)) {
+                setState(() => phase = '后台执行中');
+              }
               return _background.run(
-                widget.session.connectionId,
+                turn.connectionId,
                 command,
                 source: 'AI',
               );
             },
           );
-      if (!mounted) return;
+      if (!mounted || !_ownsTurn(turn)) return;
       setState(() {
         bubble.text = reply.text;
         bubble.command = reply.command;
         bubble.reasoningContent = reply.reasoningContent;
+        phase = '';
       });
       _persistCurrentConversation();
     } on AiRequestCancelled {
-      if (mounted) {
-        setState(() {
-          const note = '（已停止等待 AI 响应；已开始的远端命令可能继续运行）';
-          bubble.text = bubble.text.trim().isEmpty
-              ? note
-              : '${bubble.text}\n\n$note';
-          error = null;
-        });
-        _persistCurrentConversation();
+      if (mounted && identical(_turn, turn)) {
+        _markStopped(turn);
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && _ownsTurn(turn)) {
         setState(() {
           error = userFacingError(e);
           if (bubble.text.trim().isEmpty) messages.remove(bubble);
+          phase = '';
         });
         _persistCurrentConversation();
       }
     } finally {
-      if (identical(_request, request)) _request = null;
-      if (mounted) setState(() => busy = false);
-      if (mounted && _settingsReloadPending) {
-        _settingsReloadPending = false;
-        unawaited(_reloadSettings());
+      if (identical(_turn, turn)) {
+        _turn = null;
+        _request = null;
+        if (mounted) {
+          setState(() {
+            busy = false;
+            phase = '';
+          });
+        }
       }
-      if (mounted && _historyReloadPending) {
+      if (mounted && _historyReloadPending && !busy) {
         _historyReloadPending = false;
         unawaited(_reloadHistory());
       }
@@ -1159,8 +1333,47 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     }
   }
 
-  void _stop() {
-    _request?.cancel();
+  void _markStopped(_AiTurn turn) {
+    final bubble = turn.bubble;
+    if (bubble == null) return;
+    final note = turn.toolSubmitted
+        ? '（已停止等待，后台命令可能仍在运行）'
+        : '（已停止等待 AI 响应）';
+    setState(() {
+      bubble.text = bubble.text.trim().isEmpty
+          ? note
+          : '${bubble.text}\n\n$note';
+      error = null;
+      phase = '';
+    });
+    _persistCurrentConversation();
+  }
+
+  void _stop({String? reason}) {
+    final turn = _turn;
+    final request = _request;
+    if (request == null && turn == null) return;
+    request?.cancel();
+    _dismissApproval();
+    _request = null;
+    _turn = null;
+    if (turn != null) _markStopped(turn);
+    if (mounted) {
+      setState(() {
+        busy = false;
+        phase = '';
+        if (reason != null) error = reason;
+      });
+    }
+  }
+
+  void _dismissApproval() {
+    if (!_approvalOpen || !mounted) return;
+    _approvalOpen = false;
+    final navigator = Navigator.maybeOf(context, rootNavigator: true);
+    if (navigator != null && navigator.canPop()) {
+      navigator.pop(false);
+    }
   }
 
   void _scrollDown() {
@@ -1175,23 +1388,51 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     });
   }
 
-  Future<bool> _allowed(String command) async {
-    if (!aiCommandNeedsApproval(command, settings.permission)) return true;
-    final high = isHighRiskCommand(command);
-    final result = await showDialog<bool>(
+  Future<bool> _allowed(
+    String command, {
+    required String source,
+    required String channel,
+    _AiTurn? turn,
+  }) async {
+    await _ensureLatestSettings();
+    if (turn != null && (!_ownsTurn(turn) || turn.request.isCancelled)) {
+      return false;
+    }
+    final target = turn?.session ?? widget.session;
+    if (target.ended) return false;
+    final permission = turn?.permission ?? settings.permission;
+    final decision = decideAiCommandApproval(
+      command: command,
+      permission: permission,
+      source: source,
+      configRevision: _appliedSettingsGeneration,
+      connectionId: target.connectionId,
+    );
+    if (decision.kind == AiApprovalKind.block) return false;
+    if (decision.allowed) return true;
+    if (_rejectedCommands.contains(decision.command)) return false;
+    if (!mounted) return false;
+    if (turn != null && mounted) setState(() => phase = '等待审批');
+    _approvalOpen = true;
+    final dialog = showDialog<String>(
       context: context,
+      barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: Text(high ? '高危操作需要审批' : '执行 AI 生成的命令？'),
+        title: Text(
+          isHighRiskCommand(command) ? '高危操作需要审批' : '执行 AI 生成的命令？',
+        ),
         content: SizedBox(
           width: 480,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text(decision.reason),
+              const SizedBox(height: 8),
               Text(
-                high
-                    ? '该命令被判定为高危操作（删除、停止/重启服务、重定向或管道组合等），必须经你确认后才能执行。'
-                    : '请在执行前核对命令。命令将以当前登录用户权限运行。',
+                '目标 ${aiHostLabelFor(host: target.host, username: target.username)}'
+                ' · $channel · ${aiPermissionLabel(permission)}',
+                style: const TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 12),
               SelectableText(
@@ -1205,36 +1446,90 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           ),
         ),
         actions: [
+          if (turn != null)
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'stop'),
+              child: const Text('停止本轮'),
+            ),
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            onPressed: () => Navigator.pop(context, 'deny'),
+            child: const Text('拒绝本条'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(context, 'allow'),
             child: const Text('执行'),
           ),
         ],
       ),
     );
-    return result == true;
+    String? result;
+    try {
+      result = turn == null
+          ? await dialog
+          : await turn.request.race(dialog.then((value) => value ?? 'deny'));
+    } on AiRequestCancelled {
+      _dismissApproval();
+      return false;
+    } finally {
+      _approvalOpen = false;
+    }
+    if (result == 'stop') {
+      _stop();
+      return false;
+    }
+    if (result != 'allow') {
+      _rejectedCommands.add(decision.command);
+      return false;
+    }
+    if (turn != null && (!_ownsTurn(turn) || turn.request.isCancelled)) {
+      return false;
+    }
+    if (target.ended || target.connectionId != (turn?.connectionId ?? widget.session.connectionId)) {
+      return false;
+    }
+    return true;
   }
 
   Future<void> _sendToTerminal(_AiMessage message) async {
     final command = message.command;
-    if (command == null || !await _allowed(command)) return;
-    widget.session.sendCommandToCurrentSession(command);
+    final target = widget.session;
+    final generation = _sessionGeneration;
+    if (command == null ||
+        !await _allowed(command, source: '当前终端', channel: '交互终端')) {
+      return;
+    }
+    if (!mounted ||
+        generation != _sessionGeneration ||
+        !identical(widget.session, target)) {
+      _showMessage('目标连接已变化，命令未发送');
+      return;
+    }
+    final sent = target.sendCommandToCurrentSession(command);
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('命令已发送到当前终端')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(sent ? '命令已发送到当前终端' : '会话已结束，命令未发送')),
+      );
     }
   }
 
   Future<void> _runSeparately(_AiMessage message) async {
     final command = message.command;
-    if (command == null || !await _allowed(command)) return;
-    setState(() => busy = true);
+    final target = widget.session;
+    final generation = _sessionGeneration;
+    if (command == null ||
+        !await _allowed(command, source: '后台按钮', channel: '后台终端')) {
+      return;
+    }
+    if (!mounted ||
+        generation != _sessionGeneration ||
+        target.ended ||
+        target.connectionId != widget.session.connectionId) {
+      _showMessage('目标连接已变化，命令未执行');
+      return;
+    }
+    setState(() => backgroundBusy = true);
     try {
-      await _background.run(widget.session.connectionId, command, source: 'AI');
+      await _background.run(target.connectionId, command, source: 'AI');
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
@@ -1250,7 +1545,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     } catch (e) {
       if (mounted) setState(() => error = userFacingError(e));
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) setState(() => backgroundBusy = false);
     }
   }
 
@@ -1289,7 +1584,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                         ),
                       ),
                       Text(
-                        '$_hostLabel · ${settings.model} · $permissionLabel',
+                        '$_hostLabel · ${settings.model} · $permissionLabel'
+                        '${phase.isEmpty ? '' : ' · $phase'}'
+                        '${backgroundBusy ? ' · 手动后台执行中' : ''}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1520,6 +1817,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                     enabled: !busy,
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
+                    onChanged: (_) => drafts[_draftKey] = input.text,
                     decoration: const InputDecoration(
                       hintText: '询问当前终端，或让 AI 执行命令…',
                       isDense: true,
@@ -1533,7 +1831,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       : busy
                       ? '正在执行命令'
                       : '发送',
-                  onPressed: canStop ? _stop : (busy ? null : _send),
+                  onPressed: canStop ? () => _stop() : (busy ? null : _send),
                   icon: Icon(
                     canStop
                         ? Icons.stop
@@ -1550,6 +1848,27 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       ),
     );
   }
+}
+
+class _AiTurn {
+  final String id, connectionId, hostKey;
+  final int sessionGeneration, settingsGeneration;
+  final TerminalSession session;
+  final AiRequestController request;
+  final AiPermission permission;
+  _AiMessage? bubble;
+  bool toolSubmitted = false;
+  _AiTurn({
+    required this.id,
+    required this.connectionId,
+    required this.hostKey,
+    required this.sessionGeneration,
+    required this.settingsGeneration,
+    required this.session,
+    required this.request,
+    required this.permission,
+    this.bubble,
+  });
 }
 
 class _AiMessage {

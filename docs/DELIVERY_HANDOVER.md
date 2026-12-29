@@ -1,10 +1,12 @@
 # W Term 完整交接文档（给后续 AI / 开发者）
 
-> 更新日期：2026-12-23
+> 1.1.67 之后的任务请从 [Grok 交接入口](GROK_HANDOFF.md) 开始。首批处理内置 AI 自动审批、停止等待和跨连接操作归属。本文保留发布与平台交接记录。
+
+> 更新日期：2026-12-29
 > 仓库：`WuBarlynn/W-term`（公开 MIT 项目）
-> 当前版本：**1.1.67 (200)**
-> 最新 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67
-> 默认分支：`main`（最近发布验证提交为 `Record v1.1.67 release verification`）
+> 当前版本：**1.1.68 (201)**
+> 最新已发布 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67
+> 默认分支：`main`（1.1.68 待主分支 CI 通过后发布）
 
 本文档用于冷启动交接。开始修改前，请同时阅读：
 
@@ -22,19 +24,20 @@
 
 | 项目 | 状态 |
 |---|---|
-| 当前版本 | 1.1.67 (200) |
-| 当前 Release | [v1.1.67](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67) 已发布，9 个附件，SHA256 复核通过；DMG 已替换为本机稳定签名版本 |
+| 当前版本 | 1.1.68 (201) |
+| 当前 Release | [v1.1.67](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67) 仍为最近已发布版本；1.1.68 待主分支 CI 与标签构建 |
 | 主分支最终 CI | [51515924566](https://github.com/WuBarlynn/W-term/actions/runs/51515924566) 全绿（`efead81`） |
 | 标签工作流 | [51519387745](https://github.com/WuBarlynn/W-term/actions/runs/51519387745)：全部成功并由 publish 自动发布；CI 因缺少 macOS 签名 Secret 使用临时证书，DMG 已本地重签替换 |
-| Flutter 测试 | 全量 **527 项通过**，`flutter analyze` 无问题 |
+| Flutter 测试 | 全量 **535 项通过**，`flutter analyze` 无问题 |
 | Rust 核心 | 对话绑定字段校验；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh` 通过，基线 **133 passed / 20 ignored** |
-| 版本常量 | `pubspec.yaml` `1.1.67+200`，`lib/app/update_checker.dart` `appVersion='1.1.67'` / `appBuild='200'`，README/STATUS/审计/路线图同步 |
+| 版本常量 | `pubspec.yaml` `1.1.68+201`，`lib/app/update_checker.dart` `appVersion='1.1.68'` / `appBuild='201'`，README/STATUS/审计/路线图同步 |
 | 平台产物 | macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android 通用 APK（固定签名）、Ubuntu 24.04 Linux x64/arm64 tar.gz |
 | 本地未跟踪文件 | `docs/DEEPSEEK_OPTIMIZATION_HANDOFF.md`、`docs/DEEPSEEK_REVIEW_1.1.63.md`、`docs/reviews/`、`ios/Podfile*`、`macos/Podfile*`（**不要提交**） |
 | 已知运行环境 | 本机 macOS arm64，项目 `.toolchains/` 内有 Flutter 3.47.4 / Dart 3.13.3 / Rust 1.98.1；GitHub Actions 使用 `macos-15`、Ubuntu 24.04 x64/arm64 |
 
 ### 最近版本
 
+- **1.1.68 (201)**：内置 AI 审批给出原因并在设置加载完成前禁止保存；停止立即交还输入；请求绑定发起连接，临时会话对话键包含端口。
 - **1.1.67 (200)**：AI 对话历史改为按主机绑定（`host`/`hostName`），面板、历史列表、自动选中、新建、导入与切换窗格都只使用当前主机的对话；旧版无绑定对话首次打开时归属当前主机，其他主机不再看到。
 - **1.1.66 (199)**：按 1.1.65 复核修复横屏键盘下的手机有效行数、窄分屏工具栏溢出、面板归属与首次收起、深链接新建语义、代理重试丢修改与安全容器类型校验，并修复 GitHub 同步在提交历史超过 64 条时的核对失败。
 - **1.1.65 (198)**：按 1.1.63 复核补齐手机第二行尺寸与分隔（横屏第一行 38、第二行 44，低对比分隔线，36–38 触控区）、降低标签拖动图标视觉权重，并新增 10 次聚焦/右栏开关循环回归。

@@ -139,14 +139,44 @@ class AiConversation {
   }
 }
 
+String normalizeAiHostAddress(String host) {
+  var value = host.trim().toLowerCase();
+  if (value.startsWith('[') && value.endsWith(']') && value.length > 2) {
+    value = value.substring(1, value.length - 1);
+  }
+  return value;
+}
+
+/// Legacy ad-hoc key used before ports were recorded.
+String aiLegacyEndpointHostKey({
+  required String host,
+  required String username,
+}) => 'endpoint:${username.trim()}@${host.trim()}';
+
 /// Stable conversation binding key for a terminal session.
+/// Saved hosts keep `id:<hostId>`. Ad-hoc sessions include the port so
+/// `user@host:22` and `user@host:2222` stay separate.
 String aiHostKeyFor({
   required String hostId,
   required String host,
   required String username,
+  int port = 22,
 }) => hostId.trim().isNotEmpty
     ? 'id:${hostId.trim()}'
-    : 'endpoint:${username.trim()}@${host.trim()}';
+    : 'endpoint:${username.trim()}@${normalizeAiHostAddress(host)}:$port';
+
+bool aiHostKeyMatches({
+  required String stored,
+  required String current,
+  String? legacy,
+  int port = 22,
+}) {
+  if (stored.isEmpty) return true;
+  if (stored == current) return true;
+  // Portless legacy keys are only treated as the default SSH port. Other
+  // ports keep the old record unbound until the user chooses an owner.
+  return legacy != null && stored == legacy && port == 22;
+}
 
 /// Human-readable host label shown in the AI panel and history.
 String aiHostLabelFor({required String host, required String username}) {

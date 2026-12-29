@@ -404,6 +404,16 @@ bool aiCommandNeedsApproval(String command, AiPermission permission) {
   return true;
 }
 
+/// Local OpenAI-compatible endpoints that may omit an API key.
+bool aiAllowsEmptyApiKey(String baseUrl) {
+  final uri = Uri.tryParse(baseUrl.trim());
+  if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
+    return false;
+  }
+  final host = uri.host.toLowerCase();
+  return host == '127.0.0.1' || host == 'localhost' || host == '::1';
+}
+
 /// Builds the terminal context sent to the model. `contextLines == 0` sends
 /// the entire scrollback (capped only by a large safety limit).
 String buildAiTerminalContext(
@@ -528,8 +538,10 @@ class AiRequestCancelled implements Exception {
 class AiRequestController {
   bool _cancelled = false;
   void Function()? _abort;
+  final Completer<void> _cancelledSignal = Completer<void>();
 
   bool get isCancelled => _cancelled;
+  Future<void> get whenCancelled => _cancelledSignal.future;
 
   void attach(void Function() abort) {
     if (_cancelled) {
@@ -546,6 +558,7 @@ class AiRequestController {
   void cancel() {
     if (_cancelled) return;
     _cancelled = true;
+    if (!_cancelledSignal.isCompleted) _cancelledSignal.complete();
     final abort = _abort;
     _abort = null;
     abort?.call();
@@ -553,6 +566,38 @@ class AiRequestController {
 
   void check() {
     if (_cancelled) throw const AiRequestCancelled();
+  }
+
+  /// Completes with [future] unless this request is cancelled first.
+  /// The original future is left running so a dispatched remote command can
+  /// still finish in the background record.
+  Future<T> race<T>(Future<T> future) {
+    check();
+    final result = Completer<T>();
+    future.then(
+      (value) {
+        if (result.isCompleted) return;
+        if (_cancelled) {
+          result.completeError(const AiRequestCancelled());
+        } else {
+          result.complete(value);
+        }
+      },
+      onError: (Object error, StackTrace stack) {
+        if (result.isCompleted) return;
+        if (_cancelled) {
+          result.completeError(const AiRequestCancelled());
+        } else {
+          result.completeError(error, stack);
+        }
+      },
+    );
+    whenCancelled.then((_) {
+      if (!result.isCompleted) {
+        result.completeError(const AiRequestCancelled());
+      }
+    });
+    return result.future;
   }
 }
 
@@ -588,7 +633,8 @@ class AiService {
   ];
 
   Uri _endpoint() {
-    if (settings.apiKey.trim().isEmpty) {
+    if (settings.apiKey.trim().isEmpty &&
+        !aiAllowsEmptyApiKey(settings.baseUrl)) {
       throw StateError('请先在 AI 设置中填写 API Key');
     }
     final base = settings.baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
@@ -648,7 +694,9 @@ class AiService {
       _checkLifecycle(request, deadline);
       final outbound = await client.postUrl(uri).timeout(idle);
       outbound.headers.contentType = ContentType.json;
-      outbound.headers.set('Authorization', 'Bearer ${settings.apiKey}');
+      if (settings.apiKey.trim().isNotEmpty) {
+        outbound.headers.set('Authorization', 'Bearer ${settings.apiKey}');
+      }
       outbound.headers.set('Accept', 'text/event-stream, application/json');
       outbound.write(
         jsonEncode({
@@ -827,7 +875,10 @@ class AiService {
           });
           continue;
         }
-        final output = await runTool(command);
+        final pending = runTool(command);
+        final output = request == null
+            ? await pending
+            : await request.race(pending);
         _checkLifecycle(request, deadline);
         final reply = output == null
             ? '用户拒绝了这条命令，未执行。'
