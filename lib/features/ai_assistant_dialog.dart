@@ -596,7 +596,6 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   bool _savingHistory = false;
   bool _stickToBottom = true;
   bool _deltaScheduled = false;
-  bool toolsEnabled = true;
   final _executedCommands = <String>{};
 
   BackgroundTerminal get _background =>
@@ -966,6 +965,21 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     });
   }
 
+  Future<List<AiConversation>> _renameConversation(
+    String id,
+    String title,
+  ) async {
+    final index = conversations.indexWhere((item) => item.id == id);
+    if (index < 0) return List.unmodifiable(_visibleHistory());
+    conversations[index] = conversations[index].copyWith(
+      title: title.trim().isEmpty ? conversations[index].title : title.trim(),
+      updatedAt: DateTime.now(),
+    );
+    await _writeNow();
+    if (mounted) setState(() {});
+    return List.unmodifiable(_visibleHistory());
+  }
+
   void _selectConversation(String id) {
     if (busy) return;
     final conversation = _visibleHistory()
@@ -1029,6 +1043,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         onImport: _importHistory,
         onExport: _exportHistory,
         onExportAll: () => _exportHistory(allHosts: true),
+        onRename: _renameConversation,
       ),
     );
   }
@@ -1265,7 +1280,14 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   AiContextSnapshot _captureContext() => buildAiContextSnapshot(
-    lines: contextMode == AiContextMode.none ? const [] : _terminalLines(),
+    lines: switch (contextMode) {
+      AiContextMode.none => const [],
+      AiContextMode.selection =>
+        widget.session.selectedText.trim().isEmpty
+            ? const []
+            : [widget.session.selectedText],
+      AiContextMode.recent || AiContextMode.all => _terminalLines(),
+    },
     mode: contextMode,
     contextLines: settings.contextLines,
     connectionId: widget.session.connectionId,
@@ -1301,6 +1323,16 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         ],
       ),
     );
+  }
+
+  Future<void> _toggleTools() async {
+    final next = settings.copyWith(toolsEnabled: !settings.toolsEnabled);
+    try {
+      await widget.store.save(next);
+      if (mounted) setState(() => settings = next);
+    } catch (e) {
+      if (mounted) setState(() => error = userFacingError(e));
+    }
   }
 
   Future<void> _settings() async {
@@ -1360,6 +1392,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     _request = request;
     _turn = turn;
     _rejectedCommands.clear();
+    _executedCommands.clear();
+    _executedCommands.clear();
     setState(() {
       busy = true;
       phase = '正在连接';
@@ -1396,7 +1430,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         onToolResult: (command, output) {
           _executedCommands.add(command);
         },
-        runTool: !toolsEnabled
+        runTool: !settings.toolsEnabled
             ? null
             : (command) async {
                 if (!_ownsTurn(turn) || request.isCancelled) return null;
@@ -1620,8 +1654,14 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     return true;
   }
 
-  Future<void> _sendToTerminal(_AiMessage message) async {
-    final command = message.command;
+  List<String> _commandsFor(_AiMessage message) {
+    if (message.command == null) return const [];
+    final extracted = extractAiCommands(message.text);
+    return extracted.isEmpty ? [message.command!] : extracted;
+  }
+
+  Future<void> _sendToTerminal(_AiMessage message, [String? selected]) async {
+    final command = selected ?? message.command;
     final target = widget.session;
     final generation = _sessionGeneration;
     if (command == null ||
@@ -1642,8 +1682,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     }
   }
 
-  Future<void> _runSeparately(_AiMessage message) async {
-    final command = message.command;
+  Future<void> _runSeparately(_AiMessage message, [String? selected]) async {
+    final command = selected ?? message.command;
     final target = widget.session;
     final generation = _sessionGeneration;
     if (command == null ||
@@ -1751,14 +1791,16 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                   key: const ValueKey('ai-toggle-full-context'),
                   tooltip: switch (contextMode) {
                     AiContextMode.all => '读取全部终端内容（点击改为最近行数）',
-                    AiContextMode.recent => '只读取最近行数（点击改为不附带）',
+                    AiContextMode.recent => '只读取最近行数（点击改为选区）',
+                    AiContextMode.selection => '只附带当前选区（点击改为不附带）',
                     AiContextMode.none => '不附带终端内容（点击改为全部）',
                   },
                   visualDensity: VisualDensity.compact,
                   onPressed: () => setState(() {
                     contextMode = switch (contextMode) {
                       AiContextMode.all => AiContextMode.recent,
-                      AiContextMode.recent => AiContextMode.none,
+                      AiContextMode.recent => AiContextMode.selection,
+                      AiContextMode.selection => AiContextMode.none,
                       AiContextMode.none => AiContextMode.all,
                     };
                     _pendingContext = null;
@@ -1767,6 +1809,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                     switch (contextMode) {
                       AiContextMode.all => Icons.select_all_rounded,
                       AiContextMode.recent => Icons.notes_rounded,
+                      AiContextMode.selection => Icons.text_fields_rounded,
                       AiContextMode.none => Icons.hide_source_rounded,
                     },
                     size: 17,
@@ -1790,7 +1833,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                     } else if (value == 'background') {
                       widget.onOpenBackground?.call();
                     } else if (value == 'tools') {
-                      setState(() => toolsEnabled = !toolsEnabled);
+                      unawaited(_toggleTools());
                     } else if (value == 'delete') {
                       unawaited(_clearCurrentConversation());
                     }
@@ -1808,7 +1851,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                     ),
                     PopupMenuItem(
                       value: 'tools',
-                      child: Text(toolsEnabled ? '改为仅对话' : '允许诊断工具'),
+                      child: Text(settings.toolsEnabled ? '改为仅对话' : '允许诊断工具'),
                     ),
                     if (widget.onOpenBackground != null)
                       const PopupMenuItem(
@@ -1879,7 +1922,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                               child: _messageBody(context, message),
                             ),
                           ),
-                          if (message.command != null)
+                          for (final command in _commandsFor(message))
                             Card(
                               margin: const EdgeInsets.only(bottom: 12),
                               child: Padding(
@@ -1888,7 +1931,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     SelectableText(
-                                      message.command!,
+                                      command,
                                       style: const TextStyle(
                                         fontFamily: 'monospace',
                                         fontFamilyFallback: monoFontFallback,
@@ -1903,7 +1946,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                                         FilledButton.icon(
                                           onPressed: busy
                                               ? null
-                                              : () => _sendToTerminal(message),
+                                              : () => _sendToTerminal(
+                                                  message,
+                                                  command,
+                                                ),
                                           icon: const Icon(
                                             Icons.terminal,
                                             size: 15,
@@ -1913,7 +1959,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                                         OutlinedButton.icon(
                                           onPressed: busy
                                               ? null
-                                              : () => _runSeparately(message),
+                                              : () => _runSeparately(
+                                                  message,
+                                                  command,
+                                                ),
                                           icon: const Icon(
                                             Icons.play_arrow,
                                             size: 15,
@@ -1922,9 +1971,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                                         ),
                                         TextButton.icon(
                                           onPressed: () => Clipboard.setData(
-                                            ClipboardData(
-                                              text: message.command!,
-                                            ),
+                                            ClipboardData(text: command),
                                           ),
                                           icon: const Icon(
                                             Icons.copy,
@@ -1936,8 +1983,6 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                                           onPressed: busy
                                               ? null
                                               : () {
-                                                  final command =
-                                                      message.command!;
                                                   if (command.contains('\n')) {
                                                     _showMessage(
                                                       '仅填入只支持单行可见文本',
@@ -2070,6 +2115,7 @@ class _AiHistoryDialog extends StatefulWidget {
   final Future<List<AiConversation>?> Function() onImport;
   final Future<void> Function() onExport;
   final Future<void> Function() onExportAll;
+  final Future<List<AiConversation>> Function(String id, String title) onRename;
   const _AiHistoryDialog({
     required this.conversations,
     required this.hostLabel,
@@ -2080,6 +2126,7 @@ class _AiHistoryDialog extends StatefulWidget {
     required this.onImport,
     required this.onExport,
     required this.onExportAll,
+    required this.onRename,
   });
 
   @override
@@ -2089,6 +2136,20 @@ class _AiHistoryDialog extends StatefulWidget {
 class _AiHistoryDialogState extends State<_AiHistoryDialog> {
   late List<AiConversation> items = List.of(widget.conversations);
   bool working = false;
+  String query = '';
+
+  List<AiConversation> get visibleItems {
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty) return items;
+    return [
+      for (final item in items)
+        if (item.title.toLowerCase().contains(needle) ||
+            item.messages.any(
+              (message) => message.content.toLowerCase().contains(needle),
+            ))
+          item,
+    ];
+  }
 
   String _timeText(DateTime value) {
     String two(int n) => n.toString().padLeft(2, '0');
@@ -2099,6 +2160,35 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
       return '${two(value.hour)}:${two(value.minute)}';
     }
     return '${two(value.month)}-${two(value.day)} ${two(value.hour)}:${two(value.minute)}';
+  }
+
+  Future<void> _rename(AiConversation conversation) async {
+    final controller = TextEditingController(text: conversation.title);
+    final next = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('重命名对话'),
+        content: TextField(controller: controller, autofocus: true),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (next == null) return;
+    setState(() => working = true);
+    try {
+      items = List.of(await widget.onRename(conversation.id, next));
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
   }
 
   Future<void> _delete(AiConversation conversation) async {
@@ -2166,59 +2256,89 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
       content: SizedBox(
         width: (MediaQuery.sizeOf(context).width - 48).clamp(260, 520),
         height: 400,
-        child: items.isEmpty
-            ? Center(
-                child: Text(
-                  '暂无历史对话',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              )
-            : ListView.separated(
-                itemCount: items.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  final item = items[index];
-                  final active = item.id == widget.activeId;
-                  return ListTile(
-                    key: ValueKey('ai-history-${item.id}'),
-                    dense: true,
-                    selected: active,
-                    leading: Icon(
-                      active
-                          ? Icons.chat_bubble_rounded
-                          : Icons.chat_bubble_outline,
-                      size: 18,
-                    ),
-                    title: Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                    subtitle: Text(
-                      '${item.messages.length} 条消息 · ${_timeText(item.updatedAt)}',
-                      style: const TextStyle(fontSize: 10.5),
-                    ),
-                    onTap: widget.busy || working
-                        ? null
-                        : () {
-                            widget.onSelect(item.id);
-                            Navigator.pop(context);
-                          },
-                    trailing: IconButton(
-                      tooltip: '删除对话',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: widget.busy || working
-                          ? null
-                          : () => _delete(item),
-                      icon: const Icon(Icons.delete_outline, size: 17),
-                    ),
-                  );
-                },
+        child: Column(
+          children: [
+            TextField(
+              decoration: const InputDecoration(
+                hintText: '搜索当前主机对话',
+                isDense: true,
               ),
+              onChanged: (value) => setState(() => query = value),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: visibleItems.isEmpty
+                  ? Center(
+                      child: Text(
+                        query.trim().isEmpty ? '暂无历史对话' : '没有匹配的对话',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: visibleItems.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final item = visibleItems[index];
+                        final active = item.id == widget.activeId;
+                        return ListTile(
+                          key: ValueKey('ai-history-${item.id}'),
+                          dense: true,
+                          selected: active,
+                          leading: Icon(
+                            active
+                                ? Icons.chat_bubble_rounded
+                                : Icons.chat_bubble_outline,
+                            size: 18,
+                          ),
+                          title: Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                          subtitle: Text(
+                            '${item.messages.length} 条消息 · ${_timeText(item.updatedAt)}',
+                            style: const TextStyle(fontSize: 10.5),
+                          ),
+                          onTap: widget.busy || working
+                              ? null
+                              : () {
+                                  widget.onSelect(item.id);
+                                  Navigator.pop(context);
+                                },
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: '重命名',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: widget.busy || working
+                                    ? null
+                                    : () => _rename(item),
+                                icon: const Icon(Icons.edit_outlined, size: 17),
+                              ),
+                              IconButton(
+                                tooltip: '删除对话',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: widget.busy || working
+                                    ? null
+                                    : () => _delete(item),
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  size: 17,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton.icon(
