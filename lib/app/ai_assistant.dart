@@ -98,6 +98,7 @@ class AiSettings {
     this.includeReasoning = true,
     this.systemPrompt =
         '你是 W Term 的终端运维助手。回答要简洁、可执行。'
+        '请区分观察结果、推断和待执行建议。'
         '如果确实需要执行一条命令，请把命令放在唯一的 ```bash 代码块中；'
         '不要编造服务器状态，信息不足时先说明需要什么。',
   });
@@ -1000,6 +1001,9 @@ class AiService {
     final deadline = DateTime.now().add(totalTimeout);
     var toolsDispatched = false;
     final seenCallIds = <String>{};
+    var totalCalls = 0;
+    const maxCallsPerRound = 4;
+    const maxCallsTotal = 8;
     for (var round = 0; round < 5; round++) {
       _checkLifecycle(request, deadline);
       final allowTools = runTool != null && round < 4;
@@ -1031,8 +1035,19 @@ class AiService {
         'tool_calls': [for (final call in calls) call.toJson()],
       });
       var executed = false;
+      var roundCalls = 0;
       for (final call in calls) {
         _checkLifecycle(request, deadline);
+        if (roundCalls >= maxCallsPerRound || totalCalls >= maxCallsTotal) {
+          messages.add({
+            'role': 'tool',
+            'tool_call_id': call.id,
+            'content':
+                '已达调用上限：本轮最多 $maxCallsPerRound 条，整次最多 $maxCallsTotal 条。'
+                '已执行 $totalCalls 条，其余未执行。请根据已有结果总结，不要继续请求工具。',
+          });
+          continue;
+        }
         if (call.id.trim().isEmpty || !seenCallIds.add(call.id)) {
           messages.add({
             'role': 'tool',
@@ -1059,6 +1074,8 @@ class AiService {
           continue;
         }
         toolsDispatched = true;
+        roundCalls++;
+        totalCalls++;
         final pending = runTool(command);
         final output = request == null
             ? await pending

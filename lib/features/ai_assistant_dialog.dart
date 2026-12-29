@@ -647,6 +647,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   bool _deltaScheduled = false;
   final _executedCommands = <String>{};
   final _toolOps = <_AiToolOp>[];
+  String? _retryQuestion;
+  bool _retryBlockedByTools = false;
 
   BackgroundTerminal get _background =>
       widget.backgroundTerminal ?? backgroundTerminal;
@@ -954,6 +956,16 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final title =
         existing?.title ??
         aiConversationTitleFrom(firstUser?.content ?? stored.first.content);
+    final unchanged =
+        existing != null &&
+        existing.title == title &&
+        existing.messages.length == stored.length &&
+        [
+          for (var i = 0; i < stored.length; i++)
+            existing.messages[i].role == stored[i].role &&
+                existing.messages[i].content == stored[i].content &&
+                existing.messages[i].command == stored[i].command,
+        ].every((same) => same);
     if (existing != null) conversations.removeAt(existingIndex);
     conversations.insert(
       0,
@@ -961,7 +973,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         id: id,
         title: title,
         createdAt: existing?.createdAt ?? now,
-        updatedAt: now,
+        updatedAt: unchanged ? existing.updatedAt : now,
         messages: List.unmodifiable(stored),
         host: _hostKey,
         hostName: _hostLabel,
@@ -1203,47 +1215,51 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       final imported = decodeAiHistoryExport(
         utf8.decode(await source.readAsBytes()),
       );
-      final accepted = <AiConversation>[];
-      var skipped = 0;
-      for (final conversation in imported) {
-        if (conversation.host.isEmpty ||
-            aiHostKeyMatches(
-              stored: conversation.host,
-              current: _hostKey,
-              legacy: widget.session.hostId.trim().isEmpty
-                  ? _legacyHostKey
-                  : null,
-              port: widget.session.port,
-            )) {
-          accepted.add(conversation);
-        } else {
-          skipped++;
-        }
-      }
-      if (accepted.isEmpty) {
-        _showMessage(skipped == 0 ? '没有可导入的对话' : '文件中没有当前主机的对话，已跳过 $skipped 个');
+      final plan = planAiHistoryImport(
+        imported: imported,
+        existing: conversations,
+        currentHost: _hostKey,
+        legacy: widget.session.hostId.trim().isEmpty ? _legacyHostKey : null,
+        port: widget.session.port,
+      );
+      if (plan.matched.isEmpty && plan.unbound.isEmpty) {
+        _showMessage(
+          plan.otherHost.isEmpty && plan.invalid.isEmpty
+              ? '没有可导入的对话'
+              : '文件中没有当前主机的对话，已跳过 ${plan.otherHost.length + plan.invalid.length} 个',
+        );
         return null;
       }
       if (!mounted) return null;
+      var bindUnbound = plan.unbound.isEmpty;
       final preview = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('导入当前主机对话'),
-          content: Text(
-            '将导入 ${accepted.length} 个当前主机对话'
-            '${skipped == 0 ? '' : '，跳过 $skipped 个其他主机对话'}。'
-            '不会改写其他主机的已有记录。',
+        builder: (context) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('导入当前主机对话'),
+            content: Text(
+              '匹配 ${plan.matched.length} 个，其他主机 ${plan.otherHost.length} 个，'
+              '未绑定 ${plan.unbound.length} 个，无效绑定 ${plan.invalid.length} 个，'
+              '同 ID 冲突 ${plan.conflicts} 个。'
+              '不会改写其他主机的已有记录。无效绑定会被拒绝。'
+              '${plan.unbound.isEmpty ? '' : '\n未绑定记录需要选择归属到当前主机后才会导入。'}',
+            ),
+            actions: [
+              if (plan.unbound.isNotEmpty)
+                TextButton(
+                  onPressed: () => setDialogState(() => bindUnbound = true),
+                  child: Text(bindUnbound ? '未绑定将归属当前主机' : '将未绑定归属当前主机'),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('导入'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('导入'),
-            ),
-          ],
         ),
       );
       if (preview != true || !mounted) return null;
@@ -1251,6 +1267,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         _showMessage('当前对话仍在进行，未导入');
         return null;
       }
+      final accepted = [...plan.matched, if (bindUnbound) ...plan.unbound];
+      if (accepted.isEmpty) {
+        _showMessage('未选择可导入的对话');
+        return null;
+      }
+      final beforeIds = {for (final item in conversations) item.id};
       final (adopted, _) = _adoptLegacy(accepted);
       final merged = mergeAiConversations(conversations, adopted);
       _replaceConversations(merged);
@@ -1266,7 +1288,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         }
       }
       await _writeNow();
-      _showMessage('已导入 ${accepted.length} 个对话');
+      final added = adopted
+          .where((item) => !beforeIds.contains(item.id))
+          .length;
+      final updated = adopted.length - added;
+      _showMessage(
+        '已导入：新增 $added，更新 $updated，跳过 ${plan.otherHost.length + plan.invalid.length + (bindUnbound ? 0 : plan.unbound.length)}',
+      );
       if (!mounted) return null;
       setState(() {});
       return List.unmodifiable(_visibleHistory());
@@ -1377,7 +1405,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
             children: [
               Text(
                 '目标 $_hostLabel · 环境 ${settings.model} · 来源 ${_contextModeLabel(snapshot.mode)} · ${snapshot.lineCount} 行'
-                '${snapshot.truncated ? ' · 已截断' : ''}',
+                '${snapshot.truncated ? ' · 已截断终端上下文' : ''}'
+                ' · 历史 ${messages.length} 条'
+                '${_pendingQuestion == null || _pendingQuestion!.isEmpty ? '' : ' · 问题已纳入本次发送'}',
                 style: const TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 8),
@@ -1454,9 +1484,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       turn.connectionId == widget.session.connectionId &&
       !turn.session.ended;
 
-  Future<void> _send() async {
-    final question = input.text.trim();
+  Future<void> _send({bool retry = false}) async {
+    final question = retry ? (_retryQuestion ?? '') : input.text.trim();
     if (question.isEmpty || busy) return;
+    if (retry && _retryBlockedByTools) {
+      _showMessage('本轮已派发工具，请先在后台记录中核对结果，不要自动重试');
+      return;
+    }
     await _ensureLatestSettings();
     if (!mounted) return;
     if (settings.apiKey.trim().isEmpty &&
@@ -1467,16 +1501,20 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         return;
       }
     }
-    final history = messages
-        .where((m) => m.role != 'output' && m.text.trim().isNotEmpty)
-        .map(
-          (m) => AiHistoryEntry(
-            m.role,
-            m.text,
-            reasoningContent: m.reasoningContent,
-          ),
-        )
-        .toList();
+    final historySource = [...messages];
+    if (retry) {
+      while (historySource.isNotEmpty && historySource.last.role != 'user') {
+        historySource.removeLast();
+      }
+      if (historySource.isNotEmpty && historySource.last.text == question) {
+        historySource.removeLast();
+      }
+    }
+    final history = [
+      for (final m in historySource)
+        if (m.role != 'output' && m.text.trim().isNotEmpty)
+          AiHistoryEntry(m.role, m.text, reasoningContent: m.reasoningContent),
+    ];
     final bubble = _AiMessage.assistant('', null);
     final request = AiRequestController();
     final turn = _AiTurn(
@@ -1507,10 +1545,17 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       busy = true;
       phase = '正在连接';
       error = null;
-      messages
-        ..add(_AiMessage.user(question))
-        ..add(bubble);
-      input.clear();
+      if (retry) {
+        while (messages.isNotEmpty && messages.last.role != 'user') {
+          messages.removeLast();
+        }
+      } else {
+        messages.add(_AiMessage.user(question));
+      }
+      messages.add(bubble);
+      if (!retry) input.clear();
+      _retryQuestion = null;
+      _retryBlockedByTools = false;
     });
     _persistCurrentConversation();
     _scrollDown();
@@ -1592,6 +1637,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           error = userFacingError(e);
           if (bubble.text.trim().isEmpty) messages.remove(bubble);
           phase = '';
+          _retryQuestion = question;
+          _retryBlockedByTools = turn.toolSubmitted;
         });
         _persistCurrentConversation();
       }
@@ -1810,6 +1857,40 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     if (message.command == null) return const [];
     final extracted = extractAiCommands(message.text);
     return extracted.isEmpty ? [message.command!] : extracted;
+  }
+
+  Future<void> _editCommand(_AiMessage message, String command) async {
+    final controller = TextEditingController(text: command);
+    final next = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('编辑命令'),
+        content: TextField(
+          controller: controller,
+          maxLines: 6,
+          decoration: const InputDecoration(helperText: '修改后需要重新审批，不会沿用原来的批准'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (next == null || next.isEmpty) return;
+    setState(() {
+      message.command = next;
+      if (message.text.contains(command)) {
+        message.text = message.text.replaceFirst(command, next);
+      }
+    });
+    _persistCurrentConversation();
   }
 
   Future<void> _sendToTerminal(_AiMessage message, [String? selected]) async {
@@ -2147,6 +2228,15 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                                         TextButton(
                                           onPressed: busy
                                               ? null
+                                              : () => _editCommand(
+                                                  message,
+                                                  command,
+                                                ),
+                                          child: const Text('编辑'),
+                                        ),
+                                        TextButton(
+                                          onPressed: busy
+                                              ? null
                                               : () {
                                                   if (command.contains('\n')) {
                                                     _showMessage(
@@ -2180,15 +2270,23 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
               },
               child: const Text('回到最新'),
             ),
-          if (error != null && messages.isEmpty)
+          if (error != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  error!,
-                  style: TextStyle(fontSize: 11, color: colors.error),
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      error!,
+                      style: TextStyle(fontSize: 11, color: colors.error),
+                    ),
+                  ),
+                  if (_retryQuestion != null)
+                    TextButton(
+                      onPressed: busy ? null : () => _send(retry: true),
+                      child: const Text('重试'),
+                    ),
+                ],
               ),
             ),
           if (_toolOps.isNotEmpty)
