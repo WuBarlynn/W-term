@@ -265,6 +265,18 @@ abstract interface class AiHistoryStorage {
   Future<void> writeConversations(List<AiConversation> conversations);
 }
 
+/// Optional compare-and-swap write used when two windows share a vault.
+abstract interface class AiHistoryCasStorage {
+  Future<String> conversationsFingerprint();
+  Future<bool> tryWriteConversations({
+    required String expectedFingerprint,
+    required List<AiConversation> conversations,
+  });
+}
+
+String aiHistoryFingerprint(Iterable<AiConversation> conversations) =>
+    encodeAiConversations(normalizeAiConversations(conversations));
+
 final ValueNotifier<int> aiHistoryRevision = ValueNotifier(0);
 
 int _conversationBytes(AiConversation conversation) =>

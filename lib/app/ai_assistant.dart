@@ -196,6 +196,9 @@ class AiProfileSet {
   final List<AiProfile> profiles;
   final String activeId;
   const AiProfileSet({required this.profiles, required this.activeId});
+  bool get activeMissing =>
+      profiles.isNotEmpty &&
+      profiles.every((profile) => profile.id != activeId);
   AiProfile? get active =>
       profiles.where((profile) => profile.id == activeId).firstOrNull ??
       profiles.firstOrNull;
@@ -507,13 +510,47 @@ class AiContextSnapshot {
   final int lineCount;
   final bool truncated;
   final String connectionId;
+  final String attachedFileName;
   const AiContextSnapshot({
     required this.mode,
     required this.text,
     required this.lineCount,
     required this.truncated,
     required this.connectionId,
+    this.attachedFileName = '',
   });
+}
+
+const aiAttachedFileMaxBytes = 64 * 1024;
+
+/// User-attached local file text. Always redacted and bounded before send.
+String prepareAiAttachedFile({required String name, required String content}) {
+  if (content.contains('\u0000')) {
+    throw StateError('只能附加文本文件');
+  }
+  final safeName = name.trim().isEmpty ? '未命名.txt' : name.trim();
+  final safe = prepareAiOutboundText(content, maxChars: aiAttachedFileMaxBytes);
+  return '用户附加文件 $safeName（敏感字段已遮蔽）：\n```\n$safe\n```';
+}
+
+AiContextSnapshot attachAiFileToSnapshot(
+  AiContextSnapshot snapshot, {
+  required String fileName,
+  required String fileText,
+}) {
+  if (fileText.trim().isEmpty) return snapshot;
+  final attached = prepareAiAttachedFile(name: fileName, content: fileText);
+  final text = snapshot.text.trim().isEmpty
+      ? attached
+      : '${snapshot.text}\n\n$attached';
+  return AiContextSnapshot(
+    mode: snapshot.mode,
+    text: text,
+    lineCount: snapshot.lineCount,
+    truncated: snapshot.truncated || fileText.length > aiAttachedFileMaxBytes,
+    connectionId: snapshot.connectionId,
+    attachedFileName: fileName,
+  );
 }
 
 AiContextSnapshot buildAiContextSnapshot({
@@ -877,6 +914,7 @@ class AiService {
     List<Map<String, Object?>> messages, {
     void Function(String delta)? onDelta,
     bool tools = false,
+    bool? stream,
     AiRequestController? request,
     DateTime? overallDeadline,
   }) async {
@@ -899,7 +937,7 @@ class AiService {
           'model': settings.model,
           'messages': messages,
           'temperature': 0.2,
-          'stream': settings.streamEnabled,
+          'stream': stream ?? settings.streamEnabled,
           if (tools) 'tools': _toolSpec,
         }),
       );
@@ -992,6 +1030,18 @@ class AiService {
   /// final answer.
   Future<AiReply> ask({required String question, required String context}) =>
       askStream(question: question, context: context);
+
+  /// Minimal connectivity check. Uses the same endpoint and auth rules as
+  /// send, and never attaches terminal output, history, or tools.
+  Future<void> probe() async {
+    await _completion(
+      const [
+        {'role': 'user', 'content': 'ping'},
+      ],
+      tools: false,
+      stream: false,
+    );
+  }
 
   /// Streams the answer and can execute read-only diagnostics automatically.
   /// [runTool] is expected to ask for confirmation when the configured
