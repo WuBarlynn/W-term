@@ -20,4 +20,12 @@ void main() {
       await directory.delete(recursive: true);
     }
   });
+
+  test('T19 failed auto sync write keeps the previous state', () async {
+    final settings = SyncAutomation(
+      file: () async => throw const FileSystemException('denied'),
+    );
+    await expectLater(settings.setEnabled(true), throwsA(isA<FileSystemException>()));
+    expect(settings.enabled, isFalse);
+  });
 }

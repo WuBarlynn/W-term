@@ -53,6 +53,7 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
   int? hoverIndex;
   Timer? _timer;
   DateTime? updatedAt;
+  int _generation = 0;
 
   @override
   void initState() {
@@ -65,6 +66,8 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
   void didUpdateWidget(covariant SystemMonitorPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.connectionId != widget.connectionId) {
+      _generation++;
+      _sampling = false;
       samples.clear();
       latencies.clear();
       _lastProc = null;
@@ -127,24 +130,31 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
 
   Future<void> _sample() async {
     if (_sampling || !widget.active || !mounted) return;
+    final generation = _generation;
+    final connectionId = widget.connectionId;
     _sampling = true;
     try {
       await Future.wait([
-        _sampleMetrics(),
-        _sampleProcesses(),
-        _sampleDocker(),
+        _sampleMetrics(generation, connectionId),
+        _sampleProcesses(generation, connectionId),
+        _sampleDocker(generation, connectionId),
       ]);
     } finally {
-      _sampling = false;
-      if (mounted) setState(() {});
+      if (generation == _generation) _sampling = false;
+      if (mounted && generation == _generation) setState(() {});
     }
   }
 
-  Future<void> _sampleMetrics() async {
+  bool _ownsSample(int generation, String connectionId) =>
+      mounted &&
+      generation == _generation &&
+      connectionId == widget.connectionId;
+
+  Future<void> _sampleMetrics(int generation, String connectionId) async {
     final watch = Stopwatch()..start();
     final raw = await _run(_metricsCommand);
     watch.stop();
-    if (!mounted) return;
+    if (!_ownsSample(generation, connectionId)) return;
     if (raw == null) {
       setState(() {
         _metricsLoaded = true;
@@ -195,9 +205,9 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
     });
   }
 
-  Future<void> _sampleProcesses() async {
+  Future<void> _sampleProcesses(int generation, String connectionId) async {
     final topRaw = await _run(_processCommand);
-    if (!mounted) return;
+    if (!_ownsSample(generation, connectionId)) return;
     setState(() {
       _processesLoaded = true;
       _processesError = topRaw == null ? '无法读取进程列表' : null;
@@ -206,9 +216,9 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
     });
   }
 
-  Future<void> _sampleDocker() async {
+  Future<void> _sampleDocker(int generation, String connectionId) async {
     final dockerRaw = await _run(_dockerListCommand);
-    if (!mounted) return;
+    if (!_ownsSample(generation, connectionId)) return;
     if (dockerRaw == null) {
       setState(() {
         _containersLoaded = true;
@@ -232,7 +242,7 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
       updatedAt = DateTime.now();
     });
     final stats = await _run(_dockerStatsCommand);
-    if (!mounted || stats == null) return;
+    if (!_ownsSample(generation, connectionId) || stats == null) return;
     setState(() {
       containers = parseDockerContainers(dockerRaw, statsOutput: stats);
       updatedAt = DateTime.now();

@@ -88,6 +88,20 @@ class TransferCenter extends ChangeNotifier {
 
   void untrackSingleDownload(DownloadTask task) {
     if (!identical(_singleDownload, task)) return;
+    // Keep a failed desktop download visible until the next task or an
+    // explicit acknowledgement. Successful and cancelled tasks can drop.
+    if (!task.active && (task.error?.isNotEmpty ?? false)) {
+      notifyListeners();
+      return;
+    }
+    task.removeListener(notifyListeners);
+    _singleDownload = null;
+    notifyListeners();
+  }
+
+  void acknowledgeSingleDownloadFailure() {
+    final task = _singleDownload;
+    if (task == null || task.active) return;
     task.removeListener(notifyListeners);
     _singleDownload = null;
     notifyListeners();

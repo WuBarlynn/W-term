@@ -59,6 +59,7 @@ class _TmuxDialogState extends State<TmuxDialog> {
   bool loading = true, _loaded = false, _busy = false;
   String? error;
   Timer? refreshTimer;
+  int _generation = 0;
 
   @override
   void initState() {
@@ -73,6 +74,8 @@ class _TmuxDialogState extends State<TmuxDialog> {
   void didUpdateWidget(covariant TmuxDialog oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.connectionId != widget.connectionId) {
+      _generation++;
+      _busy = false;
       sessions = [];
       selected.clear();
       _loaded = false;
@@ -106,6 +109,8 @@ class _TmuxDialogState extends State<TmuxDialog> {
   Future<void> load({bool silent = false}) async {
     if (_busy) return;
     _busy = true;
+    final generation = _generation;
+    final connectionId = widget.connectionId;
     if (!silent && !_loaded && mounted) {
       setState(() {
         loading = true;
@@ -115,7 +120,11 @@ class _TmuxDialogState extends State<TmuxDialog> {
     try {
       final output = await _runCommand(_list);
       final parsed = parseTmuxSessions(output);
-      if (!mounted) return;
+      if (!mounted ||
+          generation != _generation ||
+          connectionId != widget.connectionId) {
+        return;
+      }
       final trimmed = output.trim();
       setState(() {
         sessions = parsed;
@@ -130,7 +139,9 @@ class _TmuxDialogState extends State<TmuxDialog> {
             : null;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted &&
+          generation == _generation &&
+          connectionId == widget.connectionId) {
         setState(() {
           loading = false;
           _loaded = true;
@@ -138,8 +149,10 @@ class _TmuxDialogState extends State<TmuxDialog> {
         });
       }
     } finally {
-      _busy = false;
-      if (mounted && loading) setState(() => loading = false);
+      if (generation == _generation) _busy = false;
+      if (mounted && loading && generation == _generation) {
+        setState(() => loading = false);
+      }
     }
   }
 

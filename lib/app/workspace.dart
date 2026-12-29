@@ -5345,7 +5345,12 @@ class _WorkspaceState extends State<Workspace>
             message('请先在 设置 → 同步 → GitHub 同步设置 中完成初始化。');
             return;
           }
-          await syncAutomation.setEnabled(!syncAutomation.enabled);
+          try {
+            await syncAutomation.setEnabled(!syncAutomation.enabled);
+          } catch (e) {
+            message('无法保存自动同步设置：${userFacingError(e)}');
+            return;
+          }
           _restartAutoSync();
           message(syncAutomation.enabled ? '已启用自动同步' : '已关闭自动同步');
         }
@@ -5554,7 +5559,12 @@ class _WorkspaceState extends State<Workspace>
             message('请先在 设置 → 同步 → GitHub 同步设置 中完成初始化。');
             return false;
           }
-          await syncAutomation.setEnabled(enabled);
+          try {
+            await syncAutomation.setEnabled(enabled);
+          } catch (e) {
+            message('无法保存自动同步设置：${userFacingError(e)}');
+            return false;
+          }
           _restartAutoSync();
           return true;
         },

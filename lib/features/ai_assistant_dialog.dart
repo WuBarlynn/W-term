@@ -578,7 +578,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   final conversations = <AiConversation>[];
   String? activeConversationId;
   AiSettings settings = const AiSettings();
-  bool loading = true, busy = false, fullContext = true;
+  bool loading = true, busy = false;
+  AiContextMode contextMode = AiContextMode.all;
+  AiContextSnapshot? _pendingContext;
   bool backgroundBusy = false;
   bool _historyReloadPending = false;
   int _settingsGeneration = 0;
@@ -997,11 +999,33 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   Future<void> _exportHistory() async {
-    if (conversations.isEmpty) {
+    final visible = _visibleHistory();
+    if (visible.isEmpty) {
       _showMessage('暂无历史对话');
       return;
     }
-    final content = encodeAiHistoryExport(conversations);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('导出当前主机对话'),
+        content: Text(
+          '将导出明文 JSON，仅包含当前主机 $_hostLabel 的 ${visible.length} 个对话。'
+          '其他主机的对话不会写入该文件。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('导出'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final content = encodeAiHistoryExport(visible);
     final date = DateTime.now().toIso8601String().substring(0, 10);
     final name = 'wterm-ai-history-$date.json';
     Directory? staging;
@@ -1025,13 +1049,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         _showMessage(
           result.status == ShareResultStatus.dismissed
               ? '已取消导出'
-              : '已导出 ${conversations.length} 个对话',
+              : '已导出 ${visible.length} 个对话',
         );
       } else {
         final target = await getSaveLocation(suggestedName: name);
         if (target == null) return;
         await File(target.path).writeAsString(content, encoding: utf8);
-        _showMessage('已导出 ${conversations.length} 个对话');
+        _showMessage('已导出 ${visible.length} 个对话');
       }
     } catch (e) {
       _showMessage('导出失败：${userFacingError(e)}');
@@ -1065,7 +1089,55 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       final imported = decodeAiHistoryExport(
         utf8.decode(await source.readAsBytes()),
       );
-      final (adopted, _) = _adoptLegacy(imported);
+      final accepted = <AiConversation>[];
+      var skipped = 0;
+      for (final conversation in imported) {
+        if (conversation.host.isEmpty ||
+            aiHostKeyMatches(
+              stored: conversation.host,
+              current: _hostKey,
+              legacy: widget.session.hostId.trim().isEmpty
+                  ? _legacyHostKey
+                  : null,
+              port: widget.session.port,
+            )) {
+          accepted.add(conversation);
+        } else {
+          skipped++;
+        }
+      }
+      if (accepted.isEmpty) {
+        _showMessage(skipped == 0 ? '没有可导入的对话' : '文件中没有当前主机的对话，已跳过 $skipped 个');
+        return null;
+      }
+      if (!mounted) return null;
+      final preview = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('导入当前主机对话'),
+          content: Text(
+            '将导入 ${accepted.length} 个当前主机对话'
+            '${skipped == 0 ? '' : '，跳过 $skipped 个其他主机对话'}。'
+            '不会改写其他主机的已有记录。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('导入'),
+            ),
+          ],
+        ),
+      );
+      if (preview != true || !mounted) return null;
+      if (busy) {
+        _showMessage('当前对话仍在进行，未导入');
+        return null;
+      }
+      final (adopted, _) = _adoptLegacy(accepted);
       final merged = mergeAiConversations(conversations, adopted);
       _replaceConversations(merged);
       final visible = _visibleHistory(merged);
@@ -1080,7 +1152,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         }
       }
       await _writeNow();
-      _showMessage('已导入 ${imported.length} 个对话');
+      _showMessage('已导入 ${accepted.length} 个对话');
       if (!mounted) return null;
       setState(() {});
       return List.unmodifiable(_visibleHistory());
@@ -1139,7 +1211,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     );
   }
 
-  String _context() {
+  List<String> _terminalLines() {
     final lines = <String>[];
     final buffer = widget.session.terminal.buffer;
     for (var i = 0; i < buffer.lines.length; i++) {
@@ -1150,14 +1222,20 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         lines.add(line.getText());
       }
     }
-    return buildAiTerminalContext(
-      lines,
-      contextLines: fullContext ? 0 : settings.contextLines,
-    );
+    return lines;
   }
 
+  AiContextSnapshot _captureContext() => buildAiContextSnapshot(
+    lines: contextMode == AiContextMode.none ? const [] : _terminalLines(),
+    mode: contextMode,
+    contextLines: settings.contextLines,
+    connectionId: widget.session.connectionId,
+  );
+
   Future<void> _previewContext() async {
-    final safe = redactAiSensitive(_context());
+    final snapshot = _captureContext();
+    _pendingContext = snapshot;
+    final safe = redactAiSensitive(snapshot.text);
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1253,6 +1331,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       input.clear();
     });
     _persistCurrentConversation();
+    _pendingContext = null;
     _scrollDown();
     try {
       final service =
@@ -1260,7 +1339,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           AiService(settings: settings, history: history);
       final reply = await service.askStream(
             question: question,
-            context: _context(),
+            context: (_pendingContext ?? _captureContext()).text,
             request: request,
             onDelta: (delta) {
               if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
@@ -1619,17 +1698,30 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                 ),
                 IconButton(
                   key: const ValueKey('ai-toggle-full-context'),
-                  tooltip: fullContext
-                      ? '读取全部终端内容（点击改为最近行数）'
-                      : '只读取最近行数（点击改为全部内容）',
+                  tooltip: switch (contextMode) {
+                    AiContextMode.all => '读取全部终端内容（点击改为最近行数）',
+                    AiContextMode.recent => '只读取最近行数（点击改为不附带）',
+                    AiContextMode.none => '不附带终端内容（点击改为全部）',
+                  },
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => setState(() => fullContext = !fullContext),
+                  onPressed: () => setState(() {
+                    contextMode = switch (contextMode) {
+                      AiContextMode.all => AiContextMode.recent,
+                      AiContextMode.recent => AiContextMode.none,
+                      AiContextMode.none => AiContextMode.all,
+                    };
+                    _pendingContext = null;
+                  }),
                   icon: Icon(
-                    fullContext
-                        ? Icons.select_all_rounded
-                        : Icons.notes_rounded,
+                    switch (contextMode) {
+                      AiContextMode.all => Icons.select_all_rounded,
+                      AiContextMode.recent => Icons.notes_rounded,
+                      AiContextMode.none => Icons.hide_source_rounded,
+                    },
                     size: 17,
-                    color: fullContext ? colors.primary : null,
+                    color: contextMode == AiContextMode.none
+                        ? null
+                        : colors.primary,
                   ),
                 ),
                 PopupMenuButton<String>(
