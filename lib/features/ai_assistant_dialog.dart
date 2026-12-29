@@ -2440,6 +2440,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 11),
                     ),
+                  Text(
+                    '已做 ${_toolOps.where((op) => op.status == '结束').length}，'
+                    '未完成 ${_toolOps.where((op) => op.status != '结束' && op.status != '已拒绝' && op.status != '失败').length}。'
+                    '完整输出见后台。',
+                    style: const TextStyle(fontSize: 11),
+                  ),
                   if (widget.onOpenBackground != null)
                     TextButton(
                       onPressed: widget.onOpenBackground,
