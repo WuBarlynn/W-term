@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app/ai_approval.dart';
 import '../app/ai_assistant.dart';
 import '../app/ai_history.dart';
+import '../app/ai_history_favorites.dart';
 import '../app/ai_history_repository.dart';
 import '../app/file_export.dart';
 import '../app/font_catalog.dart';
@@ -649,6 +650,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   final _toolOps = <_AiToolOp>[];
   String? _retryQuestion;
   bool _retryBlockedByTools = false;
+  final _favorites = AiHistoryFavorites();
+  bool _contextHintShown = false;
 
   BackgroundTerminal get _background =>
       widget.backgroundTerminal ?? backgroundTerminal;
@@ -663,6 +666,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     scroll.addListener(_onScroll);
     aiHistoryRevision.addListener(_historyRevisionChanged);
     aiConfigRevision.addListener(_configRevisionChanged);
+    unawaited(_favorites.load());
     _load();
   }
 
@@ -1103,6 +1107,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
 
   Future<void> _openHistoryDialog() async {
     if (loading) return;
+    unawaited(_favorites.load());
     await showDialog<void>(
       context: context,
       builder: (context) => _AiHistoryDialog(
@@ -1116,6 +1121,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         onExport: _exportHistory,
         onExportAll: () => _exportHistory(allHosts: true),
         onRename: _renameConversation,
+        favorites: _favorites,
       ),
     );
   }
@@ -2029,16 +2035,27 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                     AiContextMode.none => '不附带终端内容（点击改为全部）',
                   },
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => setState(() {
-                    contextMode = switch (contextMode) {
-                      AiContextMode.all => AiContextMode.recent,
-                      AiContextMode.recent => AiContextMode.selection,
-                      AiContextMode.selection => AiContextMode.none,
-                      AiContextMode.none => AiContextMode.all,
-                    };
-                    _pendingContext = null;
-                    _pendingQuestion = null;
-                  }),
+                  onPressed: () {
+                    setState(() {
+                      contextMode = switch (contextMode) {
+                        AiContextMode.all => AiContextMode.recent,
+                        AiContextMode.recent => AiContextMode.selection,
+                        AiContextMode.selection => AiContextMode.none,
+                        AiContextMode.none => AiContextMode.all,
+                      };
+                      _pendingContext = null;
+                      _pendingQuestion = null;
+                    });
+                    if (!_contextHintShown) {
+                      _contextHintShown = true;
+                      final recent = settings.contextLines > 0
+                          ? settings.contextLines
+                          : 40;
+                      _showMessage(
+                        '上下文来源：不附带 / 选区 / 最近 $recent 行 / 全部。上限 512 KiB，超出只保留末尾。',
+                      );
+                    }
+                  },
                   icon: Icon(
                     switch (contextMode) {
                       AiContextMode.all => Icons.select_all_rounded,
@@ -2405,6 +2422,7 @@ class _AiHistoryDialog extends StatefulWidget {
   final Future<void> Function() onExport;
   final Future<void> Function() onExportAll;
   final Future<List<AiConversation>> Function(String id, String title) onRename;
+  final AiHistoryFavorites favorites;
   const _AiHistoryDialog({
     required this.conversations,
     required this.hostLabel,
@@ -2416,6 +2434,7 @@ class _AiHistoryDialog extends StatefulWidget {
     required this.onExport,
     required this.onExportAll,
     required this.onRename,
+    required this.favorites,
   });
 
   @override
@@ -2429,15 +2448,23 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
 
   List<AiConversation> get visibleItems {
     final needle = query.trim().toLowerCase();
-    if (needle.isEmpty) return items;
-    return [
-      for (final item in items)
-        if (item.title.toLowerCase().contains(needle) ||
-            item.messages.any(
-              (message) => message.content.toLowerCase().contains(needle),
-            ))
-          item,
-    ];
+    final filtered = needle.isEmpty
+        ? [...items]
+        : [
+            for (final item in items)
+              if (item.title.toLowerCase().contains(needle) ||
+                  item.messages.any(
+                    (message) => message.content.toLowerCase().contains(needle),
+                  ))
+                item,
+          ];
+    filtered.sort((a, b) {
+      final af = widget.favorites.ids.contains(a.id);
+      final bf = widget.favorites.ids.contains(b.id);
+      if (af != bf) return af ? -1 : 1;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return filtered;
   }
 
   String _timeText(DateTime value) {
@@ -2601,6 +2628,24 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              IconButton(
+                                tooltip: widget.favorites.ids.contains(item.id)
+                                    ? '取消收藏'
+                                    : '收藏',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: widget.busy || working
+                                    ? null
+                                    : () async {
+                                        await widget.favorites.toggle(item.id);
+                                        if (mounted) setState(() {});
+                                      },
+                                icon: Icon(
+                                  widget.favorites.ids.contains(item.id)
+                                      ? Icons.star_rounded
+                                      : Icons.star_outline_rounded,
+                                  size: 17,
+                                ),
+                              ),
                               IconButton(
                                 tooltip: '重命名',
                                 visualDensity: VisualDensity.compact,
