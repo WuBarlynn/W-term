@@ -24,6 +24,10 @@ done
 if ! grep -q '^READY' "$WTERM_FIXTURE_ROOT/server.log"; then cat "$WTERM_FIXTURE_ROOT/server.log"; exit 1; fi
 cargo test --manifest-path rust/Cargo.toml --locked
 cargo test --manifest-path rust/Cargo.toml --locked fixture_ -- --ignored --test-threads=1
+cargo build --manifest-path rust/Cargo.toml --locked
+flutter test --no-pub tests/smoke/command_result_bridge_test.dart \
+  --dart-define="WTERM_NATIVE_LIB=$PWD/rust/target/debug/libwterm_core.dylib" \
+  --dart-define="WTERM_TEST_PORT=$WTERM_TEST_PORT"
 if [[ "${WTERM_TEST_FORWARD_BRIDGE:-0}" == "1" ]]; then
   cargo build --manifest-path rust/Cargo.toml --locked
   flutter test --no-pub tests/smoke/forward_bridge_test.dart tests/smoke/interactive_auth_bridge_test.dart tests/smoke/proxy_bridge_test.dart tests/smoke/route_bridge_test.dart tests/smoke/detach_bridge_test.dart \

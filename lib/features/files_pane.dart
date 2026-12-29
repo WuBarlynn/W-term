@@ -61,6 +61,7 @@ class FilesPane extends StatefulWidget {
   final bool dropActive;
   final String? followedPath;
   final VoidCallback? onCollapse;
+  final Future<String?> Function(String suggestedName)? pickSavePath;
   const FilesPane({
     super.key,
     required this.connectionId,
@@ -69,6 +70,7 @@ class FilesPane extends StatefulWidget {
     this.dropActive = true,
     this.followedPath,
     this.onCollapse,
+    this.pickSavePath,
   });
   @override
   State<FilesPane> createState() => FilesPaneState();
@@ -356,8 +358,7 @@ class FilesPaneState extends State<FilesPane> {
     final items = entries
         .where(
           (entry) =>
-              selected.contains(entry.path) &&
-              isSelectableRemoteEntry(entry),
+              selected.contains(entry.path) && isSelectableRemoteEntry(entry),
         )
         .toList();
     if (items.isEmpty) {
@@ -711,9 +712,7 @@ class FilesPaneState extends State<FilesPane> {
     state.follow = true;
     final target = state.latestTerminalDirectory ?? widget.followedPath;
     if (mounted) setState(() {});
-    if (target != null &&
-        target.isNotEmpty &&
-        state.listing?.path != target) {
+    if (target != null && target.isNotEmpty && state.listing?.path != target) {
       _requestDirectory(target, automatic: true);
     }
   }
@@ -1151,10 +1150,7 @@ class FilesPaneState extends State<FilesPane> {
     );
     final retry = await showDialog<bool>(
       context: context,
-      builder: (_) => UploadTasksDialog(
-        batch: batch,
-        canRetry: canRetry,
-      ),
+      builder: (_) => UploadTasksDialog(batch: batch, canRetry: canRetry),
     );
     if (retry == true && mounted && uploadQueue.running == false) {
       final pending = uploadQueue.batch;
@@ -1185,10 +1181,7 @@ class FilesPaneState extends State<FilesPane> {
     );
     final retry = await showDialog<bool>(
       context: context,
-      builder: (_) => DownloadTasksDialog(
-        batch: batch,
-        canRetry: canRetry,
-      ),
+      builder: (_) => DownloadTasksDialog(batch: batch, canRetry: canRetry),
     );
     if (retry != true || !mounted || downloadQueue.running) return;
     final pending = downloadQueue.batch;
@@ -1509,8 +1502,10 @@ class FilesPaneState extends State<FilesPane> {
     Directory? temporary;
     String? local;
     if (!usesFileShareSheet) {
-      final destination = await getSaveLocation(suggestedName: entry.name);
-      if (destination == null || !mounted) return;
+      final destinationPath = widget.pickSavePath != null
+          ? await widget.pickSavePath!(entry.name)
+          : (await getSaveLocation(suggestedName: entry.name))?.path;
+      if (destinationPath == null || !mounted) return;
       final task = DownloadTask(entry.name, entry.path);
       setState(() {
         error = null;
@@ -1558,7 +1553,7 @@ class FilesPaneState extends State<FilesPane> {
             }
           },
           deliver: () async {
-            await XFile(local!).saveTo(destination.path);
+            await XFile(local!).saveTo(destinationPath);
             return DownloadOutcome.saved;
           },
           cleanup: () async {
@@ -2201,10 +2196,8 @@ class FilesPaneState extends State<FilesPane> {
               DirectoryHistoryBar(
                 history: history,
                 busy: busy,
-                onNavigate: (index) => _manualNavigate(
-                  history.paths[index],
-                  historyIndex: index,
-                ),
+                onNavigate: (index) =>
+                    _manualNavigate(history.paths[index], historyIndex: index),
               ),
               Padding(
                 padding: const EdgeInsets.all(10),
@@ -2499,8 +2492,8 @@ class FilesPaneState extends State<FilesPane> {
                                     value:
                                         selected.contains(entry.path) &&
                                         isSelectableRemoteEntry(entry),
-                                    onChanged: busy ||
-                                            !isSelectableRemoteEntry(entry)
+                                    onChanged:
+                                        busy || !isSelectableRemoteEntry(entry)
                                         ? null
                                         : (_) => setState(() {
                                             if (!selected.remove(entry.path)) {
