@@ -1331,6 +1331,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     if (message.role == 'user') {
       return SelectableText(message.text, style: const TextStyle(fontSize: 12));
     }
+    if (busy && identical(message, _turn?.bubble)) {
+      return SelectableText(
+        message.text,
+        style: const TextStyle(fontSize: 12, height: 1.45),
+      );
+    }
     final theme = Theme.of(context);
     final style = MarkdownStyleSheet.fromTheme(theme).copyWith(
       p: const TextStyle(fontSize: 12, height: 1.45),
