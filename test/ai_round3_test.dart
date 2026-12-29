@@ -1,0 +1,96 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:wterm/app/ai_assistant.dart';
+import 'package:wterm/app/ai_history.dart';
+import 'package:wterm/app/ai_history_repository.dart';
+
+class _MemoryHistory implements AiHistoryStorage {
+  List<AiConversation> items;
+  bool failRead = false;
+  bool failWrite = false;
+  _MemoryHistory(this.items);
+
+  @override
+  Future<List<AiConversation>> readConversations() async {
+    if (failRead) throw StateError('read failed');
+    return List.unmodifiable(items);
+  }
+
+  @override
+  Future<void> writeConversations(List<AiConversation> conversations) async {
+    if (failWrite) throw StateError('write failed');
+    items = List.of(conversations);
+  }
+}
+
+AiConversation _conversation(String id, String host) => AiConversation(
+  id: id,
+  title: id,
+  createdAt: DateTime.fromMillisecondsSinceEpoch(1),
+  updatedAt: DateTime.fromMillisecondsSinceEpoch(2),
+  host: host,
+  messages: const [AiConversationMessage(role: 'user', content: 'q')],
+);
+
+void main() {
+  test('T10 repository serializes writes and refuses overwrite after read failure', () async {
+    final store = _MemoryHistory([_conversation('c-a', 'id:a')]);
+    final repo = AiHistoryRepository(store);
+    await repo.load();
+    await repo.upsert(_conversation('c-b', 'id:a'));
+    expect(store.items.map((item) => item.id), containsAll(['c-a', 'c-b']));
+    store.failRead = true;
+    await expectLater(repo.load(), throwsStateError);
+    await expectLater(
+      repo.upsert(_conversation('c-c', 'id:a')),
+      throwsStateError,
+    );
+    expect(store.items.any((item) => item.id == 'c-c'), isFalse);
+  });
+
+  test('T09 merge does not overwrite another host with the same id', () {
+    final local = _conversation('same', 'id:a');
+    final imported = AiConversation(
+      id: 'same',
+      title: 'other',
+      createdAt: DateTime.fromMillisecondsSinceEpoch(1),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(9),
+      host: 'id:b',
+      messages: const [AiConversationMessage(role: 'user', content: 'other')],
+    );
+    final merged = mergeAiConversations([local], [imported]);
+    expect(merged.single.host, 'id:a');
+  });
+
+  test('T14 incomplete tool frames are not executable', () {
+    final accumulator = AiStreamAccumulator();
+    accumulator.addEvent({
+      'choices': [
+        {
+          'delta': {
+            'tool_calls': [
+              {
+                'index': 0,
+                'function': {
+                  'name': 'run_command',
+                  'arguments': '{"command":"uptime"}',
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(accumulator.toolsExecutable, isFalse);
+    accumulator.sawDone = true;
+    expect(accumulator.toolsExecutable, isFalse);
+    accumulator.toolCalls.single.id = 'call-1';
+    expect(accumulator.complete, isTrue);
+    expect(accumulator.toolsExecutable, isTrue);
+  });
+
+  test('T13 401 and 429 stay short and do not include response bodies', () {
+    expect(aiHttpStatusMessage(401), contains('API Key'));
+    expect(aiHttpStatusMessage(429), contains('稍后再试'));
+    expect(aiHttpStatusMessage(500), 'AI 接口返回 500');
+  });
+}

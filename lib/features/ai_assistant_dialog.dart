@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app/ai_approval.dart';
 import '../app/ai_assistant.dart';
 import '../app/ai_history.dart';
+import '../app/ai_history_repository.dart';
 import '../app/file_export.dart';
 import '../app/font_catalog.dart';
 import '../app/background_terminal.dart';
@@ -586,7 +587,6 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   int _settingsGeneration = 0;
   int _appliedSettingsGeneration = 0;
   int _sessionGeneration = 0;
-  Future<void> _saveChain = Future<void>.value();
   String? error;
   String phase = '';
   AiRequestController? _request;
@@ -594,6 +594,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   final drafts = <String, String>{};
   bool _approvalOpen = false;
   final _rejectedCommands = <String>{};
+  AiHistoryRepository? _historyRepo;
+  bool historyReadFailed = false;
+  bool historyUnsaved = false;
+  bool _savingHistory = false;
+  bool _stickToBottom = true;
+  bool _deltaScheduled = false;
+  final _executedCommands = <String>{};
 
   BackgroundTerminal get _background =>
       widget.backgroundTerminal ?? backgroundTerminal;
@@ -602,6 +609,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   void initState() {
     super.initState();
     inputFocus = FocusNode(onKeyEvent: _onInputKey);
+    if (widget.historyStore != null) {
+      _historyRepo = AiHistoryRepository(widget.historyStore!);
+    }
+    scroll.addListener(_onScroll);
     aiHistoryRevision.addListener(_historyRevisionChanged);
     aiConfigRevision.addListener(_configRevisionChanged);
     _load();
@@ -625,9 +636,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       final saved = await widget.store.load();
       var history = const <AiConversation>[];
       try {
-        history = await widget.historyStore?.readConversations() ?? const [];
+        history = await (_historyRepo?.load() ??
+            widget.historyStore?.readConversations() ??
+            Future.value(const <AiConversation>[]));
+        historyReadFailed = false;
       } catch (_) {
-        // A history read failure must not block the assistant.
+        historyReadFailed = true;
       }
       if (!mounted) return;
       final (all, adopted) = _adoptLegacy(history);
@@ -645,10 +659,16 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           messages.addAll(visible.first.messages.map(_messageFromConversation));
         }
       });
-      if (adopted) _scheduleSave();
+      if (adopted && !historyReadFailed) _scheduleSave();
     } catch (_) {
       if (mounted) setState(() => loading = false);
     }
+  }
+
+  void _onScroll() {
+    if (!scroll.hasClients) return;
+    _stickToBottom =
+        scroll.position.pixels >= scroll.position.maxScrollExtent - 48;
   }
 
   String get _hostKey => aiHostKeyFor(
@@ -730,6 +750,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   void _historyRevisionChanged() {
+    if (_savingHistory) return;
     if (busy) {
       _historyReloadPending = true;
       return;
@@ -777,8 +798,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final store = widget.historyStore;
     if (store == null) return;
     try {
-      final history = await store.readConversations();
+      final history = await (_historyRepo?.load() ?? store.readConversations());
       if (!mounted || busy) return;
+      historyReadFailed = false;
       final (all, adopted) = _adoptLegacy(history);
       final visible = _visibleHistory(all);
       setState(() {
@@ -805,7 +827,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       });
       if (adopted) _scheduleSave();
     } catch (_) {
-      // Keep the in-memory conversation if synced history cannot be read.
+      historyReadFailed = true;
+      if (mounted) {
+        setState(() => error = '无法读取对话历史，已暂停覆盖保存');
+      }
     }
   }
 
@@ -814,6 +839,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     aiHistoryRevision.removeListener(_historyRevisionChanged);
     aiConfigRevision.removeListener(_configRevisionChanged);
     _request?.cancel();
+    scroll.removeListener(_onScroll);
     input.dispose();
     inputFocus.dispose();
     scroll.dispose();
@@ -897,27 +923,39 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   void _scheduleSave() {
-    final store = widget.historyStore;
-    if (store == null) return;
-    final snapshot = List<AiConversation>.unmodifiable(conversations);
-    _saveChain = _saveChain.then((_) async {
-      try {
-        await store.writeConversations(snapshot);
-      } catch (_) {
-        // Keep the in-memory history usable if persistence fails.
-      }
-    });
+    unawaited(_writeNow());
   }
 
   Future<void> _writeNow() async {
+    if (historyReadFailed) {
+      if (mounted) {
+        setState(() {
+          historyUnsaved = true;
+          error = '历史读取失败，未覆盖保存';
+        });
+      }
+      return;
+    }
+    final repo = _historyRepo;
     final store = widget.historyStore;
-    if (store == null) return;
+    if (repo == null && store == null) return;
+    _savingHistory = true;
     try {
-      await store.writeConversations(
-        List<AiConversation>.unmodifiable(conversations),
-      );
-    } catch (_) {
-      // Keep the in-memory history usable if persistence fails.
+      if (repo != null) {
+        await repo.replaceAll(List<AiConversation>.unmodifiable(conversations));
+      } else {
+        await store!.writeConversations(
+          List<AiConversation>.unmodifiable(conversations),
+        );
+      }
+      historyUnsaved = false;
+    } catch (e) {
+      historyUnsaved = true;
+      if (mounted) {
+        setState(() => error = '对话未保存：${userFacingError(e)}');
+      }
+    } finally {
+      _savingHistory = false;
     }
   }
 
@@ -1343,11 +1381,19 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
             request: request,
             onDelta: (delta) {
               if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
-              setState(() {
-                phase = '正在回复';
-                bubble.text += delta;
+              bubble.text += delta;
+              phase = '正在回复';
+              if (_deltaScheduled) return;
+              _deltaScheduled = true;
+              WidgetsBinding.instance.scheduleFrameCallback((_) {
+                _deltaScheduled = false;
+                if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
+                setState(() {});
+                _scrollDown();
               });
-              _scrollDown();
+            },
+            onToolResult: (command, output) {
+              _executedCommands.add(command);
             },
             runTool: (command) async {
               if (!_ownsTurn(turn) || request.isCancelled) return null;
@@ -1375,7 +1421,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       if (!mounted || !_ownsTurn(turn)) return;
       setState(() {
         bubble.text = reply.text;
-        bubble.command = reply.command;
+        bubble.command = _executedCommands.contains(reply.command)
+            ? null
+            : reply.command;
         bubble.reasoningContent = reply.reasoningContent;
         phase = '';
       });
@@ -1456,7 +1504,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   void _scrollDown() {
+    if (!_stickToBottom) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_stickToBottom || !scroll.hasClients) return;
       if (scroll.hasClients) {
         scroll.animateTo(
           scroll.position.maxScrollExtent,
@@ -1796,11 +1846,15 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       ),
                     ),
                   )
-                : ListView(
+                : ListView.builder(
                     controller: scroll,
                     padding: const EdgeInsets.all(12),
-                    children: [
-                      for (final message in messages) ...[
+                    itemCount: messages.length,
+                    itemBuilder: (context, index) {
+                      final message = messages[index];
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
                         Align(
                           alignment: message.role == 'user'
                               ? Alignment.centerRight
@@ -1872,18 +1926,19 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                               ),
                             ),
                           ),
-                      ],
-                      if (error != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Text(
-                            error!,
-                            style: TextStyle(color: colors.error),
-                          ),
-                        ),
-                    ],
+                        ],
+                      );
+                    },
                   ),
           ),
+          if (!_stickToBottom && messages.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                _stickToBottom = true;
+                _scrollDown();
+              },
+              child: const Text('回到最新'),
+            ),
           if (error != null && messages.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
@@ -2139,7 +2194,7 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
           label: const Text('导出'),
         ),
         TextButton.icon(
-          onPressed: working ? null : _import,
+          onPressed: working || widget.busy ? null : _import,
           icon: const Icon(Icons.file_open_outlined, size: 16),
           label: const Text('导入'),
         ),

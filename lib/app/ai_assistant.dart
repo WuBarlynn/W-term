@@ -405,6 +405,14 @@ bool aiCommandNeedsApproval(String command, AiPermission permission) {
 }
 
 /// Local OpenAI-compatible endpoints that may omit an API key.
+String aiHttpStatusMessage(int status) {
+  if (status == 401 || status == 403) {
+    return 'AI 接口返回 $status，请检查当前环境的 API Key';
+  }
+  if (status == 429) return 'AI 接口返回 429，请稍后再试';
+  return 'AI 接口返回 $status';
+}
+
 bool aiAllowsEmptyApiKey(String baseUrl) {
   final uri = Uri.tryParse(baseUrl.trim());
   if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
@@ -581,16 +589,41 @@ class AiStreamAccumulator {
   final StringBuffer _text = StringBuffer();
   final StringBuffer _reasoning = StringBuffer();
   final Map<int, AiToolCall> _calls = {};
+  String? finishReason;
+  bool sawDone = false;
+  bool parseFailed = false;
+  bool sawError = false;
 
   String get text => _text.toString();
   String get reasoningContent => _reasoning.toString();
   List<AiToolCall> get toolCalls =>
       _calls.values.toList()..sort((a, b) => a.index.compareTo(b.index));
 
+  bool get complete =>
+      !parseFailed &&
+      !sawError &&
+      (sawDone || (finishReason != null && finishReason!.isNotEmpty));
+
+  bool get toolsExecutable =>
+      complete &&
+      toolCalls.every(
+        (call) =>
+            call.id.trim().isNotEmpty &&
+            call.name == 'run_command' &&
+            call.arguments.toString().trim().isNotEmpty,
+      );
+
   void addEvent(Map<String, dynamic> event) {
+    if (event['error'] != null) {
+      sawError = true;
+      return;
+    }
     final choices = event['choices'];
     if (choices is! List || choices.isEmpty) return;
     final choice = choices.first;
+    if (choice is Map && choice['finish_reason'] is String) {
+      finishReason = choice['finish_reason'] as String;
+    }
     final delta = choice is Map ? (choice['delta'] ?? choice['message']) : null;
     if (delta is! Map) return;
     final reasoningContent = delta['reasoning_content'];
@@ -802,13 +835,12 @@ class AiService {
       );
       final response = await outbound.close().timeout(idle);
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        final body = await _readBounded(
+        await _readBounded(
           response,
           request: request,
           deadline: deadline,
         );
-        final preview = body.substring(0, body.length.clamp(0, 400));
-        throw StateError('AI 接口返回 ${response.statusCode}：$preview');
+        throw StateError(aiHttpStatusMessage(response.statusCode));
       }
       final mime = response.headers.contentType?.mimeType ?? '';
       if (mime.contains('event-stream')) {
@@ -830,12 +862,21 @@ class AiService {
           final trimmed = line.trim();
           if (!trimmed.startsWith('data:')) continue;
           final data = trimmed.substring(5).trim();
-          if (data == '[DONE]') break;
+          if (data == '[DONE]') {
+            accumulator.sawDone = true;
+            break;
+          }
           try {
             final decoded = jsonDecode(data);
-            if (decoded is! Map) continue;
+            if (decoded is! Map) {
+              accumulator.parseFailed = true;
+              continue;
+            }
             final before = accumulator.text.length;
             accumulator.addEvent(Map<String, dynamic>.from(decoded));
+            if (accumulator.sawError) {
+              throw StateError('AI 接口返回了错误事件');
+            }
             if (accumulator.text.length > maxAnswerCharacters) {
               throw StateError('AI 回答超过 512 KiB 大小上限，已停止读取');
             }
@@ -846,7 +887,7 @@ class AiService {
           } on StateError {
             rethrow;
           } catch (_) {
-            // A malformed SSE event should not abort a usable stream.
+            accumulator.parseFailed = true;
           }
         }
         return accumulator;
@@ -859,10 +900,11 @@ class AiService {
       final decoded = jsonDecode(body);
       if (decoded is! Map) throw StateError('AI 接口返回了无法识别的内容');
       if (decoded['error'] != null) {
-        throw StateError('AI 接口错误：${decoded['error']}');
+        throw StateError('AI 接口返回了错误，请检查环境或稍后重试');
       }
       final accumulator = AiStreamAccumulator();
       accumulator.addEvent(Map<String, dynamic>.from(decoded));
+      accumulator.sawDone = true;
       if (accumulator.text.length > maxAnswerCharacters) {
         throw StateError('AI 回答超过 512 KiB 大小上限，已停止读取');
       }
@@ -907,12 +949,15 @@ class AiService {
     final answer = StringBuffer();
     var lastReasoning = '';
     final deadline = DateTime.now().add(totalTimeout);
-    for (var round = 0; round < 4; round++) {
+    var toolsDispatched = false;
+    final seenCallIds = <String>{};
+    for (var round = 0; round < 5; round++) {
       _checkLifecycle(request, deadline);
+      final allowTools = runTool != null && round < 4;
       final result = await _completion(
         messages,
         onDelta: onDelta,
-        tools: runTool != null,
+        tools: allowTools,
         request: request,
         overallDeadline: deadline,
       );
@@ -922,7 +967,13 @@ class AiService {
         lastReasoning = result.reasoningContent;
       }
       final calls = result.toolCalls;
-      if (calls.isEmpty || runTool == null) break;
+      if (calls.isEmpty || !allowTools) break;
+      if (!result.toolsExecutable) {
+        if (answer.toString().trim().isEmpty) {
+          throw StateError('模型返回的工具调用不完整，已保留文本且未执行');
+        }
+        break;
+      }
       messages.add({
         'role': 'assistant',
         'content': result.text,
@@ -933,6 +984,14 @@ class AiService {
       var executed = false;
       for (final call in calls) {
         _checkLifecycle(request, deadline);
+        if (call.id.trim().isEmpty || !seenCallIds.add(call.id)) {
+          messages.add({
+            'role': 'tool',
+            'tool_call_id': call.id,
+            'content': '无法执行：工具调用缺少 ID 或 ID 重复。',
+          });
+          continue;
+        }
         String command = '';
         try {
           final arguments = jsonDecode(call.arguments.toString());
@@ -950,6 +1009,7 @@ class AiService {
           });
           continue;
         }
+        toolsDispatched = true;
         final pending = runTool(command);
         final output = request == null
             ? await pending
@@ -973,10 +1033,16 @@ class AiService {
       if (!executed) break;
     }
     final text = answer.toString().trim();
-    if (text.isEmpty) throw StateError('AI 接口没有返回内容');
+    if (text.isEmpty) {
+      throw StateError(
+        toolsDispatched
+            ? '工具已执行，但模型没有返回总结。请在后台记录中核对结果，不要自动重试。'
+            : 'AI 接口没有返回内容',
+      );
+    }
     return AiReply(
       text,
-      extractAiCommand(text),
+      toolsDispatched ? null : extractAiCommand(text),
       reasoningContent: lastReasoning,
     );
   }

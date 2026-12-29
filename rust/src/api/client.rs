@@ -225,38 +225,98 @@ pub async fn handoff_terminal_output(connection_id: String) -> Result<()> {
     }
     bail!("Output handoff timed out")
 }
+#[derive(Clone, Debug)]
+pub struct CommandResult {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub truncated: bool,
+    pub duration_ms: u64,
+}
+
+impl CommandResult {
+    pub fn combined_output(&self) -> String {
+        match (self.stdout.is_empty(), self.stderr.is_empty()) {
+            (false, false) => format!("{}{}", self.stdout, self.stderr),
+            (false, true) => self.stdout.clone(),
+            (true, false) => self.stderr.clone(),
+            (true, true) => String::new(),
+        }
+    }
+
+    pub fn succeeded(&self) -> bool {
+        !self.timed_out && self.exit_code == Some(0)
+    }
+}
+
 /// Runs one non-interactive command over the existing authenticated session.
 /// Output is bounded and the command has a hard timeout; callers must build
 /// the shell command themselves and never pass credentials in it.
 pub async fn run_command(connection_id: String, command: String) -> Result<String> {
+    Ok(run_command_result(connection_id, command)
+        .await?
+        .combined_output())
+}
+
+/// Structured command result that keeps stdout, stderr and a nullable exit
+/// code. Missing exit status is not treated as success.
+pub async fn run_command_result(connection_id: String, command: String) -> Result<CommandResult> {
     if command.trim().is_empty() || command.len() > 16 * 1024 {
         bail!("Command is empty or too large");
     }
+    let started = std::time::Instant::now();
     let live = session::live(&connection_id).await?;
     let mut channel =
         tokio::time::timeout(Duration::from_secs(15), live.handle.channel_open_session())
             .await
             .context("Command channel timeout")??;
     channel.exec(true, command.as_bytes()).await?;
-    let mut output = Vec::new();
-    tokio::time::timeout(Duration::from_secs(30), async {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut exit_code = None;
+    let mut truncated = false;
+    let mut timed_out = false;
+    let wait = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match channel.wait().await {
-                Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
-                    if output.len() + data.len() > 1024 * 1024 {
-                        bail!("Command output exceeds 1 MiB");
+                Some(ChannelMsg::Data { data }) => {
+                    if stdout.len() + stderr.len() + data.len() > 1024 * 1024 {
+                        truncated = true;
+                        break;
                     }
-                    output.extend_from_slice(&data);
+                    stdout.extend_from_slice(&data);
                 }
-                Some(ChannelMsg::Close) | Some(ChannelMsg::Eof) | None => break,
+                Some(ChannelMsg::ExtendedData { data, .. }) => {
+                    if stdout.len() + stderr.len() + data.len() > 1024 * 1024 {
+                        truncated = true;
+                        break;
+                    }
+                    stderr.extend_from_slice(&data);
+                }
+                Some(ChannelMsg::ExitStatus { exit_status }) => {
+                    exit_code = Some(exit_status as i32);
+                }
+                Some(ChannelMsg::Close) | None => break,
+                Some(ChannelMsg::Eof) => {}
                 _ => {}
             }
         }
         Ok::<(), anyhow::Error>(())
     })
-    .await
-    .context("Command timed out")??;
-    Ok(String::from_utf8_lossy(&output).into_owned())
+    .await;
+    match wait {
+        Ok(result) => result?,
+        Err(_) => timed_out = true,
+    }
+    Ok(CommandResult {
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        exit_code,
+        timed_out,
+        truncated,
+        duration_ms: started.elapsed().as_millis() as u64,
+    })
 }
 
 pub async fn acknowledge_output(connection_id: String) -> Result<()> {
