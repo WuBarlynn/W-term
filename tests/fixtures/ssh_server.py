@@ -77,8 +77,52 @@ async def shell_impl(process, marker):
     process.exit(0)
 
 
-async def shell(process):
+async def exec_impl(process):
+    command = (process.command or '').strip()
+    if command == 'wterm-fixture-ok':
+        process.stdout.write('FIXTURE_STDOUT')
+        process.exit(0)
+        return
+    if command == 'wterm-fixture-fail':
+        process.stderr.write('FIXTURE_STDERR')
+        process.exit(7)
+        return
+    if command == 'wterm-fixture-stderr-then-out':
+        process.stderr.write('ERR_FIRST')
+        process.stdout.write('OUT_SECOND')
+        process.exit(0)
+        return
+    if command == 'wterm-fixture-exit-then-delay':
+        process.stdout.write('DELAYED_CLOSE')
+        process.exit(0)
+        await asyncio.sleep(0.2)
+        return
+    if command == 'wterm-fixture-unknown':
+        process.stdout.write('NO_EXIT_STATUS')
+        process.channel.close()
+        return
+    if command == 'wterm-fixture-big':
+        process.stdout.write('X' * (1024 * 1024 + 64))
+        process.exit(0)
+        return
+    if command == 'wterm-fixture-slow':
+        await asyncio.sleep(35)
+        process.stdout.write('LATE')
+        process.exit(0)
+        return
+    process.stderr.write('UNKNOWN_FIXTURE_COMMAND')
+    process.exit(127)
+
+
+async def handle_process(process):
+    if process.command:
+        await exec_impl(process)
+        return
     await shell_impl(process, '')
+
+
+async def shell(process):
+    await handle_process(process)
 
 
 async def jump_shell(process):

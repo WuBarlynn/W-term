@@ -953,6 +953,65 @@ mod tests {
     }
     #[tokio::test]
     #[ignore = "Run scripts/test-core.sh to start the loopback fixture"]
+    async fn fixture_command_result_reports_stdio_exit_and_unknown() {
+        let id = password_session().await;
+        let ok = client::run_command_result(id.clone(), "wterm-fixture-ok".into())
+            .await
+            .unwrap();
+        assert_eq!(ok.stdout, "FIXTURE_STDOUT");
+        assert!(ok.stderr.is_empty());
+        assert_eq!(ok.exit_code, Some(0));
+        assert!(!ok.timed_out);
+        assert!(!ok.truncated);
+        assert!(ok.succeeded());
+
+        let failed = client::run_command_result(id.clone(), "wterm-fixture-fail".into())
+            .await
+            .unwrap();
+        assert_eq!(failed.stderr, "FIXTURE_STDERR");
+        assert_eq!(failed.exit_code, Some(7));
+        assert!(!failed.succeeded());
+
+        let mixed = client::run_command_result(id.clone(), "wterm-fixture-stderr-then-out".into())
+            .await
+            .unwrap();
+        assert_eq!(mixed.stderr, "ERR_FIRST");
+        assert_eq!(mixed.stdout, "OUT_SECOND");
+        assert_eq!(mixed.exit_code, Some(0));
+
+        let delayed =
+            client::run_command_result(id.clone(), "wterm-fixture-exit-then-delay".into())
+                .await
+                .unwrap();
+        assert_eq!(delayed.stdout, "DELAYED_CLOSE");
+        assert_eq!(delayed.exit_code, Some(0));
+        assert!(delayed.succeeded());
+
+        let unknown = client::run_command_result(id.clone(), "wterm-fixture-unknown".into())
+            .await
+            .unwrap();
+        assert_eq!(unknown.stdout, "NO_EXIT_STATUS");
+        assert_eq!(unknown.exit_code, None);
+        assert!(!unknown.succeeded());
+
+        let big = client::run_command_result(id.clone(), "wterm-fixture-big".into())
+            .await
+            .unwrap();
+        assert!(big.truncated);
+        assert!(big.stdout.len() + big.stderr.len() <= 1024 * 1024);
+        assert!(!big.succeeded() || big.exit_code == Some(0));
+
+        let slow = client::run_command_result(id.clone(), "wterm-fixture-slow".into())
+            .await
+            .unwrap();
+        assert!(slow.timed_out);
+        assert!(!slow.succeeded());
+
+        disconnect(&id).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "Run scripts/test-core.sh to start the loopback fixture"]
     async fn fixture_closing_one_session_keeps_other_terminals() {
         let first = password_session().await;
         let second = password_session().await;

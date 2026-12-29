@@ -1850,8 +1850,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         runTool: !settings.toolsEnabled
             ? null
             : (command) async {
+                _markToolOp(command, '提议');
                 _markToolOp(command, '待审批');
-                if (!_ownsTurn(turn) || request.isCancelled) return null;
+                if (!_ownsTurn(turn) || request.isCancelled) {
+                  _markToolOp(command, '未知');
+                  return null;
+                }
                 if (!await _allowed(
                   command,
                   source: '模型工具',
@@ -1861,8 +1865,14 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                   _markToolOp(command, '已拒绝');
                   return null;
                 }
-                if (!_ownsTurn(turn) || request.isCancelled) return null;
-                if (turn.session.ended) return null;
+                if (!_ownsTurn(turn) || request.isCancelled) {
+                  _markToolOp(command, '未知');
+                  return null;
+                }
+                if (turn.session.ended) {
+                  _markToolOp(command, '未知');
+                  return null;
+                }
                 turn.toolSubmitted = true;
                 _markToolOp(command, '运行中');
                 if (mounted && _ownsTurn(turn)) {
@@ -1950,6 +1960,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   void _markStopped(_AiTurn turn) {
     final bubble = turn.bubble;
     if (bubble == null) return;
+    for (var i = 0; i < _toolOps.length; i++) {
+      final op = _toolOps[i];
+      if (op.status == '运行中' || op.status == '待审批' || op.status == '提议') {
+        _toolOps[i] = _AiToolOp(op.command, '未知');
+      }
+    }
     final note = turn.toolSubmitted ? '（已停止等待，后台命令可能仍在运行）' : '（已停止等待 AI 响应）';
     setState(() {
       bubble.text = bubble.text.trim().isEmpty
@@ -2640,7 +2656,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                     ),
                   Text(
                     '已做 ${_toolOps.where((op) => op.status == '结束').length}，'
-                    '未完成 ${_toolOps.where((op) => op.status != '结束' && op.status != '已拒绝' && op.status != '失败').length}。'
+                    '未完成 ${_toolOps.where((op) => op.status != '结束' && op.status != '已拒绝' && op.status != '失败').length}'
+                    '${_toolOps.any((op) => op.status == '未知') ? '，含结果未知' : ''}。'
                     '完整输出见后台。',
                     style: const TextStyle(fontSize: 11),
                   ),

@@ -165,7 +165,10 @@ class NativeVaultSession
     final profiles = SyncedSettings.profilesOf(document);
     if (profiles.containsKey('ai')) {
       final shared = SyncedSettings.decodeSharedAiProfile(profiles['ai']);
-      if (shared != null) await SyncedSettings.importSharedAiProfile(shared);
+      if (shared == null) {
+        throw StateError('同步的 AI 环境无法读取，已保留本地配置，不会回退到更宽权限');
+      }
+      await SyncedSettings.importSharedAiProfile(shared);
     }
     if (SyncedAiHistoryCodec.hasProfiles(profiles)) {
       final conversations = SyncedAiHistoryCodec.decodeProfiles(profiles);
