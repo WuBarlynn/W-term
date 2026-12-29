@@ -728,9 +728,21 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     if (input.value.composing.isValid) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    if ((key == LogicalKeyboardKey.enter ||
-            key == LogicalKeyboardKey.numpadEnter) &&
-        !HardwareKeyboard.instance.isShiftPressed) {
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (HardwareKeyboard.instance.isShiftPressed) {
+        final value = input.value;
+        final start = value.selection.start;
+        final end = value.selection.end;
+        if (start < 0 || end < 0) return KeyEventResult.handled;
+        final text = value.text.replaceRange(start, end, '\n');
+        input.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: start + 1),
+        );
+        drafts[_draftKey] = text;
+        return KeyEventResult.handled;
+      }
       unawaited(_send());
       return KeyEventResult.handled;
     }

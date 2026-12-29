@@ -40,6 +40,7 @@ class _DownloadApi implements RustLibApi {
     required String localPath,
   }) async {
     if (fail) throw StateError('network failed');
+    await File(localPath).writeAsString('notes');
     return 20;
   }
 
@@ -51,6 +52,7 @@ class _DownloadApi implements RustLibApi {
     required String operationId,
   }) async {
     if (fail) throw StateError('network failed');
+    await File(localPath).writeAsString('notes');
     return 20;
   }
 
@@ -104,8 +106,8 @@ void main() {
                     onCollapse: () {},
                     pickSavePath: (name) async {
                       saveCalls++;
-                      if (saveCalls == 1) return '/tmp/notes.txt';
-                      return null;
+                      if (saveCalls == 2) return null;
+                      return '/tmp/notes.txt';
                     },
                   ),
                 ),
@@ -131,7 +133,17 @@ void main() {
       expect(transferCenter.failedCount, 1);
       expect(transferCenter.singleDownload?.error, isNotNull);
       expect(find.text('1 项失败'), findsOneWidget);
+
+      api.fail = false;
+      await tester.tap(find.byTooltip('文件操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('下载'));
+      await _waitForClear(tester);
+      expect(saveCalls, 3);
+      expect(transferCenter.failedCount, 0);
+      expect(find.text('1 项失败'), findsNothing);
     } finally {
+      api.fail = true;
       debugDefaultTargetPlatformOverride = null;
     }
   });
@@ -144,6 +156,20 @@ Future<void> _waitForFailure(WidgetTester tester) async {
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
     if (transferCenter.failedCount == 1) {
+      await tester.pump();
+      return;
+    }
+  }
+}
+
+Future<void> _waitForClear(WidgetTester tester) async {
+  for (var i = 0; i < 40; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    if (transferCenter.failedCount == 0 &&
+        !(transferCenter.singleDownload?.active ?? false)) {
       await tester.pump();
       return;
     }
