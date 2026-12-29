@@ -84,7 +84,8 @@ class NativeVaultSession
         FirstRunHost,
         ConnectionProxyStore,
         ForwardRuleStore,
-        AiHistoryStorage {
+        AiHistoryStorage,
+        AiHistoryCasStorage {
   final String _token;
   final QuickUnlock _quick;
   Future<String> Function()? _exportSettings;
@@ -184,6 +185,14 @@ class NativeVaultSession
     }
   }
 
+  Future<void> _conversationWrite = Future<void>.value();
+
+  Future<T> _withConversationWrite<T>(Future<T> Function() action) {
+    final pending = _conversationWrite.then((_) => action());
+    _conversationWrite = pending.then((_) {}, onError: (_) {});
+    return pending;
+  }
+
   @override
   Future<List<AiConversation>> readConversations() async =>
       decodeAiConversations(
@@ -191,7 +200,28 @@ class NativeVaultSession
       );
 
   @override
-  Future<void> writeConversations(List<AiConversation> conversations) async {
+  Future<String> conversationsFingerprint() async =>
+      aiHistoryFingerprint(await readConversations());
+
+  @override
+  Future<void> writeConversations(List<AiConversation> conversations) =>
+      _withConversationWrite(() async {
+        final normalized = normalizeAiConversations(conversations);
+        await native.vaultWrite(
+          token: _token,
+          kind: 'conversations',
+          json: encodeAiConversations(normalized),
+        );
+        aiHistoryRevision.value++;
+      });
+
+  @override
+  Future<bool> tryWriteConversations({
+    required String expectedFingerprint,
+    required List<AiConversation> conversations,
+  }) => _withConversationWrite(() async {
+    final current = aiHistoryFingerprint(await readConversations());
+    if (current != expectedFingerprint) return false;
     final normalized = normalizeAiConversations(conversations);
     await native.vaultWrite(
       token: _token,
@@ -199,7 +229,8 @@ class NativeVaultSession
       json: encodeAiConversations(normalized),
     );
     aiHistoryRevision.value++;
-  }
+    return true;
+  });
 
   Future<T> _withSyncedSettings<T>(Future<T> Function() action) =>
       runWithSyncedSettings(

@@ -12,6 +12,11 @@ class BackgroundCommandEntry {
   String output = '';
   String? error;
   bool running = true;
+  int? exitCode;
+  bool unknownExit = false;
+  bool timedOut = false;
+  bool truncated = false;
+  int? durationMs;
 
   BackgroundCommandEntry({
     required this.id,
@@ -20,6 +25,15 @@ class BackgroundCommandEntry {
     required this.source,
     required this.startedAt,
   });
+
+  String get statusLabel {
+    if (running) return '执行中…';
+    if (timedOut) return '超时，结果未知';
+    if (error != null && !unknownExit) return '执行失败';
+    if (unknownExit) return '已结束，退出状态未知';
+    if (exitCode != null) return '已结束 · 退出码 $exitCode';
+    return error != null ? '执行失败' : '已完成';
+  }
 }
 
 /// Headless command channel that runs through the existing SSH connection
@@ -27,40 +41,45 @@ class BackgroundCommandEntry {
 /// background panel only when the user opens it.
 class BackgroundTerminal extends ChangeNotifier {
   final Future<String> Function(String connectionId, String command) executor;
+  final bool _native;
   final Map<String, List<BackgroundCommandEntry>> _entries = {};
   final Map<String, int> _unread = {};
   int _sequence = 0;
 
   BackgroundTerminal({
     Future<String> Function(String connectionId, String command)? executor,
-  }) : executor = executor ?? _nativeExecutor;
+  }) : executor = executor ?? _nativeExecutor,
+       _native = executor == null;
 
   static Future<String> _nativeExecutor(
     String connectionId,
-    String command,
-  ) async {
-    final result = await native.runCommandResult(
-      connectionId: connectionId,
-      command: command,
-    );
+    String command, {
+    native.CommandResult? result,
+  }) async {
+    final value =
+        result ??
+        await native.runCommandResult(
+          connectionId: connectionId,
+          command: command,
+        );
     final output = [
-      if (result.stdout.isNotEmpty) result.stdout,
-      if (result.stderr.isNotEmpty) result.stderr,
+      if (value.stdout.isNotEmpty) value.stdout,
+      if (value.stderr.isNotEmpty) value.stderr,
     ].join();
-    if (result.timedOut) {
+    if (value.timedOut) {
       throw StateError('命令超时，结果未知');
     }
-    if (result.truncated) {
+    if (value.truncated) {
       return '$output\n（输出已截断）';
     }
-    if (result.exitCode == null) {
+    if (value.exitCode == null) {
       return output.isEmpty ? '（无输出，退出状态未知）' : '$output\n（退出状态未知）';
     }
-    if (result.exitCode != 0) {
+    if (value.exitCode != 0) {
       throw StateError(
         output.trim().isEmpty
-            ? '命令退出码 ${result.exitCode}'
-            : '$output\n命令退出码 ${result.exitCode}',
+            ? '命令退出码 ${value.exitCode}'
+            : '$output\n命令退出码 ${value.exitCode}',
       );
     }
     return output;
@@ -97,7 +116,9 @@ class BackgroundTerminal extends ChangeNotifier {
     _unread[connectionId] = (_unread[connectionId] ?? 0) + 1;
     notifyListeners();
     try {
-      final output = await executor(connectionId, command);
+      final output = _native
+          ? await _runNative(entry, connectionId, command)
+          : await executor(connectionId, command);
       entry.output = output;
       entry.running = false;
       entry.finishedAt = DateTime.now();
@@ -110,6 +131,23 @@ class BackgroundTerminal extends ChangeNotifier {
       notifyListeners();
       rethrow;
     }
+  }
+
+  Future<String> _runNative(
+    BackgroundCommandEntry entry,
+    String connectionId,
+    String command,
+  ) async {
+    final result = await native.runCommandResult(
+      connectionId: connectionId,
+      command: command,
+    );
+    entry.exitCode = result.exitCode;
+    entry.timedOut = result.timedOut;
+    entry.truncated = result.truncated;
+    entry.durationMs = result.durationMs;
+    entry.unknownExit = result.exitCode == null && !result.timedOut;
+    return _nativeExecutor(connectionId, command, result: result);
   }
 
   void clear(String connectionId) {
