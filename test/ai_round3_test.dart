@@ -40,6 +40,8 @@ void main() {
       await repo.load();
       await repo.upsert(_conversation('c-b', 'id:a'));
       expect(store.items.map((item) => item.id), containsAll(['c-a', 'c-b']));
+      await repo.delete('c-b');
+      expect(store.items.map((item) => item.id), ['c-a']);
       store.failRead = true;
       await expectLater(repo.load(), throwsStateError);
       await expectLater(
