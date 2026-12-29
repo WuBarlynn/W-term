@@ -14,6 +14,7 @@ import 'onboarding.dart';
 import 'proxy_store.dart';
 import 'ai_assistant.dart';
 import 'ai_history.dart';
+import 'ai_history_repository.dart';
 import 'synced_settings.dart';
 import 'window_bridge.dart';
 import '../src/rust/api/client.dart' show ServerIdentity;
@@ -178,12 +179,7 @@ class NativeVaultSession
         kind: 'conversations',
       );
       if (current.trim() != next.trim()) {
-        await native.vaultWrite(
-          token: _token,
-          kind: 'conversations',
-          json: next,
-        );
-        aiHistoryRevision.value++;
+        await sharedAiHistoryRepository(this).replaceAll(conversations);
       }
     }
   }
