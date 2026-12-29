@@ -218,6 +218,19 @@ void main() {
     expect(restored.timeoutSeconds, 30);
     expect(restored.permission, AiPermission.readOnly);
     expect(restored.apiKey, 'secret');
+    expect(restored.toolsEnabled, isTrue);
+    expect(restored.streamEnabled, isTrue);
+    expect(restored.includeReasoning, isTrue);
+    final chatOnly = AiSettings.fromJson(
+      settings.copyWith(
+        toolsEnabled: false,
+        streamEnabled: false,
+        includeReasoning: false,
+      ).toJson(),
+    );
+    expect(chatOnly.toolsEnabled, isFalse);
+    expect(chatOnly.streamEnabled, isFalse);
+    expect(chatOnly.includeReasoning, isFalse);
   });
 }
 

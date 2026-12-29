@@ -84,6 +84,8 @@ class AiSettings {
   final int contextLines, timeoutSeconds;
   final AiPermission permission;
   final bool toolsEnabled;
+  final bool streamEnabled;
+  final bool includeReasoning;
   const AiSettings({
     this.baseUrl = 'https://api.openai.com/v1',
     this.model = 'gpt-4o-mini',
@@ -92,6 +94,8 @@ class AiSettings {
     this.timeoutSeconds = 60,
     this.permission = AiPermission.ask,
     this.toolsEnabled = true,
+    this.streamEnabled = true,
+    this.includeReasoning = true,
     this.systemPrompt =
         '你是 W Term 的终端运维助手。回答要简洁、可执行。'
         '如果确实需要执行一条命令，请把命令放在唯一的 ```bash 代码块中；'
@@ -107,6 +111,8 @@ class AiSettings {
     int? timeoutSeconds,
     AiPermission? permission,
     bool? toolsEnabled,
+    bool? streamEnabled,
+    bool? includeReasoning,
   }) => AiSettings(
     baseUrl: baseUrl ?? this.baseUrl,
     model: model ?? this.model,
@@ -116,6 +122,8 @@ class AiSettings {
     timeoutSeconds: timeoutSeconds ?? this.timeoutSeconds,
     permission: permission ?? this.permission,
     toolsEnabled: toolsEnabled ?? this.toolsEnabled,
+    streamEnabled: streamEnabled ?? this.streamEnabled,
+    includeReasoning: includeReasoning ?? this.includeReasoning,
   );
 
   Map<String, Object?> toJson() => {
@@ -127,6 +135,8 @@ class AiSettings {
     'timeoutSeconds': timeoutSeconds,
     'permission': permission.name,
     'toolsEnabled': toolsEnabled,
+    'streamEnabled': streamEnabled,
+    'includeReasoning': includeReasoning,
   };
 
   static AiSettings fromJson(Map<String, dynamic> value) {
@@ -149,6 +159,8 @@ class AiSettings {
       timeoutSeconds: bounded(value['timeoutSeconds'], 60, 5, 300),
       permission: permission,
       toolsEnabled: value['toolsEnabled'] != false,
+      streamEnabled: value['streamEnabled'] != false,
+      includeReasoning: value['includeReasoning'] != false,
     );
   }
 }
@@ -529,6 +541,7 @@ List<Map<String, Object?>> buildAiChatMessages({
   required String context,
   required List<AiHistoryEntry> history,
   bool includeContext = true,
+  bool includeReasoning = true,
   int historyBudget = 64 * 1024,
 }) {
   final usableHistory = [
@@ -558,7 +571,8 @@ List<Map<String, Object?>> buildAiChatMessages({
       {
         'role': entry.role,
         'content': prepareAiOutboundText(entry.content, maxChars: 16 * 1024),
-        if (entry.reasoningContent != null &&
+        if (includeReasoning &&
+            entry.reasoningContent != null &&
             entry.reasoningContent!.isNotEmpty)
           'reasoning_content': entry.reasoningContent,
       },
@@ -867,7 +881,7 @@ class AiService {
           'model': settings.model,
           'messages': messages,
           'temperature': 0.2,
-          'stream': true,
+          'stream': settings.streamEnabled,
           if (tools) 'tools': _toolSpec,
         }),
       );
@@ -979,6 +993,7 @@ class AiService {
       context: context,
       history: history,
       includeContext: context.trim().isNotEmpty,
+      includeReasoning: settings.includeReasoning,
     );
     final answer = StringBuffer();
     var lastReasoning = '';
