@@ -91,6 +91,24 @@ void main() {
     expect(accumulator.toolsExecutable, isTrue);
   });
 
+  test('T15 extracts every fenced command instead of only the first', () {
+    expect(
+      extractAiCommands('先看\n```bash\nuptime\n```\n再看\n```bash\ndf -h /\n```'),
+      ['uptime', 'df -h /'],
+    );
+  });
+
+  test('T11 selection context uses only the provided selection lines', () {
+    final snapshot = buildAiContextSnapshot(
+      lines: const ['SELECTED_ONLY'],
+      mode: AiContextMode.selection,
+      contextLines: 5,
+      connectionId: 'c1',
+    );
+    expect(snapshot.text, 'SELECTED_ONLY');
+    expect(snapshot.mode, AiContextMode.selection);
+  });
+
   test('T13 401 and 429 stay short and do not include response bodies', () {
     expect(aiHttpStatusMessage(401), contains('API Key'));
     expect(aiHttpStatusMessage(429), contains('稍后再试'));

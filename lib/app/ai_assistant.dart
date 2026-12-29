@@ -82,6 +82,7 @@ class AiSettings {
   final String baseUrl, model, apiKey, systemPrompt;
   final int contextLines, timeoutSeconds;
   final AiPermission permission;
+  final bool toolsEnabled;
   const AiSettings({
     this.baseUrl = 'https://api.openai.com/v1',
     this.model = 'gpt-4o-mini',
@@ -89,6 +90,7 @@ class AiSettings {
     this.contextLines = 0,
     this.timeoutSeconds = 60,
     this.permission = AiPermission.ask,
+    this.toolsEnabled = true,
     this.systemPrompt =
         '你是 W Term 的终端运维助手。回答要简洁、可执行。'
         '如果确实需要执行一条命令，请把命令放在唯一的 ```bash 代码块中；'
@@ -103,6 +105,7 @@ class AiSettings {
     int? contextLines,
     int? timeoutSeconds,
     AiPermission? permission,
+    bool? toolsEnabled,
   }) => AiSettings(
     baseUrl: baseUrl ?? this.baseUrl,
     model: model ?? this.model,
@@ -111,6 +114,7 @@ class AiSettings {
     contextLines: contextLines ?? this.contextLines,
     timeoutSeconds: timeoutSeconds ?? this.timeoutSeconds,
     permission: permission ?? this.permission,
+    toolsEnabled: toolsEnabled ?? this.toolsEnabled,
   );
 
   Map<String, Object?> toJson() => {
@@ -121,6 +125,7 @@ class AiSettings {
     'contextLines': contextLines,
     'timeoutSeconds': timeoutSeconds,
     'permission': permission.name,
+    'toolsEnabled': toolsEnabled,
   };
 
   static AiSettings fromJson(Map<String, dynamic> value) {
@@ -142,6 +147,7 @@ class AiSettings {
       contextLines: bounded(value['contextLines'], 0, 0, 5000),
       timeoutSeconds: bounded(value['timeoutSeconds'], 60, 5, 300),
       permission: permission,
+      toolsEnabled: value['toolsEnabled'] != false,
     );
   }
 }
@@ -278,14 +284,17 @@ class AiHistoryEntry {
   const AiHistoryEntry(this.role, this.content, {this.reasoningContent});
 }
 
-String? extractAiCommand(String text) {
-  final match = RegExp(
-    r'```(?:bash|sh|shell|zsh)?\s*\n([\s\S]*?)```',
-    caseSensitive: false,
-  ).firstMatch(text);
-  final command = match?.group(1)?.trim();
-  return command == null || command.isEmpty ? null : command;
+List<String> extractAiCommands(String text) {
+  return [
+    for (final match in RegExp(
+      r'```(?:bash|sh|shell|zsh)?\s*\n([\s\S]*?)```',
+      caseSensitive: false,
+    ).allMatches(text))
+      if ((match.group(1)?.trim() ?? '').isNotEmpty) match.group(1)!.trim(),
+  ];
 }
+
+String? extractAiCommand(String text) => extractAiCommands(text).firstOrNull;
 
 bool isReadOnlyCommand(String command) {
   final value = command.trim();
@@ -448,7 +457,7 @@ String buildAiTerminalContext(
   return value.substring(cut);
 }
 
-enum AiContextMode { none, recent, all }
+enum AiContextMode { none, selection, recent, all }
 
 class AiContextSnapshot {
   final AiContextMode mode;
@@ -472,12 +481,16 @@ AiContextSnapshot buildAiContextSnapshot({
   required String connectionId,
   int maxChars = 512 * 1024,
 }) {
-  if (mode == AiContextMode.none) {
+  if (mode == AiContextMode.none || mode == AiContextMode.selection) {
+    final selected = mode == AiContextMode.selection ? lines.join('\n') : '';
+    final clipped = selected.length > maxChars
+        ? selected.substring(selected.length - maxChars)
+        : selected;
     return AiContextSnapshot(
       mode: mode,
-      text: '',
-      lineCount: 0,
-      truncated: false,
+      text: clipped,
+      lineCount: mode == AiContextMode.selection && clipped.isNotEmpty ? 1 : 0,
+      truncated: selected.length > maxChars,
       connectionId: connectionId,
     );
   }

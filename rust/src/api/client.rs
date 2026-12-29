@@ -1010,6 +1010,43 @@ mod terminal_pump_tests {
 }
 
 #[cfg(test)]
+mod command_result_tests {
+    use super::CommandResult;
+
+    #[test]
+    fn unknown_or_nonzero_exit_is_not_success() {
+        let unknown = CommandResult {
+            stdout: "ok".into(),
+            stderr: String::new(),
+            exit_code: None,
+            timed_out: false,
+            truncated: false,
+            duration_ms: 1,
+        };
+        let failed = CommandResult {
+            stdout: String::new(),
+            stderr: "nope".into(),
+            exit_code: Some(2),
+            timed_out: false,
+            truncated: false,
+            duration_ms: 1,
+        };
+        let ok = CommandResult {
+            stdout: "ok".into(),
+            stderr: String::new(),
+            exit_code: Some(0),
+            timed_out: false,
+            truncated: false,
+            duration_ms: 1,
+        };
+        assert!(!unknown.succeeded());
+        assert!(!failed.succeeded());
+        assert!(ok.succeeded());
+        assert_eq!(failed.combined_output(), "nope");
+    }
+}
+
+#[cfg(test)]
 mod upload_tests {
     use super::{
         begin_transfer, cancel_transfer, clear_transfer_progress, numbered_upload_path,
