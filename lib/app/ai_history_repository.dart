@@ -77,7 +77,10 @@ class AiHistoryRepository {
   }
 }
 
-bool aiConversationHostConflicts(AiConversation local, AiConversation imported) {
+bool aiConversationHostConflicts(
+  AiConversation local,
+  AiConversation imported,
+) {
   if (local.id != imported.id) return false;
   if (local.host.isEmpty || imported.host.isEmpty) return false;
   return local.host != imported.host;
@@ -93,7 +96,8 @@ List<AiConversation> mergeAiConversationsPreservingHosts(
   }
   for (final conversation in imported) {
     final existing = byId[conversation.id];
-    if (existing != null && aiConversationHostConflicts(existing, conversation)) {
+    if (existing != null &&
+        aiConversationHostConflicts(existing, conversation)) {
       continue;
     }
     if (existing == null ||

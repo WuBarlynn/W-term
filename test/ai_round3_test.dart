@@ -32,20 +32,23 @@ AiConversation _conversation(String id, String host) => AiConversation(
 );
 
 void main() {
-  test('T10 repository serializes writes and refuses overwrite after read failure', () async {
-    final store = _MemoryHistory([_conversation('c-a', 'id:a')]);
-    final repo = AiHistoryRepository(store);
-    await repo.load();
-    await repo.upsert(_conversation('c-b', 'id:a'));
-    expect(store.items.map((item) => item.id), containsAll(['c-a', 'c-b']));
-    store.failRead = true;
-    await expectLater(repo.load(), throwsStateError);
-    await expectLater(
-      repo.upsert(_conversation('c-c', 'id:a')),
-      throwsStateError,
-    );
-    expect(store.items.any((item) => item.id == 'c-c'), isFalse);
-  });
+  test(
+    'T10 repository serializes writes and refuses overwrite after read failure',
+    () async {
+      final store = _MemoryHistory([_conversation('c-a', 'id:a')]);
+      final repo = AiHistoryRepository(store);
+      await repo.load();
+      await repo.upsert(_conversation('c-b', 'id:a'));
+      expect(store.items.map((item) => item.id), containsAll(['c-a', 'c-b']));
+      store.failRead = true;
+      await expectLater(repo.load(), throwsStateError);
+      await expectLater(
+        repo.upsert(_conversation('c-c', 'id:a')),
+        throwsStateError,
+      );
+      expect(store.items.any((item) => item.id == 'c-c'), isFalse);
+    },
+  );
 
   test('T09 merge does not overwrite another host with the same id', () {
     final local = _conversation('same', 'id:a');

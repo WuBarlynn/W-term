@@ -502,10 +502,7 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
       ),
       if (loadFailed)
         TextButton(onPressed: _loadProfiles, child: const Text('重试')),
-      FilledButton(
-        onPressed: _canEdit ? save : null,
-        child: const Text('保存'),
-      ),
+      FilledButton(onPressed: _canEdit ? save : null, child: const Text('保存')),
     ],
   );
 }
@@ -542,11 +539,10 @@ class AiAssistantDialog extends StatelessWidget {
   );
 }
 
-typedef AiServiceFactory =
-    AiService Function({
-      required AiSettings settings,
-      required List<AiHistoryEntry> history,
-    });
+typedef AiServiceFactory = AiService Function({
+  required AiSettings settings,
+  required List<AiHistoryEntry> history,
+});
 
 class AiAssistantPanel extends StatefulWidget {
   final TerminalSession session;
@@ -600,6 +596,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   bool _savingHistory = false;
   bool _stickToBottom = true;
   bool _deltaScheduled = false;
+  bool toolsEnabled = true;
   final _executedCommands = <String>{};
 
   BackgroundTerminal get _background =>
@@ -636,9 +633,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       final saved = await widget.store.load();
       var history = const <AiConversation>[];
       try {
-        history = await (_historyRepo?.load() ??
-            widget.historyStore?.readConversations() ??
-            Future.value(const <AiConversation>[]));
+        history =
+            await (_historyRepo?.load() ??
+                widget.historyStore?.readConversations() ??
+                Future.value(const <AiConversation>[]));
         historyReadFailed = false;
       } catch (_) {
         historyReadFailed = true;
@@ -708,9 +706,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final next = <AiConversation>[];
     for (final conversation in source) {
       if (conversation.host.isEmpty) {
-        next.add(
-          conversation.copyWith(host: _hostKey, hostName: _hostLabel),
-        );
+        next.add(conversation.copyWith(host: _hostKey, hostName: _hostLabel));
         adopted = true;
       } else {
         next.add(conversation);
@@ -1032,12 +1028,15 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         onDelete: _deleteConversation,
         onImport: _importHistory,
         onExport: _exportHistory,
+        onExportAll: () => _exportHistory(allHosts: true),
       ),
     );
   }
 
-  Future<void> _exportHistory() async {
-    final visible = _visibleHistory();
+  Future<void> _exportHistory({bool allHosts = false}) async {
+    final visible = allHosts
+        ? List<AiConversation>.of(conversations)
+        : _visibleHistory();
     if (visible.isEmpty) {
       _showMessage('暂无历史对话');
       return;
@@ -1045,10 +1044,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('导出当前主机对话'),
+        title: Text(allHosts ? '导出全部主机对话备份' : '导出当前主机对话'),
         content: Text(
-          '将导出明文 JSON，仅包含当前主机 $_hostLabel 的 ${visible.length} 个对话。'
-          '其他主机的对话不会写入该文件。',
+          allHosts
+              ? '将导出明文 JSON，包含全部主机的 ${visible.length} 个对话，可能含主机名和扩展字段。'
+              : '将导出明文 JSON，仅包含当前主机 $_hostLabel 的 ${visible.length} 个对话。'
+                    '其他主机的对话不会写入该文件。',
         ),
         actions: [
           TextButton(
@@ -1376,48 +1377,50 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           widget.serviceFactory?.call(settings: settings, history: history) ??
           AiService(settings: settings, history: history);
       final reply = await service.askStream(
-            question: question,
-            context: (_pendingContext ?? _captureContext()).text,
-            request: request,
-            onDelta: (delta) {
-              if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
-              bubble.text += delta;
-              phase = '正在回复';
-              if (_deltaScheduled) return;
-              _deltaScheduled = true;
-              WidgetsBinding.instance.scheduleFrameCallback((_) {
-                _deltaScheduled = false;
-                if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
-                setState(() {});
-                _scrollDown();
-              });
-            },
-            onToolResult: (command, output) {
-              _executedCommands.add(command);
-            },
-            runTool: (command) async {
-              if (!_ownsTurn(turn) || request.isCancelled) return null;
-              if (!await _allowed(
-                command,
-                source: '模型工具',
-                channel: '后台终端',
-                turn: turn,
-              )) {
-                return null;
-              }
-              if (!_ownsTurn(turn) || request.isCancelled) return null;
-              if (turn.session.ended) return null;
-              turn.toolSubmitted = true;
-              if (mounted && _ownsTurn(turn)) {
-                setState(() => phase = '后台执行中');
-              }
-              return _background.run(
-                turn.connectionId,
-                command,
-                source: 'AI',
-              );
-            },
-          );
+        question: question,
+        context: (_pendingContext ?? _captureContext()).text,
+        request: request,
+        onDelta: (delta) {
+          if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
+          bubble.text += delta;
+          phase = '正在回复';
+          if (_deltaScheduled) return;
+          _deltaScheduled = true;
+          WidgetsBinding.instance.scheduleFrameCallback((_) {
+            _deltaScheduled = false;
+            if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
+            setState(() {});
+            _scrollDown();
+          });
+        },
+        onToolResult: (command, output) {
+          _executedCommands.add(command);
+        },
+        runTool: !toolsEnabled
+            ? null
+            : (command) async {
+                if (!_ownsTurn(turn) || request.isCancelled) return null;
+                if (!await _allowed(
+                  command,
+                  source: '模型工具',
+                  channel: '后台终端',
+                  turn: turn,
+                )) {
+                  return null;
+                }
+                if (!_ownsTurn(turn) || request.isCancelled) return null;
+                if (turn.session.ended) return null;
+                turn.toolSubmitted = true;
+                if (mounted && _ownsTurn(turn)) {
+                  setState(() => phase = '后台执行中');
+                }
+                return _background.run(
+                  turn.connectionId,
+                  command,
+                  source: 'AI',
+                );
+              },
+      );
       if (!mounted || !_ownsTurn(turn)) return;
       setState(() {
         bubble.text = reply.text;
@@ -1463,9 +1466,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   void _markStopped(_AiTurn turn) {
     final bubble = turn.bubble;
     if (bubble == null) return;
-    final note = turn.toolSubmitted
-        ? '（已停止等待，后台命令可能仍在运行）'
-        : '（已停止等待 AI 响应）';
+    final note = turn.toolSubmitted ? '（已停止等待，后台命令可能仍在运行）' : '（已停止等待 AI 响应）';
     setState(() {
       bubble.text = bubble.text.trim().isEmpty
           ? note
@@ -1547,9 +1548,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: Text(
-          isHighRiskCommand(command) ? '高危操作需要审批' : '执行 AI 生成的命令？',
-        ),
+        title: Text(isHighRiskCommand(command) ? '高危操作需要审批' : '执行 AI 生成的命令？'),
         content: SizedBox(
           width: 480,
           child: Column(
@@ -1613,7 +1612,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     if (turn != null && (!_ownsTurn(turn) || turn.request.isCancelled)) {
       return false;
     }
-    if (target.ended || target.connectionId != (turn?.connectionId ?? widget.session.connectionId)) {
+    if (target.ended ||
+        target.connectionId !=
+            (turn?.connectionId ?? widget.session.connectionId)) {
       return false;
     }
     return true;
@@ -1788,6 +1789,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       unawaited(_previewContext());
                     } else if (value == 'background') {
                       widget.onOpenBackground?.call();
+                    } else if (value == 'tools') {
+                      setState(() => toolsEnabled = !toolsEnabled);
                     } else if (value == 'delete') {
                       unawaited(_clearCurrentConversation());
                     }
@@ -1802,6 +1805,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                           Text('预览发送上下文'),
                         ],
                       ),
+                    ),
+                    PopupMenuItem(
+                      value: 'tools',
+                      child: Text(toolsEnabled ? '改为仅对话' : '允许诊断工具'),
                     ),
                     if (widget.onOpenBackground != null)
                       const PopupMenuItem(
@@ -1855,77 +1862,101 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                        Align(
-                          alignment: message.role == 'user'
-                              ? Alignment.centerRight
-                              : Alignment.centerLeft,
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(11),
-                            constraints: const BoxConstraints(maxWidth: 620),
-                            decoration: BoxDecoration(
-                              color: message.role == 'user'
-                                  ? colors.primaryContainer
-                                  : colors.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: _messageBody(context, message),
-                          ),
-                        ),
-                        if (message.command != null)
-                          Card(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            child: Padding(
+                          Align(
+                            alignment: message.role == 'user'
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 10),
                               padding: const EdgeInsets.all(11),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  SelectableText(
-                                    message.command!,
-                                    style: const TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontFamilyFallback: monoFontFallback,
-                                      fontSize: 12,
+                              constraints: const BoxConstraints(maxWidth: 620),
+                              decoration: BoxDecoration(
+                                color: message.role == 'user'
+                                    ? colors.primaryContainer
+                                    : colors.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: _messageBody(context, message),
+                            ),
+                          ),
+                          if (message.command != null)
+                            Card(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              child: Padding(
+                                padding: const EdgeInsets.all(11),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    SelectableText(
+                                      message.command!,
+                                      style: const TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontFamilyFallback: monoFontFallback,
+                                        fontSize: 12,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 6,
-                                    children: [
-                                      FilledButton.icon(
-                                        onPressed: busy
-                                            ? null
-                                            : () => _sendToTerminal(message),
-                                        icon: const Icon(
-                                          Icons.terminal,
-                                          size: 15,
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      children: [
+                                        FilledButton.icon(
+                                          onPressed: busy
+                                              ? null
+                                              : () => _sendToTerminal(message),
+                                          icon: const Icon(
+                                            Icons.terminal,
+                                            size: 15,
+                                          ),
+                                          label: const Text('在当前终端执行'),
                                         ),
-                                        label: const Text('在当前终端执行'),
-                                      ),
-                                      OutlinedButton.icon(
-                                        onPressed: busy
-                                            ? null
-                                            : () => _runSeparately(message),
-                                        icon: const Icon(
-                                          Icons.play_arrow,
-                                          size: 15,
+                                        OutlinedButton.icon(
+                                          onPressed: busy
+                                              ? null
+                                              : () => _runSeparately(message),
+                                          icon: const Icon(
+                                            Icons.play_arrow,
+                                            size: 15,
+                                          ),
+                                          label: const Text('后台终端执行'),
                                         ),
-                                        label: const Text('后台终端执行'),
-                                      ),
-                                      TextButton.icon(
-                                        onPressed: () => Clipboard.setData(
-                                          ClipboardData(text: message.command!),
+                                        TextButton.icon(
+                                          onPressed: () => Clipboard.setData(
+                                            ClipboardData(
+                                              text: message.command!,
+                                            ),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.copy,
+                                            size: 15,
+                                          ),
+                                          label: const Text('复制'),
                                         ),
-                                        icon: const Icon(Icons.copy, size: 15),
-                                        label: const Text('复制'),
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                                        TextButton(
+                                          onPressed: busy
+                                              ? null
+                                              : () {
+                                                  final command =
+                                                      message.command!;
+                                                  if (command.contains('\n')) {
+                                                    _showMessage(
+                                                      '仅填入只支持单行可见文本',
+                                                    );
+                                                    return;
+                                                  }
+                                                  widget.session
+                                                      .pasteToCurrentSession(
+                                                        command,
+                                                      );
+                                                },
+                                          child: const Text('仅填入'),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
                         ],
                       );
                     },
@@ -2038,6 +2069,7 @@ class _AiHistoryDialog extends StatefulWidget {
   final Future<List<AiConversation>> Function(String id) onDelete;
   final Future<List<AiConversation>?> Function() onImport;
   final Future<void> Function() onExport;
+  final Future<void> Function() onExportAll;
   const _AiHistoryDialog({
     required this.conversations,
     required this.hostLabel,
@@ -2047,6 +2079,7 @@ class _AiHistoryDialog extends StatefulWidget {
     required this.onDelete,
     required this.onImport,
     required this.onExport,
+    required this.onExportAll,
   });
 
   @override
@@ -2192,6 +2225,10 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
           onPressed: working ? null : _export,
           icon: const Icon(Icons.save_alt, size: 16),
           label: const Text('导出'),
+        ),
+        TextButton(
+          onPressed: working ? null : () => widget.onExportAll(),
+          child: const Text('全部主机备份'),
         ),
         TextButton.icon(
           onPressed: working || widget.busy ? null : _import,
