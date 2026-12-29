@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wterm/app/ai_assistant.dart';
 import 'package:wterm/app/background_terminal.dart';
+import 'package:wterm/app/mcp_server.dart';
 import 'package:wterm/app/terminal_session.dart';
 import 'package:wterm/features/ai_assistant_dialog.dart';
 import 'package:wterm/src/rust/frb_generated.dart';
@@ -98,6 +99,42 @@ void main() {
       }
     }
   }, timeout: const Timeout(Duration(minutes: 4)));
+
+  testWidgets(
+    'T01 MCP confirmation switch does not change AI uptime approval',
+    (tester) async {
+      tester.view.physicalSize = const Size(480, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      FlutterSecureStorage.setMockInitialValues({});
+      final previous = mcpServer.requireConfirmation;
+      addTearDown(() async {
+        await mcpServer.setRequireConfirmation(previous);
+      });
+      await mcpServer.setRequireConfirmation(false);
+      await _runCell(
+        tester,
+        api: api,
+        command: 'uptime',
+        permission: AiPermission.ask,
+        path: 'model',
+        approve: false,
+        expectDialogs: 1,
+        expectExecutions: 0,
+      );
+      await mcpServer.setRequireConfirmation(true);
+      await _runCell(
+        tester,
+        api: api,
+        command: 'uptime',
+        permission: AiPermission.ask,
+        path: 'model',
+        approve: true,
+        expectDialogs: 1,
+        expectExecutions: 1,
+      );
+    },
+  );
 }
 
 Future<void> _runCell(

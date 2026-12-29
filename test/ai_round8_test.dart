@@ -560,6 +560,333 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(milliseconds: 20));
   });
+
+  testWidgets('T04 double stop and panel dispose stay safe', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'wterm.ai-profiles.v1': jsonEncode({
+        'version': 1,
+        'activeId': 'default',
+        'profiles': [
+          {
+            'id': 'default',
+            'name': '默认环境',
+            'settings': const AiSettings(apiKey: 'fixture').toJson(),
+          },
+        ],
+      }),
+    });
+    tester.view.physicalSize = const Size(420, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final hang = Completer<AiReply>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 420,
+            height: 720,
+            child: AiAssistantPanel(
+              session: TerminalSession.inMemory(
+                host: 'a.example',
+                username: 'root',
+                hostId: 'a',
+                onEnded: () {},
+              ),
+              serviceFactory: ({required settings, required history}) {
+                return _PhaseAiService(
+                  settings: settings,
+                  history: history,
+                  hang: hang,
+                  onAsk: (onDelta, runTool) => hang.future,
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '停止两次');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.stop));
+    await tester.pump();
+    expect(find.byIcon(Icons.stop), findsNothing);
+    expect(tester.takeException(), isNull);
+    hang.complete(const AiReply('late-fragment', null));
+    await tester.pump();
+    expect(find.textContaining('late-fragment'), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('T07 switching panes during approval ignores the old command', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'wterm.ai-profiles.v1': jsonEncode({
+        'version': 1,
+        'activeId': 'default',
+        'profiles': [
+          {
+            'id': 'default',
+            'name': '默认环境',
+            'settings': const AiSettings(
+              apiKey: 'fixture',
+              permission: AiPermission.ask,
+            ).toJson(),
+          },
+        ],
+      }),
+    });
+    tester.view.physicalSize = const Size(420, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var executions = 0;
+    final hang = Completer<AiReply>();
+    final asked = Completer<void>();
+    final a1 = TerminalSession.inMemory(
+      host: 'a.example',
+      username: 'root',
+      hostId: 'host-a',
+      onEnded: () {},
+    );
+    final b = TerminalSession.inMemory(
+      host: 'b.example',
+      username: 'root',
+      hostId: 'host-b',
+      onEnded: () {},
+    );
+    Widget panel(TerminalSession session) => MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 420,
+          height: 720,
+          child: AiAssistantPanel(
+            session: session,
+            backgroundTerminal: BackgroundTerminal(
+              executor: (connectionId, command) async {
+                executions++;
+                return 'ran';
+              },
+            ),
+            serviceFactory: ({required settings, required history}) {
+              return _PhaseAiService(
+                settings: settings,
+                history: history,
+                hang: hang,
+                onAsk: (onDelta, runTool) async {
+                  unawaited(runTool?.call('uptime'));
+                  if (!asked.isCompleted) asked.complete();
+                  return hang.future;
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(panel(a1));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '审批中切换');
+    await tester.tap(find.byIcon(Icons.send));
+    await asked.future;
+    await tester.pumpAndSettle();
+    expect(find.text('执行 AI 生成的命令？'), findsOneWidget);
+    await tester.pumpWidget(panel(b));
+    await tester.pumpAndSettle();
+    expect(find.text('执行 AI 生成的命令？'), findsNothing);
+    hang.complete(const AiReply('A1_DONE', null));
+    await tester.pump();
+    expect(executions, 0);
+    expect(find.textContaining('A1_DONE'), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(milliseconds: 20));
+  });
+
+  testWidgets('T09 oversized import and busy import leave history unchanged', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(420, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final now = DateTime.now();
+    final store = _MemoryAiHistory([
+      AiConversation(
+        id: 'c-a',
+        title: 'A 对话',
+        createdAt: now,
+        updatedAt: now,
+        host: 'id:host-a',
+        messages: const [AiConversationMessage(role: 'user', content: 'A-OLD')],
+      ),
+    ]);
+    final huge = File(
+      '${Directory.systemTemp.path}/wterm-t09-huge-${now.microsecondsSinceEpoch}.json',
+    );
+    await tester.runAsync(() async {
+      await huge.writeAsBytes(List<int>.filled(4 * 1024 * 1024 + 8, 0x61));
+    });
+    addTearDown(() async {
+      await tester.runAsync(() async {
+        if (await huge.exists()) await huge.delete();
+      });
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 420,
+            height: 720,
+            child: AiAssistantPanel(
+              session: TerminalSession.inMemory(
+                host: 'a.example',
+                username: 'root',
+                hostId: 'host-a',
+                onEnded: () {},
+              ),
+              historyStore: store,
+              openHistoryFile: () async => XFile(huge.path),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ai-history-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入'));
+    await _pumpUntil(tester, find.textContaining('导入文件不能超过 4 MiB'));
+    expect(store.items.single.messages.single.content, 'A-OLD');
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump();
+
+    FlutterSecureStorage.setMockInitialValues({
+      'wterm.ai-profiles.v1': jsonEncode({
+        'version': 1,
+        'activeId': 'default',
+        'profiles': [
+          {
+            'id': 'default',
+            'name': '默认环境',
+            'settings': const AiSettings(apiKey: 'fixture').toJson(),
+          },
+        ],
+      }),
+    });
+    final hang = Completer<AiReply>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 420,
+            height: 720,
+            child: AiAssistantPanel(
+              session: TerminalSession.inMemory(
+                host: 'a.example',
+                username: 'root',
+                hostId: 'host-a',
+                onEnded: () {},
+              ),
+              historyStore: store,
+              openHistoryFile: () async => XFile(huge.path),
+              serviceFactory: ({required settings, required history}) {
+                return _PhaseAiService(
+                  settings: settings,
+                  history: history,
+                  hang: hang,
+                  onAsk: (onDelta, runTool) => hang.future,
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '流式中导入');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pump();
+    expect(find.byIcon(Icons.stop), findsOneWidget);
+    expect(
+      store.items.any(
+        (item) => item.messages.any((message) => message.content == 'A-OLD'),
+      ),
+      isTrue,
+    );
+    hang.complete(const AiReply('done', null));
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(milliseconds: 20));
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets('T11 recent context keeps only the configured last lines', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'wterm.ai-profiles.v1': jsonEncode({
+        'version': 1,
+        'activeId': 'default',
+        'profiles': [
+          {
+            'id': 'default',
+            'name': '默认环境',
+            'settings': const AiSettings(
+              apiKey: 'fixture',
+              contextLines: 5,
+            ).toJson(),
+          },
+        ],
+      }),
+    });
+    tester.view.physicalSize = const Size(480, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final session = TerminalSession.inMemory(
+      host: 'a.example',
+      username: 'root',
+      hostId: 'a',
+      onEnded: () {},
+    );
+    for (var i = 1; i <= 30; i++) {
+      session.terminal.write('L$i\r\n');
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 480,
+            height: 760,
+            child: AiAssistantPanel(
+              session: session,
+              serviceFactory: ({required settings, required history}) {
+                return _CaptureAiService(settings: settings, history: history);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ai-toggle-full-context')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '最近五行');
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('预览发送上下文'));
+    await tester.pumpAndSettle();
+    expect(find.text('发送上下文预览'), findsOneWidget);
+    expect(find.textContaining('最近行数'), findsWidgets);
+    expect(find.textContaining('5 行'), findsWidgets);
+    expect(find.textContaining('L30'), findsWidgets);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(milliseconds: 20));
+  });
 }
 
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {

@@ -2019,7 +2019,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     _approvalOpen = false;
     final navigator = Navigator.maybeOf(context, rootNavigator: true);
     if (navigator != null && navigator.canPop()) {
-      navigator.pop(false);
+      navigator.pop();
     }
   }
 

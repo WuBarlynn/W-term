@@ -126,4 +126,56 @@ void main() {
     expect(commands, ['uptime']);
     expect(reply.text, 'done');
   });
+
+  test(
+    'T15 empty ids, unknown tools and invalid arguments do not execute',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var httpCalls = 0;
+      server.listen((request) async {
+        httpCalls++;
+        await request.drain<void>();
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+        if (httpCalls == 1) {
+          request.response.write(
+            'data: {"choices":[{"delta":{"tool_calls":['
+            '{"index":0,"id":"","function":{"name":"run_command","arguments":"{\\"command\\":\\"uptime\\"}"}},'
+            '{"index":1,"id":"call-unknown","function":{"name":"not_a_tool","arguments":"{\\"command\\":\\"uptime\\"}"}},'
+            '{"index":2,"id":"call-bad","function":{"name":"run_command","arguments":"{}"}}'
+            ']}}]}\n\n',
+          );
+        } else {
+          request.response.write(
+            'data: {"choices":[{"delta":{"content":"skipped"}}]}\n\n',
+          );
+        }
+        request.response.write('data: [DONE]\n\n');
+        await request.response.close();
+      });
+      final commands = <String>[];
+      try {
+        await AiService(
+          settings: AiSettings(
+            baseUrl: 'http://127.0.0.1:${server.port}/v1',
+            apiKey: 'fixture',
+          ),
+        ).askStream(
+          question: '状态？',
+          context: '',
+          runTool: (command) async {
+            commands.add(command);
+            return 'ok';
+          },
+        );
+      } catch (_) {
+        // Incomplete or illegal tool frames must not execute.
+      }
+      expect(commands, isEmpty);
+    },
+  );
 }
