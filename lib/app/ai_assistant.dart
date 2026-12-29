@@ -329,7 +329,10 @@ bool isReadOnlyCommand(String command) {
     case 'hostname':
     case 'id':
     case 'date':
+    case 'pwd':
       return singleOf(tokens.first);
+    case 'ls':
+      return tokens.length == 2 && tokens[1] == '-la';
     case 'uname':
       return tokens.length == 2 && tokens[1] == '-a';
     case 'vm_stat':
@@ -434,6 +437,19 @@ String aiHttpStatusMessage(int status) {
   }
   if (status == 429) return 'AI 接口返回 429，请稍后再试';
   return 'AI 接口返回 $status';
+}
+
+void aiDebugEvent({
+  required String requestId,
+  required String mode,
+  required String reason,
+  required String phase,
+  int? durationMs,
+}) {
+  debugPrint(
+    'ai request=$requestId mode=$mode reason=$reason phase=$phase'
+    '${durationMs == null ? '' : ' durationMs=$durationMs'}',
+  );
 }
 
 bool aiAllowsEmptyApiKey(String baseUrl) {
@@ -799,7 +815,8 @@ class AiService {
         'name': 'run_command',
         'description':
             '在当前 SSH 主机的独立后台通道执行命令并返回输出；后台终端不占用标签页。'
-            '优先使用只读诊断命令；高风险或修改操作必须由用户审批后才能执行。',
+            '每次只提交一条只读诊断命令，不要拼接管道或组合命令。'
+            '高风险或修改操作必须由用户审批后才能执行。',
         'parameters': {
           'type': 'object',
           'properties': {
