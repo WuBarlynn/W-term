@@ -46,6 +46,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
     text: '${widget.settings.timeoutSeconds}',
   );
   late AiPermission permission = widget.settings.permission;
+  late bool toolsEnabled = widget.settings.toolsEnabled;
+  late bool streamEnabled = widget.settings.streamEnabled;
+  late bool includeReasoning = widget.settings.includeReasoning;
   late String providerId = _providerFor(widget.settings.baseUrl);
   List<AiProfile> profiles = [];
   late String activeId = 'default';
@@ -117,6 +120,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
     contextLines.text = '${value.contextLines}';
     timeout.text = '${value.timeoutSeconds}';
     permission = value.permission;
+    toolsEnabled = value.toolsEnabled;
+    streamEnabled = value.streamEnabled;
+    includeReasoning = value.includeReasoning;
     providerId = _providerFor(value.baseUrl);
   }
 
@@ -132,6 +138,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
     contextLines: int.tryParse(contextLines.text) ?? 0,
     timeoutSeconds: int.tryParse(timeout.text) ?? 60,
     permission: permission,
+    toolsEnabled: toolsEnabled,
+    streamEnabled: streamEnabled,
+    includeReasoning: includeReasoning,
   );
 
   Future<void> _addProfile() async {
@@ -246,6 +255,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
       contextLines: contextCount,
       timeoutSeconds: timeoutSeconds,
       permission: permission,
+      toolsEnabled: toolsEnabled,
+      streamEnabled: streamEnabled,
+      includeReasoning: includeReasoning,
     );
     try {
       final updated = [
@@ -452,6 +464,42 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                       setState(() => permission = value ?? AiPermission.ask);
                     },
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('允许诊断工具'),
+              subtitle: const Text('关闭后仅对话，不会向该环境发送工具调用'),
+              value: toolsEnabled,
+              onChanged: !_canEdit
+                  ? null
+                  : (value) {
+                      _markEdited();
+                      setState(() => toolsEnabled = value);
+                    },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('使用流式回复'),
+              subtitle: const Text('该环境不支持流式时可关闭'),
+              value: streamEnabled,
+              onChanged: !_canEdit
+                  ? null
+                  : (value) {
+                      _markEdited();
+                      setState(() => streamEnabled = value);
+                    },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('附带思考扩展字段'),
+              subtitle: const Text('该环境不支持 reasoning_content 时可关闭'),
+              value: includeReasoning,
+              onChanged: !_canEdit
+                  ? null
+                  : (value) {
+                      _markEdited();
+                      setState(() => includeReasoning = value);
+                    },
+            ),
             if (permission == AiPermission.readOnly)
               const Padding(
                 padding: EdgeInsets.only(top: 6),
@@ -598,6 +646,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   bool _stickToBottom = true;
   bool _deltaScheduled = false;
   final _executedCommands = <String>{};
+  final _toolOps = <_AiToolOp>[];
 
   BackgroundTerminal get _background =>
       widget.backgroundTerminal ?? backgroundTerminal;
@@ -1445,6 +1494,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     _turn = turn;
     _rejectedCommands.clear();
     _executedCommands.clear();
+    _toolOps.clear();
     final pending = _pendingContext;
     final pendingMatches =
         pending != null &&
@@ -1487,10 +1537,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         },
         onToolResult: (command, output) {
           _executedCommands.add(command);
+          _markToolOp(command, '结束');
         },
         runTool: !settings.toolsEnabled
             ? null
             : (command) async {
+                _markToolOp(command, '待审批');
                 if (!_ownsTurn(turn) || request.isCancelled) return null;
                 if (!await _allowed(
                   command,
@@ -1498,19 +1550,26 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                   channel: '后台终端',
                   turn: turn,
                 )) {
+                  _markToolOp(command, '已拒绝');
                   return null;
                 }
                 if (!_ownsTurn(turn) || request.isCancelled) return null;
                 if (turn.session.ended) return null;
                 turn.toolSubmitted = true;
+                _markToolOp(command, '运行中');
                 if (mounted && _ownsTurn(turn)) {
                   setState(() => phase = '后台执行中');
                 }
-                return _background.run(
-                  turn.connectionId,
-                  command,
-                  source: 'AI',
-                );
+                try {
+                  return await _background.run(
+                    turn.connectionId,
+                    command,
+                    source: 'AI',
+                  );
+                } catch (_) {
+                  _markToolOp(command, '失败');
+                  rethrow;
+                }
               },
       );
       if (!mounted || !_ownsTurn(turn)) return;
@@ -1712,6 +1771,41 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     return true;
   }
 
+  void _markToolOp(String command, String status) {
+    final index = _toolOps.lastIndexWhere((item) => item.command == command);
+    if (index < 0) {
+      _toolOps.add(_AiToolOp(command, status));
+    } else {
+      _toolOps[index] = _AiToolOp(command, status);
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _followUpFromSelection() {
+    final selected = widget.session.selectedText.trim();
+    if (selected.isEmpty) {
+      _showMessage('当前没有选中文本');
+      return;
+    }
+    input.text = '请根据当前选区继续分析（目标 $_hostLabel）：\n${redactAiSensitive(selected)}';
+    input.selection = TextSelection.collapsed(offset: input.text.length);
+  }
+
+  void _followUpFromBackground() {
+    final entries = _background.entriesFor(widget.session.connectionId);
+    if (entries.isEmpty) {
+      _showMessage('当前连接还没有后台结果');
+      return;
+    }
+    final last = entries.last;
+    final when = last.finishedAt ?? last.startedAt;
+    input.text =
+        '请根据 $when 在 $_hostLabel 的后台结果继续分析：\n'
+        '命令：${last.command}\n'
+        '${redactAiSensitive(last.output)}';
+    input.selection = TextSelection.collapsed(offset: input.text.length);
+  }
+
   List<String> _commandsFor(_AiMessage message) {
     if (message.command == null) return const [];
     final extracted = extractAiCommands(message.text);
@@ -1893,6 +1987,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       widget.onOpenBackground?.call();
                     } else if (value == 'tools') {
                       unawaited(_toggleTools());
+                    } else if (value == 'follow-selection') {
+                      _followUpFromSelection();
+                    } else if (value == 'follow-background') {
+                      _followUpFromBackground();
                     } else if (value == 'delete') {
                       unawaited(_clearCurrentConversation());
                     }
@@ -1911,6 +2009,14 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                     PopupMenuItem(
                       value: 'tools',
                       child: Text(settings.toolsEnabled ? '改为仅对话' : '允许诊断工具'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'follow-selection',
+                      child: Text('用当前选区追问'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'follow-background',
+                      child: Text('用最近后台结果追问'),
                     ),
                     if (widget.onOpenBackground != null)
                       const PopupMenuItem(
@@ -2085,6 +2191,27 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                 ),
               ),
             ),
+          if (_toolOps.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final op in _toolOps)
+                    Text(
+                      '${op.command} · ${op.status}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                  if (widget.onOpenBackground != null)
+                    TextButton(
+                      onPressed: widget.onOpenBackground,
+                      child: const Text('查看后台'),
+                    ),
+                ],
+              ),
+            ),
           const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.all(10),
@@ -2151,6 +2278,11 @@ class _AiTurn {
     required this.permission,
     this.bubble,
   });
+}
+
+class _AiToolOp {
+  final String command, status;
+  const _AiToolOp(this.command, this.status);
 }
 
 class _AiMessage {
