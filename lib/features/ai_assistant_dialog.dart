@@ -1188,12 +1188,27 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   Future<List<AiConversation>> _deleteConversation(String id) async {
+    final previous = List<AiConversation>.of(conversations);
+    final previousActive = activeConversationId;
+    final previousMessages = List<_AiMessage>.of(messages);
     conversations.removeWhere((item) => item.id == id);
     _replaceConversations(normalizeAiConversations(conversations));
     _pendingDeleteId = id;
     _pendingUpsert = null;
     _pendingReplaceAll = false;
     await _writeNow();
+    if (historyUnsaved) {
+      _replaceConversations(previous);
+      if (mounted) {
+        setState(() {
+          activeConversationId = previousActive;
+          messages
+            ..clear()
+            ..addAll(previousMessages);
+        });
+      }
+      return List.unmodifiable(_visibleHistory());
+    }
     if (!mounted) return List.unmodifiable(_visibleHistory());
     setState(() {
       if (activeConversationId == id) {
@@ -2212,7 +2227,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final sent = target.sendCommandToCurrentSession(command);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(sent ? '命令已发送到当前终端' : '会话已结束，命令未发送')),
+        SnackBar(content: Text(sent ? '命令已提交到当前终端' : '会话已结束，命令未发送')),
       );
     }
   }

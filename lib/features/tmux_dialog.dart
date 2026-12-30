@@ -97,13 +97,16 @@ class _TmuxDialogState extends State<TmuxDialog> {
     super.dispose();
   }
 
+  bool _ownsTarget(int generation, String connectionId) =>
+      mounted &&
+      generation == _generation &&
+      connectionId == widget.connectionId;
+
   Future<String> _runCommand(String command) {
+    final connectionId = widget.connectionId;
     final executor = widget.executor;
-    if (executor != null) return executor(widget.connectionId, command);
-    return native.runCommand(
-      connectionId: widget.connectionId,
-      command: command,
-    );
+    if (executor != null) return executor(connectionId, command);
+    return native.runCommand(connectionId: connectionId, command: command);
   }
 
   Future<void> load({bool silent = false}) async {
@@ -186,6 +189,8 @@ class _TmuxDialogState extends State<TmuxDialog> {
   }
 
   Future<void> create() async {
+    final generation = _generation;
+    final connectionId = widget.connectionId;
     final controller = TextEditingController();
     final name = await showDialog<String>(
       context: context,
@@ -218,12 +223,19 @@ class _TmuxDialogState extends State<TmuxDialog> {
       setState(() => error = 'tmux 会话名称无效');
       return;
     }
+    if (!_ownsTarget(generation, connectionId)) {
+      if (mounted) setState(() => error = '目标连接已变化，未创建会话');
+      return;
+    }
     await _run("tmux new-session -d -s '$value'", '已创建 tmux 会话 $value');
   }
 
   Future<void> attach(String name) async {
+    final generation = _generation;
+    final connectionId = widget.connectionId;
+    if (!_ownsTarget(generation, connectionId)) return;
     await native.writeTerminal(
-      connectionId: widget.connectionId,
+      connectionId: connectionId,
       bytes: utf8.encode("tmux attach -t '$name'\n"),
     );
     if (!mounted) return;
@@ -264,6 +276,8 @@ class _TmuxDialogState extends State<TmuxDialog> {
   }
 
   Future<void> kill(String name) async {
+    final generation = _generation;
+    final connectionId = widget.connectionId;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -282,11 +296,17 @@ class _TmuxDialogState extends State<TmuxDialog> {
       ),
     );
     if (ok != true) return;
+    if (!_ownsTarget(generation, connectionId)) {
+      if (mounted) setState(() => error = '目标连接已变化，未结束会话');
+      return;
+    }
     await _run("tmux kill-session -t '$name'", '已结束 tmux 会话');
   }
 
   Future<void> killSelected() async {
     if (selected.isEmpty) return;
+    final generation = _generation;
+    final connectionId = widget.connectionId;
     final names = selected.toList();
     final ok = await showDialog<bool>(
       context: context,
@@ -309,9 +329,17 @@ class _TmuxDialogState extends State<TmuxDialog> {
       ),
     );
     if (ok != true) return;
+    if (!_ownsTarget(generation, connectionId)) {
+      if (mounted) setState(() => error = '目标连接已变化，未结束会话');
+      return;
+    }
     setState(() => loading = true);
     try {
       for (final name in names) {
+        if (!_ownsTarget(generation, connectionId)) {
+          if (mounted) setState(() => error = '目标连接已变化，未结束会话');
+          return;
+        }
         await _runCommand("tmux kill-session -t '$name'");
       }
       selected.clear();

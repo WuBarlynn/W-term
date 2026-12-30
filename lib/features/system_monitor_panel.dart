@@ -285,6 +285,8 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
   }
 
   Future<void> _killProcess() async {
+    final generation = _generation;
+    final connectionId = widget.connectionId;
     final controller = TextEditingController();
     final pid = await showDialog<String>(
       context: context,
@@ -332,9 +334,15 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
       ),
     );
     if (ok != true) return;
+    if (!_ownsSample(generation, connectionId)) {
+      if (mounted) {
+        setState(() => _actionError = '目标连接已变化，未结束进程');
+      }
+      return;
+    }
     try {
       await native.runCommand(
-        connectionId: widget.connectionId,
+        connectionId: connectionId,
         command: 'kill -TERM $value',
       );
       if (mounted) {
@@ -350,6 +358,8 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
   }
 
   Future<void> _dockerAction(String name, String action) async {
+    final generation = _generation;
+    final connectionId = widget.connectionId;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -372,9 +382,13 @@ class _SystemMonitorPanelState extends State<SystemMonitorPanel> {
       ),
     );
     if (ok != true || !mounted) return;
+    if (!_ownsSample(generation, connectionId)) {
+      setState(() => _actionError = '目标连接已变化，未操作容器');
+      return;
+    }
     try {
       await native.runCommand(
-        connectionId: widget.connectionId,
+        connectionId: connectionId,
         command: "sh -c 'docker $action -- $name'",
       );
       if (mounted) {
