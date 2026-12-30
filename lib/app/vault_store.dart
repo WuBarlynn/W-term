@@ -198,6 +198,7 @@ class NativeVaultSession
       kind: 'conversations',
       json: encodeAiConversations(normalized),
     );
+    aiHistoryRevision.value++;
   }
 
   Future<T> _withSyncedSettings<T>(Future<T> Function() action) =>

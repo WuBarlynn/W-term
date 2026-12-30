@@ -49,5 +49,29 @@ void main() {
     final output = '${'x' * 7990}$secret-tail';
     final redacted = redactAiSensitive(output);
     expect(redacted, isNot(contains('FIXTURE_ONLY_42')));
+    final prepared = prepareAiOutboundText(output, maxChars: 8000);
+    expect(prepared, isNot(contains('FIXTURE_ONLY_42')));
+    expect(prepared.length, lessThanOrEqualTo(8000));
   });
+
+  test(
+    'T08 history budget drops oldest turns and keeps the latest question',
+    () {
+      final messages = buildAiChatMessages(
+        systemPrompt: 'sys',
+        question: 'latest',
+        context: '',
+        history: [
+          AiHistoryEntry('user', 'old-${'a' * 40}'),
+          AiHistoryEntry('assistant', 'mid-${'b' * 40}'),
+          AiHistoryEntry('user', 'keep-me'),
+        ],
+        historyBudget: 20,
+      );
+      final contents = messages.map((item) => '${item['content']}').join('\n');
+      expect(contents, contains('keep-me'));
+      expect(contents, contains('latest'));
+      expect(contents, isNot(contains('old-')));
+    },
+  );
 }

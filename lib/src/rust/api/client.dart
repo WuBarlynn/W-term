@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `begin_transfer`, `clear_transfer_progress`, `download_file_inner`, `mutable_remote_path`, `numbered_upload_path`, `pump_terminal_output`, `replace_upload`, `report_transfer_progress`, `transfer_cancel_set`, `transfer_cancelled`, `transfer_progress_map`, `upload_file_with_policy_inner`, `upload_metadata`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `TerminalPumpEnd`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Stops an in-flight upload/download at the next chunk boundary. Returns
 /// false when the operation is not currently registered.
@@ -77,6 +77,16 @@ Future<String> runCommand({
   required String connectionId,
   required String command,
 }) => RustLib.instance.api.crateApiClientRunCommand(
+  connectionId: connectionId,
+  command: command,
+);
+
+/// Structured command result that keeps stdout, stderr and a nullable exit
+/// code. Missing exit status is not treated as success.
+Future<CommandResult> runCommandResult({
+  required String connectionId,
+  required String command,
+}) => RustLib.instance.api.crateApiClientRunCommandResult(
   connectionId: connectionId,
   command: command,
 );
@@ -329,6 +339,51 @@ class AuthPrompt {
           runtimeType == other.runtimeType &&
           label == other.label &&
           echo == other.echo;
+}
+
+class CommandResult {
+  final String stdout;
+  final String stderr;
+  final int? exitCode;
+  final bool timedOut;
+  final bool truncated;
+  final int durationMs;
+
+  const CommandResult({
+    required this.stdout,
+    required this.stderr,
+    this.exitCode,
+    required this.timedOut,
+    required this.truncated,
+    required this.durationMs,
+  });
+
+  Future<String> combinedOutput() => RustLib.instance.api
+      .crateApiClientCommandResultCombinedOutput(that: this);
+
+  Future<bool> succeeded() =>
+      RustLib.instance.api.crateApiClientCommandResultSucceeded(that: this);
+
+  @override
+  int get hashCode =>
+      stdout.hashCode ^
+      stderr.hashCode ^
+      exitCode.hashCode ^
+      timedOut.hashCode ^
+      truncated.hashCode ^
+      durationMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommandResult &&
+          runtimeType == other.runtimeType &&
+          stdout == other.stdout &&
+          stderr == other.stderr &&
+          exitCode == other.exitCode &&
+          timedOut == other.timedOut &&
+          truncated == other.truncated &&
+          durationMs == other.durationMs;
 }
 
 class DirectoryListing {

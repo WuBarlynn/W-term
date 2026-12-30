@@ -202,6 +202,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     pinnedCommands.addListener(sessionChanged);
     controller.addListener(_selectionForCopy);
     controller.addListener(_selectionForMenu);
+    controller.addListener(_syncSelectedText);
     pluginSettings.addListener(_pluginSettingsChanged);
     keywordHighlights.addListener(_highlightSettingsChanged);
     focus.addListener(_imeFocusChanged);
@@ -618,6 +619,17 @@ class _TerminalPaneState extends State<TerminalPane> {
     // the input focus: the keyboard would type into an invisible shell.
     if (!mounted || !widget.active || widget.panelCovered) return;
     focus.requestFocus();
+  }
+
+  void _syncSelectedText() {
+    try {
+      final selection = controller.selection;
+      widget.session.selectedText = selection == null
+          ? ''
+          : widget.session.terminal.buffer.getText(selection);
+    } catch (_) {
+      widget.session.selectedText = '';
+    }
   }
 
   void _selectionForCopy() {
@@ -2915,6 +2927,7 @@ class _TerminalPaneState extends State<TerminalPane> {
     compose.dispose();
     controller.removeListener(_selectionForCopy);
     controller.removeListener(_selectionForMenu);
+    controller.removeListener(_syncSelectedText);
     pluginSettings.removeListener(_pluginSettingsChanged);
     keywordHighlights.removeListener(_highlightSettingsChanged);
     focus.removeListener(_imeFocusChanged);

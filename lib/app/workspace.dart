@@ -3342,6 +3342,7 @@ class _WorkspaceState extends State<Workspace>
 
   void _terminalEnded(String id) {
     if (_broadcastSessions.remove(id)) _pruneBroadcastState();
+    backgroundTerminal.clear(id);
     if (mounted) setState(() {});
   }
 

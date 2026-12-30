@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app/ai_approval.dart';
 import '../app/ai_assistant.dart';
 import '../app/ai_history.dart';
+import '../app/ai_history_repository.dart';
 import '../app/file_export.dart';
 import '../app/font_catalog.dart';
 import '../app/background_terminal.dart';
@@ -45,6 +46,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
     text: '${widget.settings.timeoutSeconds}',
   );
   late AiPermission permission = widget.settings.permission;
+  late bool toolsEnabled = widget.settings.toolsEnabled;
+  late bool streamEnabled = widget.settings.streamEnabled;
+  late bool includeReasoning = widget.settings.includeReasoning;
   late String providerId = _providerFor(widget.settings.baseUrl);
   List<AiProfile> profiles = [];
   late String activeId = 'default';
@@ -116,6 +120,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
     contextLines.text = '${value.contextLines}';
     timeout.text = '${value.timeoutSeconds}';
     permission = value.permission;
+    toolsEnabled = value.toolsEnabled;
+    streamEnabled = value.streamEnabled;
+    includeReasoning = value.includeReasoning;
     providerId = _providerFor(value.baseUrl);
   }
 
@@ -131,6 +138,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
     contextLines: int.tryParse(contextLines.text) ?? 0,
     timeoutSeconds: int.tryParse(timeout.text) ?? 60,
     permission: permission,
+    toolsEnabled: toolsEnabled,
+    streamEnabled: streamEnabled,
+    includeReasoning: includeReasoning,
   );
 
   Future<void> _addProfile() async {
@@ -245,6 +255,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
       contextLines: contextCount,
       timeoutSeconds: timeoutSeconds,
       permission: permission,
+      toolsEnabled: toolsEnabled,
+      streamEnabled: streamEnabled,
+      includeReasoning: includeReasoning,
     );
     try {
       final updated = [
@@ -451,6 +464,42 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                       setState(() => permission = value ?? AiPermission.ask);
                     },
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('允许诊断工具'),
+              subtitle: const Text('关闭后仅对话，不会向该环境发送工具调用'),
+              value: toolsEnabled,
+              onChanged: !_canEdit
+                  ? null
+                  : (value) {
+                      _markEdited();
+                      setState(() => toolsEnabled = value);
+                    },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('使用流式回复'),
+              subtitle: const Text('该环境不支持流式时可关闭'),
+              value: streamEnabled,
+              onChanged: !_canEdit
+                  ? null
+                  : (value) {
+                      _markEdited();
+                      setState(() => streamEnabled = value);
+                    },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('附带思考扩展字段'),
+              subtitle: const Text('该环境不支持 reasoning_content 时可关闭'),
+              value: includeReasoning,
+              onChanged: !_canEdit
+                  ? null
+                  : (value) {
+                      _markEdited();
+                      setState(() => includeReasoning = value);
+                    },
+            ),
             if (permission == AiPermission.readOnly)
               const Padding(
                 padding: EdgeInsets.only(top: 6),
@@ -501,10 +550,7 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
       ),
       if (loadFailed)
         TextButton(onPressed: _loadProfiles, child: const Text('重试')),
-      FilledButton(
-        onPressed: _canEdit ? save : null,
-        child: const Text('保存'),
-      ),
+      FilledButton(onPressed: _canEdit ? save : null, child: const Text('保存')),
     ],
   );
 }
@@ -541,11 +587,10 @@ class AiAssistantDialog extends StatelessWidget {
   );
 }
 
-typedef AiServiceFactory =
-    AiService Function({
-      required AiSettings settings,
-      required List<AiHistoryEntry> history,
-    });
+typedef AiServiceFactory = AiService Function({
+  required AiSettings settings,
+  required List<AiHistoryEntry> history,
+});
 
 class AiAssistantPanel extends StatefulWidget {
   final TerminalSession session;
@@ -581,12 +626,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   bool loading = true, busy = false;
   AiContextMode contextMode = AiContextMode.all;
   AiContextSnapshot? _pendingContext;
+  String? _pendingQuestion;
   bool backgroundBusy = false;
   bool _historyReloadPending = false;
   int _settingsGeneration = 0;
   int _appliedSettingsGeneration = 0;
   int _sessionGeneration = 0;
-  Future<void> _saveChain = Future<void>.value();
   String? error;
   String phase = '';
   AiRequestController? _request;
@@ -594,6 +639,14 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   final drafts = <String, String>{};
   bool _approvalOpen = false;
   final _rejectedCommands = <String>{};
+  AiHistoryRepository? _historyRepo;
+  bool historyReadFailed = false;
+  bool historyUnsaved = false;
+  bool _savingHistory = false;
+  bool _stickToBottom = true;
+  bool _deltaScheduled = false;
+  final _executedCommands = <String>{};
+  final _toolOps = <_AiToolOp>[];
 
   BackgroundTerminal get _background =>
       widget.backgroundTerminal ?? backgroundTerminal;
@@ -602,6 +655,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   void initState() {
     super.initState();
     inputFocus = FocusNode(onKeyEvent: _onInputKey);
+    if (widget.historyStore != null) {
+      _historyRepo = AiHistoryRepository(widget.historyStore!);
+    }
+    scroll.addListener(_onScroll);
     aiHistoryRevision.addListener(_historyRevisionChanged);
     aiConfigRevision.addListener(_configRevisionChanged);
     _load();
@@ -625,9 +682,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       final saved = await widget.store.load();
       var history = const <AiConversation>[];
       try {
-        history = await widget.historyStore?.readConversations() ?? const [];
+        history =
+            await (_historyRepo?.load() ??
+                widget.historyStore?.readConversations() ??
+                Future.value(const <AiConversation>[]));
+        historyReadFailed = false;
       } catch (_) {
-        // A history read failure must not block the assistant.
+        historyReadFailed = true;
       }
       if (!mounted) return;
       final (all, adopted) = _adoptLegacy(history);
@@ -645,10 +706,16 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           messages.addAll(visible.first.messages.map(_messageFromConversation));
         }
       });
-      if (adopted) _scheduleSave();
+      if (adopted && !historyReadFailed) _scheduleSave();
     } catch (_) {
       if (mounted) setState(() => loading = false);
     }
+  }
+
+  void _onScroll() {
+    if (!scroll.hasClients) return;
+    _stickToBottom =
+        scroll.position.pixels >= scroll.position.maxScrollExtent - 48;
   }
 
   String get _hostKey => aiHostKeyFor(
@@ -688,9 +755,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final next = <AiConversation>[];
     for (final conversation in source) {
       if (conversation.host.isEmpty) {
-        next.add(
-          conversation.copyWith(host: _hostKey, hostName: _hostLabel),
-        );
+        next.add(conversation.copyWith(host: _hostKey, hostName: _hostLabel));
         adopted = true;
       } else {
         next.add(conversation);
@@ -713,6 +778,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final hostChanged = oldKey != _hostKey;
     final endedChanged = oldWidget.session.ended != widget.session.ended;
     if (!connectionChanged && !hostChanged && !endedChanged) return;
+    _pendingContext = null;
+    _pendingQuestion = null;
     drafts[oldWidget.session.connectionId] = input.text;
     _sessionGeneration++;
     _stop(reason: '目标连接已切换，本轮已停止');
@@ -730,6 +797,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   void _historyRevisionChanged() {
+    if (_savingHistory) return;
     if (busy) {
       _historyReloadPending = true;
       return;
@@ -752,7 +820,15 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           saved.permission.index < settings.permission.index ||
           saved.baseUrl != settings.baseUrl ||
           saved.model != settings.model;
-      setState(() => settings = saved);
+      final previewInvalid =
+          saved.baseUrl != settings.baseUrl || saved.model != settings.model;
+      setState(() {
+        settings = saved;
+        if (previewInvalid) {
+          _pendingContext = null;
+          _pendingQuestion = null;
+        }
+      });
       if (tightened && _turn != null) {
         _stop(reason: '权限或环境已收紧，本轮已停止');
       }
@@ -777,8 +853,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final store = widget.historyStore;
     if (store == null) return;
     try {
-      final history = await store.readConversations();
+      final history = await (_historyRepo?.load() ?? store.readConversations());
       if (!mounted || busy) return;
+      historyReadFailed = false;
       final (all, adopted) = _adoptLegacy(history);
       final visible = _visibleHistory(all);
       setState(() {
@@ -805,7 +882,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       });
       if (adopted) _scheduleSave();
     } catch (_) {
-      // Keep the in-memory conversation if synced history cannot be read.
+      historyReadFailed = true;
+      if (mounted) {
+        setState(() => error = '无法读取对话历史，已暂停覆盖保存');
+      }
     }
   }
 
@@ -814,6 +894,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     aiHistoryRevision.removeListener(_historyRevisionChanged);
     aiConfigRevision.removeListener(_configRevisionChanged);
     _request?.cancel();
+    scroll.removeListener(_onScroll);
     input.dispose();
     inputFocus.dispose();
     scroll.dispose();
@@ -897,27 +978,39 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   void _scheduleSave() {
-    final store = widget.historyStore;
-    if (store == null) return;
-    final snapshot = List<AiConversation>.unmodifiable(conversations);
-    _saveChain = _saveChain.then((_) async {
-      try {
-        await store.writeConversations(snapshot);
-      } catch (_) {
-        // Keep the in-memory history usable if persistence fails.
-      }
-    });
+    unawaited(_writeNow());
   }
 
   Future<void> _writeNow() async {
+    if (historyReadFailed) {
+      if (mounted) {
+        setState(() {
+          historyUnsaved = true;
+          error = '历史读取失败，未覆盖保存';
+        });
+      }
+      return;
+    }
+    final repo = _historyRepo;
     final store = widget.historyStore;
-    if (store == null) return;
+    if (repo == null && store == null) return;
+    _savingHistory = true;
     try {
-      await store.writeConversations(
-        List<AiConversation>.unmodifiable(conversations),
-      );
-    } catch (_) {
-      // Keep the in-memory history usable if persistence fails.
+      if (repo != null) {
+        await repo.replaceAll(List<AiConversation>.unmodifiable(conversations));
+      } else {
+        await store!.writeConversations(
+          List<AiConversation>.unmodifiable(conversations),
+        );
+      }
+      historyUnsaved = false;
+    } catch (e) {
+      historyUnsaved = true;
+      if (mounted) {
+        setState(() => error = '对话未保存：${userFacingError(e)}');
+      }
+    } finally {
+      _savingHistory = false;
     }
   }
 
@@ -930,6 +1023,21 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       error = null;
       input.clear();
     });
+  }
+
+  Future<List<AiConversation>> _renameConversation(
+    String id,
+    String title,
+  ) async {
+    final index = conversations.indexWhere((item) => item.id == id);
+    if (index < 0) return List.unmodifiable(_visibleHistory());
+    conversations[index] = conversations[index].copyWith(
+      title: title.trim().isEmpty ? conversations[index].title : title.trim(),
+      updatedAt: DateTime.now(),
+    );
+    await _writeNow();
+    if (mounted) setState(() {});
+    return List.unmodifiable(_visibleHistory());
   }
 
   void _selectConversation(String id) {
@@ -994,12 +1102,16 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         onDelete: _deleteConversation,
         onImport: _importHistory,
         onExport: _exportHistory,
+        onExportAll: () => _exportHistory(allHosts: true),
+        onRename: _renameConversation,
       ),
     );
   }
 
-  Future<void> _exportHistory() async {
-    final visible = _visibleHistory();
+  Future<void> _exportHistory({bool allHosts = false}) async {
+    final visible = allHosts
+        ? List<AiConversation>.of(conversations)
+        : _visibleHistory();
     if (visible.isEmpty) {
       _showMessage('暂无历史对话');
       return;
@@ -1007,10 +1119,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('导出当前主机对话'),
+        title: Text(allHosts ? '导出全部主机对话备份' : '导出当前主机对话'),
         content: Text(
-          '将导出明文 JSON，仅包含当前主机 $_hostLabel 的 ${visible.length} 个对话。'
-          '其他主机的对话不会写入该文件。',
+          allHosts
+              ? '将导出明文 JSON，包含全部主机的 ${visible.length} 个对话，可能含主机名和扩展字段。'
+              : '将导出明文 JSON，仅包含当前主机 $_hostLabel 的 ${visible.length} 个对话。'
+                    '其他主机的对话不会写入该文件。',
         ),
         actions: [
           TextButton(
@@ -1226,42 +1340,94 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   AiContextSnapshot _captureContext() => buildAiContextSnapshot(
-    lines: contextMode == AiContextMode.none ? const [] : _terminalLines(),
+    lines: switch (contextMode) {
+      AiContextMode.none => const [],
+      AiContextMode.selection =>
+        widget.session.selectedText.trim().isEmpty
+            ? const []
+            : [widget.session.selectedText],
+      AiContextMode.recent || AiContextMode.all => _terminalLines(),
+    },
     mode: contextMode,
     contextLines: settings.contextLines,
     connectionId: widget.session.connectionId,
   );
 
+  String _contextModeLabel(AiContextMode mode) => switch (mode) {
+    AiContextMode.none => '不附带',
+    AiContextMode.selection => '选区',
+    AiContextMode.recent => '最近行数',
+    AiContextMode.all => '全部',
+  };
+
   Future<void> _previewContext() async {
     final snapshot = _captureContext();
     _pendingContext = snapshot;
-    final safe = redactAiSensitive(snapshot.text);
-    await showDialog<void>(
+    _pendingQuestion = input.text.trim();
+    final safe = snapshot.text;
+    final action = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('发送上下文预览'),
         content: SizedBox(
           width: 640,
           height: 420,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              safe.isEmpty ? '（当前没有可发送的终端输出）' : safe,
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontFamilyFallback: monoFontFallback,
-                fontSize: 12,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '目标 $_hostLabel · 环境 ${settings.model} · 来源 ${_contextModeLabel(snapshot.mode)} · ${snapshot.lineCount} 行'
+                '${snapshot.truncated ? ' · 已截断' : ''}',
+                style: const TextStyle(fontSize: 12),
               ),
-            ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    safe.isEmpty ? '（当前没有可发送的终端输出）' : safe,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontFamilyFallback: monoFontFallback,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
           TextButton(
+            onPressed: () => Navigator.pop(context, 'refresh'),
+            child: const Text('刷新'),
+          ),
+          TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('关闭'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'send'),
+            child: const Text('按此发送'),
           ),
         ],
       ),
     );
+    if (!mounted) return;
+    if (action == 'refresh') {
+      await _previewContext();
+      return;
+    }
+    if (action == 'send') await _send();
+  }
+
+  Future<void> _toggleTools() async {
+    final next = settings.copyWith(toolsEnabled: !settings.toolsEnabled);
+    try {
+      await widget.store.save(next);
+      if (mounted) setState(() => settings = next);
+    } catch (e) {
+      if (mounted) setState(() => error = userFacingError(e));
+    }
   }
 
   Future<void> _settings() async {
@@ -1270,7 +1436,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       builder: (_) => AiSettingsDialog(settings: settings, store: widget.store),
     );
     if (next != null && mounted) {
-      setState(() => settings = next);
+      setState(() {
+        if (next.baseUrl != settings.baseUrl || next.model != settings.model) {
+          _pendingContext = null;
+          _pendingQuestion = null;
+        }
+        settings = next;
+      });
       unawaited(_reloadSettings());
     }
   }
@@ -1321,6 +1493,16 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     _request = request;
     _turn = turn;
     _rejectedCommands.clear();
+    _executedCommands.clear();
+    _toolOps.clear();
+    final pending = _pendingContext;
+    final pendingMatches =
+        pending != null &&
+        pending.connectionId == widget.session.connectionId &&
+        (_pendingQuestion == null || _pendingQuestion == question);
+    final snapshot = pendingMatches ? pending : _captureContext();
+    _pendingContext = null;
+    _pendingQuestion = null;
     setState(() {
       busy = true;
       phase = '正在连接';
@@ -1331,51 +1513,71 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       input.clear();
     });
     _persistCurrentConversation();
-    _pendingContext = null;
     _scrollDown();
     try {
       final service =
           widget.serviceFactory?.call(settings: settings, history: history) ??
           AiService(settings: settings, history: history);
       final reply = await service.askStream(
-            question: question,
-            context: (_pendingContext ?? _captureContext()).text,
-            request: request,
-            onDelta: (delta) {
-              if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
-              setState(() {
-                phase = '正在回复';
-                bubble.text += delta;
-              });
-              _scrollDown();
-            },
-            runTool: (command) async {
-              if (!_ownsTurn(turn) || request.isCancelled) return null;
-              if (!await _allowed(
-                command,
-                source: '模型工具',
-                channel: '后台终端',
-                turn: turn,
-              )) {
-                return null;
-              }
-              if (!_ownsTurn(turn) || request.isCancelled) return null;
-              if (turn.session.ended) return null;
-              turn.toolSubmitted = true;
-              if (mounted && _ownsTurn(turn)) {
-                setState(() => phase = '后台执行中');
-              }
-              return _background.run(
-                turn.connectionId,
-                command,
-                source: 'AI',
-              );
-            },
-          );
+        question: question,
+        context: snapshot.text,
+        request: request,
+        onDelta: (delta) {
+          if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
+          bubble.text += delta;
+          phase = '正在回复';
+          if (_deltaScheduled) return;
+          _deltaScheduled = true;
+          WidgetsBinding.instance.scheduleFrameCallback((_) {
+            _deltaScheduled = false;
+            if (!mounted || !_ownsTurn(turn) || request.isCancelled) return;
+            setState(() {});
+            _scrollDown();
+          });
+        },
+        onToolResult: (command, output) {
+          _executedCommands.add(command);
+          _markToolOp(command, '结束');
+        },
+        runTool: !settings.toolsEnabled
+            ? null
+            : (command) async {
+                _markToolOp(command, '待审批');
+                if (!_ownsTurn(turn) || request.isCancelled) return null;
+                if (!await _allowed(
+                  command,
+                  source: '模型工具',
+                  channel: '后台终端',
+                  turn: turn,
+                )) {
+                  _markToolOp(command, '已拒绝');
+                  return null;
+                }
+                if (!_ownsTurn(turn) || request.isCancelled) return null;
+                if (turn.session.ended) return null;
+                turn.toolSubmitted = true;
+                _markToolOp(command, '运行中');
+                if (mounted && _ownsTurn(turn)) {
+                  setState(() => phase = '后台执行中');
+                }
+                try {
+                  return await _background.run(
+                    turn.connectionId,
+                    command,
+                    source: 'AI',
+                  );
+                } catch (_) {
+                  _markToolOp(command, '失败');
+                  rethrow;
+                }
+              },
+      );
       if (!mounted || !_ownsTurn(turn)) return;
       setState(() {
         bubble.text = reply.text;
-        bubble.command = reply.command;
+        bubble.command = _executedCommands.contains(reply.command)
+            ? null
+            : reply.command;
         bubble.reasoningContent = reply.reasoningContent;
         phase = '';
       });
@@ -1415,9 +1617,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   void _markStopped(_AiTurn turn) {
     final bubble = turn.bubble;
     if (bubble == null) return;
-    final note = turn.toolSubmitted
-        ? '（已停止等待，后台命令可能仍在运行）'
-        : '（已停止等待 AI 响应）';
+    final note = turn.toolSubmitted ? '（已停止等待，后台命令可能仍在运行）' : '（已停止等待 AI 响应）';
     setState(() {
       bubble.text = bubble.text.trim().isEmpty
           ? note
@@ -1456,7 +1656,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   void _scrollDown() {
+    if (!_stickToBottom) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_stickToBottom || !scroll.hasClients) return;
       if (scroll.hasClients) {
         scroll.animateTo(
           scroll.position.maxScrollExtent,
@@ -1497,9 +1699,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: Text(
-          isHighRiskCommand(command) ? '高危操作需要审批' : '执行 AI 生成的命令？',
-        ),
+        title: Text(isHighRiskCommand(command) ? '高危操作需要审批' : '执行 AI 生成的命令？'),
         content: SizedBox(
           width: 480,
           child: Column(
@@ -1563,14 +1763,57 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     if (turn != null && (!_ownsTurn(turn) || turn.request.isCancelled)) {
       return false;
     }
-    if (target.ended || target.connectionId != (turn?.connectionId ?? widget.session.connectionId)) {
+    if (target.ended ||
+        target.connectionId !=
+            (turn?.connectionId ?? widget.session.connectionId)) {
       return false;
     }
     return true;
   }
 
-  Future<void> _sendToTerminal(_AiMessage message) async {
-    final command = message.command;
+  void _markToolOp(String command, String status) {
+    final index = _toolOps.lastIndexWhere((item) => item.command == command);
+    if (index < 0) {
+      _toolOps.add(_AiToolOp(command, status));
+    } else {
+      _toolOps[index] = _AiToolOp(command, status);
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _followUpFromSelection() {
+    final selected = widget.session.selectedText.trim();
+    if (selected.isEmpty) {
+      _showMessage('当前没有选中文本');
+      return;
+    }
+    input.text = '请根据当前选区继续分析（目标 $_hostLabel）：\n${redactAiSensitive(selected)}';
+    input.selection = TextSelection.collapsed(offset: input.text.length);
+  }
+
+  void _followUpFromBackground() {
+    final entries = _background.entriesFor(widget.session.connectionId);
+    if (entries.isEmpty) {
+      _showMessage('当前连接还没有后台结果');
+      return;
+    }
+    final last = entries.last;
+    final when = last.finishedAt ?? last.startedAt;
+    input.text =
+        '请根据 $when 在 $_hostLabel 的后台结果继续分析：\n'
+        '命令：${last.command}\n'
+        '${redactAiSensitive(last.output)}';
+    input.selection = TextSelection.collapsed(offset: input.text.length);
+  }
+
+  List<String> _commandsFor(_AiMessage message) {
+    if (message.command == null) return const [];
+    final extracted = extractAiCommands(message.text);
+    return extracted.isEmpty ? [message.command!] : extracted;
+  }
+
+  Future<void> _sendToTerminal(_AiMessage message, [String? selected]) async {
+    final command = selected ?? message.command;
     final target = widget.session;
     final generation = _sessionGeneration;
     if (command == null ||
@@ -1591,8 +1834,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     }
   }
 
-  Future<void> _runSeparately(_AiMessage message) async {
-    final command = message.command;
+  Future<void> _runSeparately(_AiMessage message, [String? selected]) async {
+    final command = selected ?? message.command;
     final target = widget.session;
     final generation = _sessionGeneration;
     if (command == null ||
@@ -1700,22 +1943,26 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                   key: const ValueKey('ai-toggle-full-context'),
                   tooltip: switch (contextMode) {
                     AiContextMode.all => '读取全部终端内容（点击改为最近行数）',
-                    AiContextMode.recent => '只读取最近行数（点击改为不附带）',
+                    AiContextMode.recent => '只读取最近行数（点击改为选区）',
+                    AiContextMode.selection => '只附带当前选区（点击改为不附带）',
                     AiContextMode.none => '不附带终端内容（点击改为全部）',
                   },
                   visualDensity: VisualDensity.compact,
                   onPressed: () => setState(() {
                     contextMode = switch (contextMode) {
                       AiContextMode.all => AiContextMode.recent,
-                      AiContextMode.recent => AiContextMode.none,
+                      AiContextMode.recent => AiContextMode.selection,
+                      AiContextMode.selection => AiContextMode.none,
                       AiContextMode.none => AiContextMode.all,
                     };
                     _pendingContext = null;
+                    _pendingQuestion = null;
                   }),
                   icon: Icon(
                     switch (contextMode) {
                       AiContextMode.all => Icons.select_all_rounded,
                       AiContextMode.recent => Icons.notes_rounded,
+                      AiContextMode.selection => Icons.text_fields_rounded,
                       AiContextMode.none => Icons.hide_source_rounded,
                     },
                     size: 17,
@@ -1738,6 +1985,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       unawaited(_previewContext());
                     } else if (value == 'background') {
                       widget.onOpenBackground?.call();
+                    } else if (value == 'tools') {
+                      unawaited(_toggleTools());
+                    } else if (value == 'follow-selection') {
+                      _followUpFromSelection();
+                    } else if (value == 'follow-background') {
+                      _followUpFromBackground();
                     } else if (value == 'delete') {
                       unawaited(_clearCurrentConversation());
                     }
@@ -1752,6 +2005,18 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                           Text('预览发送上下文'),
                         ],
                       ),
+                    ),
+                    PopupMenuItem(
+                      value: 'tools',
+                      child: Text(settings.toolsEnabled ? '改为仅对话' : '允许诊断工具'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'follow-selection',
+                      child: Text('用当前选区追问'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'follow-background',
+                      child: Text('用最近后台结果追问'),
                     ),
                     if (widget.onOpenBackground != null)
                       const PopupMenuItem(
@@ -1796,94 +2061,125 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       ),
                     ),
                   )
-                : ListView(
+                : ListView.builder(
                     controller: scroll,
                     padding: const EdgeInsets.all(12),
-                    children: [
-                      for (final message in messages) ...[
-                        Align(
-                          alignment: message.role == 'user'
-                              ? Alignment.centerRight
-                              : Alignment.centerLeft,
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(11),
-                            constraints: const BoxConstraints(maxWidth: 620),
-                            decoration: BoxDecoration(
-                              color: message.role == 'user'
-                                  ? colors.primaryContainer
-                                  : colors.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: _messageBody(context, message),
-                          ),
-                        ),
-                        if (message.command != null)
-                          Card(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            child: Padding(
+                    itemCount: messages.length,
+                    itemBuilder: (context, index) {
+                      final message = messages[index];
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Align(
+                            alignment: message.role == 'user'
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 10),
                               padding: const EdgeInsets.all(11),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  SelectableText(
-                                    message.command!,
-                                    style: const TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontFamilyFallback: monoFontFallback,
-                                      fontSize: 12,
+                              constraints: const BoxConstraints(maxWidth: 620),
+                              decoration: BoxDecoration(
+                                color: message.role == 'user'
+                                    ? colors.primaryContainer
+                                    : colors.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: _messageBody(context, message),
+                            ),
+                          ),
+                          for (final command in _commandsFor(message))
+                            Card(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              child: Padding(
+                                padding: const EdgeInsets.all(11),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    SelectableText(
+                                      command,
+                                      style: const TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontFamilyFallback: monoFontFallback,
+                                        fontSize: 12,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 6,
-                                    children: [
-                                      FilledButton.icon(
-                                        onPressed: busy
-                                            ? null
-                                            : () => _sendToTerminal(message),
-                                        icon: const Icon(
-                                          Icons.terminal,
-                                          size: 15,
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      children: [
+                                        FilledButton.icon(
+                                          onPressed: busy
+                                              ? null
+                                              : () => _sendToTerminal(
+                                                  message,
+                                                  command,
+                                                ),
+                                          icon: const Icon(
+                                            Icons.terminal,
+                                            size: 15,
+                                          ),
+                                          label: const Text('在当前终端执行'),
                                         ),
-                                        label: const Text('在当前终端执行'),
-                                      ),
-                                      OutlinedButton.icon(
-                                        onPressed: busy
-                                            ? null
-                                            : () => _runSeparately(message),
-                                        icon: const Icon(
-                                          Icons.play_arrow,
-                                          size: 15,
+                                        OutlinedButton.icon(
+                                          onPressed: busy
+                                              ? null
+                                              : () => _runSeparately(
+                                                  message,
+                                                  command,
+                                                ),
+                                          icon: const Icon(
+                                            Icons.play_arrow,
+                                            size: 15,
+                                          ),
+                                          label: const Text('后台终端执行'),
                                         ),
-                                        label: const Text('后台终端执行'),
-                                      ),
-                                      TextButton.icon(
-                                        onPressed: () => Clipboard.setData(
-                                          ClipboardData(text: message.command!),
+                                        TextButton.icon(
+                                          onPressed: () => Clipboard.setData(
+                                            ClipboardData(text: command),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.copy,
+                                            size: 15,
+                                          ),
+                                          label: const Text('复制'),
                                         ),
-                                        icon: const Icon(Icons.copy, size: 15),
-                                        label: const Text('复制'),
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                                        TextButton(
+                                          onPressed: busy
+                                              ? null
+                                              : () {
+                                                  if (command.contains('\n')) {
+                                                    _showMessage(
+                                                      '仅填入只支持单行可见文本',
+                                                    );
+                                                    return;
+                                                  }
+                                                  widget.session
+                                                      .pasteToCurrentSession(
+                                                        command,
+                                                      );
+                                                },
+                                          child: const Text('仅填入'),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
-                      ],
-                      if (error != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Text(
-                            error!,
-                            style: TextStyle(color: colors.error),
-                          ),
-                        ),
-                    ],
+                        ],
+                      );
+                    },
                   ),
           ),
+          if (!_stickToBottom && messages.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                _stickToBottom = true;
+                _scrollDown();
+              },
+              child: const Text('回到最新'),
+            ),
           if (error != null && messages.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
@@ -1893,6 +2189,27 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                   error!,
                   style: TextStyle(fontSize: 11, color: colors.error),
                 ),
+              ),
+            ),
+          if (_toolOps.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final op in _toolOps)
+                    Text(
+                      '${op.command} · ${op.status}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                  if (widget.onOpenBackground != null)
+                    TextButton(
+                      onPressed: widget.onOpenBackground,
+                      child: const Text('查看后台'),
+                    ),
+                ],
               ),
             ),
           const Divider(height: 1),
@@ -1963,6 +2280,11 @@ class _AiTurn {
   });
 }
 
+class _AiToolOp {
+  final String command, status;
+  const _AiToolOp(this.command, this.status);
+}
+
 class _AiMessage {
   final String role;
   String text;
@@ -1983,6 +2305,8 @@ class _AiHistoryDialog extends StatefulWidget {
   final Future<List<AiConversation>> Function(String id) onDelete;
   final Future<List<AiConversation>?> Function() onImport;
   final Future<void> Function() onExport;
+  final Future<void> Function() onExportAll;
+  final Future<List<AiConversation>> Function(String id, String title) onRename;
   const _AiHistoryDialog({
     required this.conversations,
     required this.hostLabel,
@@ -1992,6 +2316,8 @@ class _AiHistoryDialog extends StatefulWidget {
     required this.onDelete,
     required this.onImport,
     required this.onExport,
+    required this.onExportAll,
+    required this.onRename,
   });
 
   @override
@@ -2001,6 +2327,20 @@ class _AiHistoryDialog extends StatefulWidget {
 class _AiHistoryDialogState extends State<_AiHistoryDialog> {
   late List<AiConversation> items = List.of(widget.conversations);
   bool working = false;
+  String query = '';
+
+  List<AiConversation> get visibleItems {
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty) return items;
+    return [
+      for (final item in items)
+        if (item.title.toLowerCase().contains(needle) ||
+            item.messages.any(
+              (message) => message.content.toLowerCase().contains(needle),
+            ))
+          item,
+    ];
+  }
 
   String _timeText(DateTime value) {
     String two(int n) => n.toString().padLeft(2, '0');
@@ -2011,6 +2351,35 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
       return '${two(value.hour)}:${two(value.minute)}';
     }
     return '${two(value.month)}-${two(value.day)} ${two(value.hour)}:${two(value.minute)}';
+  }
+
+  Future<void> _rename(AiConversation conversation) async {
+    final controller = TextEditingController(text: conversation.title);
+    final next = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('重命名对话'),
+        content: TextField(controller: controller, autofocus: true),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (next == null) return;
+    setState(() => working = true);
+    try {
+      items = List.of(await widget.onRename(conversation.id, next));
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
   }
 
   Future<void> _delete(AiConversation conversation) async {
@@ -2078,59 +2447,89 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
       content: SizedBox(
         width: (MediaQuery.sizeOf(context).width - 48).clamp(260, 520),
         height: 400,
-        child: items.isEmpty
-            ? Center(
-                child: Text(
-                  '暂无历史对话',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              )
-            : ListView.separated(
-                itemCount: items.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  final item = items[index];
-                  final active = item.id == widget.activeId;
-                  return ListTile(
-                    key: ValueKey('ai-history-${item.id}'),
-                    dense: true,
-                    selected: active,
-                    leading: Icon(
-                      active
-                          ? Icons.chat_bubble_rounded
-                          : Icons.chat_bubble_outline,
-                      size: 18,
-                    ),
-                    title: Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                    subtitle: Text(
-                      '${item.messages.length} 条消息 · ${_timeText(item.updatedAt)}',
-                      style: const TextStyle(fontSize: 10.5),
-                    ),
-                    onTap: widget.busy || working
-                        ? null
-                        : () {
-                            widget.onSelect(item.id);
-                            Navigator.pop(context);
-                          },
-                    trailing: IconButton(
-                      tooltip: '删除对话',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: widget.busy || working
-                          ? null
-                          : () => _delete(item),
-                      icon: const Icon(Icons.delete_outline, size: 17),
-                    ),
-                  );
-                },
+        child: Column(
+          children: [
+            TextField(
+              decoration: const InputDecoration(
+                hintText: '搜索当前主机对话',
+                isDense: true,
               ),
+              onChanged: (value) => setState(() => query = value),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: visibleItems.isEmpty
+                  ? Center(
+                      child: Text(
+                        query.trim().isEmpty ? '暂无历史对话' : '没有匹配的对话',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: visibleItems.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final item = visibleItems[index];
+                        final active = item.id == widget.activeId;
+                        return ListTile(
+                          key: ValueKey('ai-history-${item.id}'),
+                          dense: true,
+                          selected: active,
+                          leading: Icon(
+                            active
+                                ? Icons.chat_bubble_rounded
+                                : Icons.chat_bubble_outline,
+                            size: 18,
+                          ),
+                          title: Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                          subtitle: Text(
+                            '${item.messages.length} 条消息 · ${_timeText(item.updatedAt)}',
+                            style: const TextStyle(fontSize: 10.5),
+                          ),
+                          onTap: widget.busy || working
+                              ? null
+                              : () {
+                                  widget.onSelect(item.id);
+                                  Navigator.pop(context);
+                                },
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: '重命名',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: widget.busy || working
+                                    ? null
+                                    : () => _rename(item),
+                                icon: const Icon(Icons.edit_outlined, size: 17),
+                              ),
+                              IconButton(
+                                tooltip: '删除对话',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: widget.busy || working
+                                    ? null
+                                    : () => _delete(item),
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  size: 17,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton.icon(
@@ -2138,8 +2537,12 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
           icon: const Icon(Icons.save_alt, size: 16),
           label: const Text('导出'),
         ),
+        TextButton(
+          onPressed: working ? null : () => widget.onExportAll(),
+          child: const Text('全部主机备份'),
+        ),
         TextButton.icon(
-          onPressed: working ? null : _import,
+          onPressed: working || widget.busy ? null : _import,
           icon: const Icon(Icons.file_open_outlined, size: 16),
           label: const Text('导入'),
         ),

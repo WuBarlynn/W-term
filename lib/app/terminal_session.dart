@@ -90,6 +90,7 @@ class TerminalSession extends ChangeNotifier {
   bool _directoryFromOsc7 = false;
   String? _homeDirectory;
   String? reportedShell;
+  String selectedText = '';
   static int _offlineSequence = 0;
 
   TerminalSession({
