@@ -51,6 +51,7 @@ class _WTermTerminal extends Terminal {
 /// any widget. Views can attach, move and detach without reconnecting.
 class TerminalSession extends ChangeNotifier {
   final String connectionId, host, username, hostId;
+  final int port;
   final Terminal terminal = _WTermTerminal(
     maxLines: terminalAppearance.scrollback,
   );
@@ -102,6 +103,7 @@ class TerminalSession extends ChangeNotifier {
     this.onZmodemOffer,
     this.onZmodemRequest,
     this.hostId = '',
+    this.port = 22,
   }) : _offline = false {
     _startLive();
   }
@@ -120,6 +122,7 @@ class TerminalSession extends ChangeNotifier {
     this.onZmodemOffer,
     this.onZmodemRequest,
     this.hostId = '',
+    this.port = 22,
   }) : _offline = false {
     if (snapshot.isNotEmpty) terminal.write(snapshot);
     _startLive();
@@ -136,6 +139,7 @@ class TerminalSession extends ChangeNotifier {
     this.onZmodemOffer,
     this.onZmodemRequest,
     this.hostId = '',
+    this.port = 22,
   }) : connectionId =
            'local-${DateTime.now().microsecondsSinceEpoch}-${_offlineSequence++}',
        _offline = false {
@@ -284,6 +288,7 @@ class TerminalSession extends ChangeNotifier {
     this.onZmodemOffer,
     this.onZmodemRequest,
     this.hostId = '',
+    this.port = 22,
   }) : connectionId =
            'offline-${DateTime.now().microsecondsSinceEpoch}-${_offlineSequence++}',
        _offline = true {
@@ -304,6 +309,7 @@ class TerminalSession extends ChangeNotifier {
     this.onZmodemOffer,
     this.onZmodemRequest,
     this.hostId = '',
+    this.port = 22,
   }) : connectionId =
            'memory-${DateTime.now().microsecondsSinceEpoch}-${_offlineSequence++}',
        _offline = false {
@@ -453,9 +459,12 @@ class TerminalSession extends ChangeNotifier {
   }
 
   /// Sends an app-generated command line only to this session.
-  void sendCommandToCurrentSession(String command, {bool record = true}) {
+  /// Returns false when the session has ended or the command is empty.
+  bool sendCommandToCurrentSession(String command, {bool record = true}) {
+    if (ended || _closed || command.trim().isEmpty) return false;
     final line = command.endsWith('\n') ? command : '$command\n';
     sendToCurrentSession(line, record: record);
+    return true;
   }
 
   /// Inserts text without a trailing newline through this session only.

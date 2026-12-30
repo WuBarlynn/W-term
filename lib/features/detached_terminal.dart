@@ -76,6 +76,7 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
       username: widget.payload['username'] ?? '',
       snapshot: widget.payload['snapshot'] ?? '',
       hostId: widget.payload['hostId'] ?? '',
+      port: int.tryParse(widget.payload['port'] ?? '') ?? 22,
       onEnded: () {
         if (mounted) setState(() {});
       },
@@ -197,6 +198,7 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
       host: session.host,
       username: session.username,
       hostId: session.hostId,
+      port: session.port,
       snapshot: snapshot,
       title: session.title,
     );
@@ -235,6 +237,7 @@ class _DetachedTerminalPageState extends State<DetachedTerminalPage>
       host: payload.host,
       username: payload.username,
       hostId: payload.hostId,
+      port: payload.port,
       snapshot: payload.snapshot,
       onEnded: () {
         if (mounted) setState(() {});

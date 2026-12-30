@@ -931,6 +931,7 @@ class _WorkspaceState extends State<Workspace>
         host: hops.last.host,
         username: connectedUsername,
         hostId: hops.last.hostId,
+        port: hops.last.port,
         onEnded: () {
           taskMonitor.sessionClosed(connectedId);
           _terminalEnded(connectedId);
@@ -2982,6 +2983,8 @@ class _WorkspaceState extends State<Workspace>
         connectionId: connectionId,
         host: host,
         username: username,
+        hostId: handoff.hostId,
+        port: handoff.port,
         snapshot: snapshot,
         onEnded: () => _terminalEnded(connectionId),
         onActivity: () => taskMonitor.activity(connectionId),
@@ -3884,6 +3887,7 @@ class _WorkspaceState extends State<Workspace>
       'host': session.host,
       'username': session.username,
       'hostId': session.hostId,
+      'port': session.terminal.port,
       'snapshot': snapshot,
       'title': title,
     });
@@ -3913,6 +3917,7 @@ class _WorkspaceState extends State<Workspace>
         host: session.host,
         username: session.username,
         hostId: session.hostId,
+        port: session.terminal.port,
         snapshot: snapshot,
         onEnded: () => _terminalEnded(session.id),
         onActivity: () => taskMonitor.activity(session.id),
@@ -4050,6 +4055,7 @@ class _WorkspaceState extends State<Workspace>
             host: host.host,
             username: host.username,
             hostId: host.id,
+            port: host.port,
             onEnded: () {},
           );
           final session = _Session(

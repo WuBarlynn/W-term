@@ -10,6 +10,7 @@ class SessionHandoffPayload {
   final String hostId;
   final String snapshot;
   final String title;
+  final int port;
   const SessionHandoffPayload({
     required this.connectionId,
     required this.host,
@@ -17,6 +18,7 @@ class SessionHandoffPayload {
     this.hostId = '',
     this.snapshot = '',
     this.title = '',
+    this.port = 22,
   });
 
   Map<String, String> toMap() => {
@@ -26,6 +28,7 @@ class SessionHandoffPayload {
     'hostId': hostId,
     'snapshot': snapshot,
     'title': title,
+    'port': '$port',
   };
 
   String encode() => jsonEncode(toMap());
@@ -45,6 +48,7 @@ class SessionHandoffPayload {
         hostId: '${value['hostId'] ?? ''}',
         snapshot: '${value['snapshot'] ?? ''}',
         title: '${value['title'] ?? ''}',
+        port: int.tryParse('${value['port'] ?? ''}') ?? 22,
       );
     } catch (_) {
       return null;

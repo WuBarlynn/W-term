@@ -10,6 +10,7 @@ void main() {
       hostId: 'host-1',
       snapshot: 'line 1\nline "2"',
       title: 'alice@example.com',
+      port: 2222,
     );
     final decoded = SessionHandoffPayload.decode(payload.encode());
     expect(decoded, isNotNull);
@@ -19,6 +20,7 @@ void main() {
     expect(decoded.hostId, 'host-1');
     expect(decoded.snapshot, 'line 1\nline "2"');
     expect(decoded.title, 'alice@example.com');
+    expect(decoded.port, 2222);
   });
 
   test('handoff payload rejects missing or malformed fields', () {
