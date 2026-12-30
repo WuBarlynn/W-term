@@ -36,20 +36,27 @@ class SyncAutomation extends ChangeNotifier {
   }
 
   Future<void> setEnabled(bool value) async {
-    enabled = value;
-    notifyListeners();
+    final previous = enabled;
     final file = await _file();
     await file.parent.create(recursive: true);
     final temporary = File('${file.path}.tmp');
-    await temporary.writeAsString(
-      jsonEncode({
-        'version': 1,
-        'enabled': enabled,
-        'intervalMinutes': intervalMinutes,
-      }),
-      flush: true,
-    );
-    await temporary.rename(file.path);
+    try {
+      await temporary.writeAsString(
+        jsonEncode({
+          'version': 1,
+          'enabled': value,
+          'intervalMinutes': intervalMinutes,
+        }),
+        flush: true,
+      );
+      await temporary.rename(file.path);
+    } catch (_) {
+      enabled = previous;
+      notifyListeners();
+      rethrow;
+    }
+    enabled = value;
+    notifyListeners();
   }
 }
 
