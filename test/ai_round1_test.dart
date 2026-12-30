@@ -191,6 +191,7 @@ void main() {
     expect(find.byIcon(Icons.send), findsOneWidget);
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.enabled, isTrue);
+    expect(find.textContaining('未知'), findsWidgets);
     hang.complete('late-output');
     await tester.pump();
     expect(find.textContaining('late-output'), findsNothing);
