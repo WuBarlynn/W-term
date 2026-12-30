@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 /// resolved automatically; the user opens the sync review instead.
 class SyncAutomation extends ChangeNotifier {
   final Future<File> Function() _file;
+  Future<void> _writes = Future<void>.value();
   bool enabled = false;
   int intervalMinutes = 15;
 
@@ -35,7 +36,13 @@ class SyncAutomation extends ChangeNotifier {
     }
   }
 
-  Future<void> setEnabled(bool value) async {
+  Future<void> setEnabled(bool value) {
+    final pending = _writes.then((_) => _setEnabled(value));
+    _writes = pending.then((_) {}, onError: (_) {});
+    return pending;
+  }
+
+  Future<void> _setEnabled(bool value) async {
     final previous = enabled;
     final file = await _file();
     await file.parent.create(recursive: true);
