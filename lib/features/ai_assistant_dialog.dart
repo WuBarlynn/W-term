@@ -644,6 +644,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   bool historyReadFailed = false;
   bool historyUnsaved = false;
   bool _savingHistory = false;
+  bool _stripHistoryReasoning = false;
+  AiConversation? _pendingUpsert;
+  String? _pendingDeleteId;
+  bool _pendingReplaceAll = false;
   bool _stickToBottom = true;
   bool _deltaScheduled = false;
   final _executedCommands = <String>{};
@@ -833,6 +837,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         if (previewInvalid) {
           _pendingContext = null;
           _pendingQuestion = null;
+          _stripHistoryReasoning = true;
         }
       });
       if (tightened && _turn != null) {
@@ -941,8 +946,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         : conversations.indexWhere((item) => item.id == activeConversationId);
     if (stored.isEmpty) {
       if (existingIndex >= 0) {
+        final removedId = conversations[existingIndex].id;
         conversations.removeAt(existingIndex);
         _replaceConversations(normalizeAiConversations(conversations));
+        _pendingDeleteId = removedId;
+        _pendingUpsert = null;
+        _pendingReplaceAll = false;
         _scheduleSave();
       }
       activeConversationId = null;
@@ -984,6 +993,11 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       ),
     );
     _replaceConversations(normalizeAiConversations(conversations));
+    _pendingUpsert = conversations
+        .where((item) => item.id == activeConversationId)
+        .firstOrNull;
+    _pendingDeleteId = null;
+    _pendingReplaceAll = false;
     _scheduleSave();
   }
 
@@ -1013,12 +1027,29 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     _savingHistory = true;
     try {
       if (repo != null) {
-        await repo.replaceAll(List<AiConversation>.unmodifiable(conversations));
+        List<AiConversation> next;
+        if (_pendingDeleteId != null) {
+          next = await repo.delete(_pendingDeleteId!);
+        } else if (_pendingReplaceAll) {
+          next = await repo.replaceAll(
+            List<AiConversation>.unmodifiable(conversations),
+          );
+        } else if (_pendingUpsert != null) {
+          next = await repo.upsert(_pendingUpsert!);
+        } else {
+          next = await repo.replaceAll(
+            List<AiConversation>.unmodifiable(conversations),
+          );
+        }
+        _replaceConversations(next);
       } else {
         await store!.writeConversations(
           List<AiConversation>.unmodifiable(conversations),
         );
       }
+      _pendingUpsert = null;
+      _pendingDeleteId = null;
+      _pendingReplaceAll = false;
       historyUnsaved = false;
     } catch (e) {
       historyUnsaved = true;
@@ -1051,6 +1082,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       title: title.trim().isEmpty ? conversations[index].title : title.trim(),
       updatedAt: DateTime.now(),
     );
+    _pendingUpsert = conversations[index];
+    _pendingDeleteId = null;
+    _pendingReplaceAll = false;
     await _writeNow();
     if (mounted) setState(() {});
     return List.unmodifiable(_visibleHistory());
@@ -1081,6 +1115,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     }
     conversations.removeWhere((item) => item.id == id);
     _replaceConversations(normalizeAiConversations(conversations));
+    _pendingDeleteId = id;
+    _pendingUpsert = null;
+    _pendingReplaceAll = false;
     await _writeNow();
     if (!mounted) return;
     setState(() {
@@ -1093,6 +1130,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   Future<List<AiConversation>> _deleteConversation(String id) async {
     conversations.removeWhere((item) => item.id == id);
     _replaceConversations(normalizeAiConversations(conversations));
+    _pendingDeleteId = id;
+    _pendingUpsert = null;
+    _pendingReplaceAll = false;
     await _writeNow();
     if (!mounted) return List.unmodifiable(_visibleHistory());
     setState(() {
@@ -1285,8 +1325,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       }
       final beforeIds = {for (final item in conversations) item.id};
       final (adopted, _) = _adoptLegacy(accepted);
-      final merged = mergeAiConversations(conversations, adopted);
+      final latest =
+          await (_historyRepo?.load() ?? Future.value(conversations));
+      final merged = mergeAiConversations(latest, adopted);
       _replaceConversations(merged);
+      _pendingReplaceAll = true;
+      _pendingUpsert = null;
+      _pendingDeleteId = null;
       final visible = _visibleHistory(merged);
       if (activeConversationId != null) {
         final active = visible
@@ -1424,7 +1469,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                 '目标 $_hostLabel · 环境 ${settings.model} · 来源 ${_contextModeLabel(snapshot.mode)} · ${snapshot.lineCount} 行'
                 '${snapshot.truncated ? ' · 已截断终端上下文' : ''}'
                 ' · 历史 ${messages.length} 条'
-                '${_pendingQuestion == null || _pendingQuestion!.isEmpty ? '' : ' · 问题已纳入本次发送'}',
+                '${_pendingQuestion == null || _pendingQuestion!.isEmpty ? '' : ' · 问题：$_pendingQuestion'}'
+                '${settings.includeReasoning && !_stripHistoryReasoning ? ' · 含思考字段' : ' · 不含思考字段'}',
                 style: const TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 8),
@@ -1483,13 +1529,19 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       builder: (_) => AiSettingsDialog(settings: settings, store: widget.store),
     );
     if (next != null && mounted) {
+      final switched =
+          next.baseUrl != settings.baseUrl || next.model != settings.model;
       setState(() {
-        if (next.baseUrl != settings.baseUrl || next.model != settings.model) {
+        if (switched) {
           _pendingContext = null;
           _pendingQuestion = null;
+          _stripHistoryReasoning = true;
         }
         settings = next;
       });
+      if (switched) {
+        _showMessage('已切换环境。后续将发送当前对话 ${messages.length} 条历史，上一环境的思考字段不会转交。');
+      }
       unawaited(_reloadSettings());
     }
   }
@@ -1555,7 +1607,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     final history = [
       for (final m in historySource)
         if (m.role != 'output' && m.text.trim().isNotEmpty)
-          AiHistoryEntry(m.role, m.text, reasoningContent: m.reasoningContent),
+          AiHistoryEntry(
+            m.role,
+            m.text,
+            reasoningContent: _stripHistoryReasoning
+                ? null
+                : m.reasoningContent,
+          ),
     ];
     final bubble = _AiMessage.assistant('', null);
     final request = AiRequestController();
@@ -1712,6 +1770,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         _historyReloadPending = false;
         unawaited(_reloadHistory());
       }
+      unawaited(_ensureLatestSettings());
       _scrollDown();
     }
   }
@@ -2004,6 +2063,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       if (mounted) setState(() => error = userFacingError(e));
     } finally {
       if (mounted) setState(() => backgroundBusy = false);
+      unawaited(_ensureLatestSettings());
     }
   }
 
@@ -2359,6 +2419,11 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       onPressed: busy ? null : () => _send(retry: true),
                       child: const Text('重试'),
                     ),
+                  if (historyUnsaved)
+                    TextButton(
+                      onPressed: busy ? null : () => unawaited(_writeNow()),
+                      child: const Text('重试保存'),
+                    ),
                 ],
               ),
             ),
@@ -2375,6 +2440,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 11),
                     ),
+                  Text(
+                    '已做 ${_toolOps.where((op) => op.status == '结束').length}，'
+                    '未完成 ${_toolOps.where((op) => op.status != '结束' && op.status != '已拒绝' && op.status != '失败').length}。'
+                    '完整输出见后台。',
+                    style: const TextStyle(fontSize: 11),
+                  ),
                   if (widget.onOpenBackground != null)
                     TextButton(
                       onPressed: widget.onOpenBackground,
