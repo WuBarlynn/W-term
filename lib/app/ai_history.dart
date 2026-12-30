@@ -117,12 +117,14 @@ class AiConversation {
     }
     final rawHost = raw['host'];
     final rawHostName = raw['hostName'];
-    final host = rawHost is String &&
+    final host =
+        rawHost is String &&
             rawHost.length <= 512 &&
             !rawHost.contains('\u0000')
         ? rawHost
         : '';
-    final hostName = rawHostName is String &&
+    final hostName =
+        rawHostName is String &&
             rawHostName.length <= 256 &&
             !rawHostName.contains('\u0000')
         ? rawHostName
@@ -164,6 +166,70 @@ String aiHostKeyFor({
 }) => hostId.trim().isNotEmpty
     ? 'id:${hostId.trim()}'
     : 'endpoint:${username.trim()}@${normalizeAiHostAddress(host)}:$port';
+
+bool aiHostKeyLooksValid(String host) {
+  final value = host.trim();
+  if (value.isEmpty) return true;
+  return value.startsWith('id:') || value.startsWith('endpoint:');
+}
+
+class AiHistoryImportPlan {
+  final List<AiConversation> matched, otherHost, unbound, invalid;
+  final int conflicts;
+  const AiHistoryImportPlan({
+    required this.matched,
+    required this.otherHost,
+    required this.unbound,
+    required this.invalid,
+    required this.conflicts,
+  });
+}
+
+AiHistoryImportPlan planAiHistoryImport({
+  required List<AiConversation> imported,
+  required List<AiConversation> existing,
+  required String currentHost,
+  String? legacy,
+  int port = 22,
+}) {
+  final matched = <AiConversation>[];
+  final otherHost = <AiConversation>[];
+  final unbound = <AiConversation>[];
+  final invalid = <AiConversation>[];
+  var conflicts = 0;
+  for (final conversation in imported) {
+    if (!aiHostKeyLooksValid(conversation.host)) {
+      invalid.add(conversation);
+      continue;
+    }
+    if (conversation.host.isEmpty) {
+      unbound.add(conversation);
+      continue;
+    }
+    if (aiHostKeyMatches(
+      stored: conversation.host,
+      current: currentHost,
+      legacy: legacy,
+      port: port,
+    )) {
+      matched.add(conversation);
+      if (existing.any(
+        (item) => item.id == conversation.id && item.host == conversation.host,
+      )) {
+        conflicts++;
+      }
+    } else {
+      otherHost.add(conversation);
+    }
+  }
+  return AiHistoryImportPlan(
+    matched: matched,
+    otherHost: otherHost,
+    unbound: unbound,
+    invalid: invalid,
+    conflicts: conflicts,
+  );
+}
 
 bool aiHostKeyMatches({
   required String stored,

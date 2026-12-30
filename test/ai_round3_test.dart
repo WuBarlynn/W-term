@@ -109,6 +109,36 @@ void main() {
     expect(snapshot.mode, AiContextMode.selection);
   });
 
+  test(
+    'T09 import plan separates current host, unbound, other and invalid',
+    () {
+      final now = DateTime.fromMillisecondsSinceEpoch(1700000000000);
+      AiConversation item(String id, String host) => AiConversation(
+        id: id,
+        title: id,
+        createdAt: now,
+        updatedAt: now,
+        messages: const [AiConversationMessage(role: 'user', content: 'q')],
+        host: host,
+      );
+      final plan = planAiHistoryImport(
+        imported: [
+          item('a1', 'id:host-a'),
+          item('b1', 'id:host-b'),
+          item('u1', ''),
+          item('bad', 'not-a-key'),
+        ],
+        existing: [item('a1', 'id:host-a')],
+        currentHost: 'id:host-a',
+      );
+      expect(plan.matched.map((item) => item.id), ['a1']);
+      expect(plan.otherHost.map((item) => item.id), ['b1']);
+      expect(plan.unbound.map((item) => item.id), ['u1']);
+      expect(plan.invalid.map((item) => item.id), ['bad']);
+      expect(plan.conflicts, 1);
+    },
+  );
+
   test('T13 401 and 429 stay short and do not include response bodies', () {
     expect(aiHttpStatusMessage(401), contains('API Key'));
     expect(aiHttpStatusMessage(429), contains('稍后再试'));
