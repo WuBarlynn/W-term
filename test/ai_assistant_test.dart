@@ -186,6 +186,13 @@ void main() {
       isTrue,
     );
     expect(aiCommandNeedsApproval('uptime', AiPermission.readOnly), isFalse);
+    expect(isReadOnlyCommand('pwd'), isTrue);
+    expect(isReadOnlyCommand('ls -la'), isTrue);
+    expect(isReadOnlyCommand('pwd /tmp'), isFalse);
+    expect(isReadOnlyCommand('ls -la /etc'), isFalse);
+    expect(isReadOnlyCommand('ls -lah'), isFalse);
+    expect(aiCommandNeedsApproval('pwd', AiPermission.readOnly), isFalse);
+    expect(aiCommandNeedsApproval('ls -la', AiPermission.readOnly), isFalse);
     expect(
       aiCommandNeedsApproval('cat /etc/passwd', AiPermission.readOnly),
       isTrue,
@@ -222,11 +229,13 @@ void main() {
     expect(restored.streamEnabled, isTrue);
     expect(restored.includeReasoning, isTrue);
     final chatOnly = AiSettings.fromJson(
-      settings.copyWith(
-        toolsEnabled: false,
-        streamEnabled: false,
-        includeReasoning: false,
-      ).toJson(),
+      settings
+          .copyWith(
+            toolsEnabled: false,
+            streamEnabled: false,
+            includeReasoning: false,
+          )
+          .toJson(),
     );
     expect(chatOnly.toolsEnabled, isFalse);
     expect(chatOnly.streamEnabled, isFalse);

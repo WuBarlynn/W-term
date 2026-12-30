@@ -1238,6 +1238,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       }
       if (!mounted) return null;
       var bindUnbound = plan.unbound.isEmpty;
+      final incoming = plan.matched.length + plan.unbound.length;
+      final overflow =
+          (conversations.length + incoming - plan.conflicts) -
+          aiHistoryMaxConversations;
       final preview = await showDialog<bool>(
         context: context,
         builder: (context) => StatefulBuilder(
@@ -1246,7 +1250,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
             content: Text(
               '匹配 ${plan.matched.length} 个，其他主机 ${plan.otherHost.length} 个，'
               '未绑定 ${plan.unbound.length} 个，无效绑定 ${plan.invalid.length} 个，'
-              '同 ID 冲突 ${plan.conflicts} 个。'
+              '同 ID 冲突 ${plan.conflicts} 个'
+              '${overflow > 0 ? '，容量淘汰约 $overflow 个' : ''}。'
               '不会改写其他主机的已有记录。无效绑定会被拒绝。'
               '${plan.unbound.isEmpty ? '' : '\n未绑定记录需要选择归属到当前主机后才会导入。'}',
             ),
@@ -1325,6 +1330,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   Widget _messageBody(BuildContext context, _AiMessage message) {
     if (message.role == 'user') {
       return SelectableText(message.text, style: const TextStyle(fontSize: 12));
+    }
+    if (busy && identical(message, _turn?.bubble)) {
+      return SelectableText(
+        message.text,
+        style: const TextStyle(fontSize: 12, height: 1.45),
+      );
     }
     final theme = Theme.of(context);
     final style = MarkdownStyleSheet.fromTheme(theme).copyWith(
@@ -1490,6 +1501,31 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       turn.connectionId == widget.session.connectionId &&
       !turn.session.ended;
 
+  Future<void> _editResend(_AiMessage message) async {
+    final controller = TextEditingController(text: message.text);
+    final next = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('编辑后重发'),
+        content: TextField(controller: controller, maxLines: 6),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('作为新问题发送'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (next == null || next.isEmpty || busy) return;
+    input.text = next;
+    await _send();
+  }
+
   Future<void> _send({bool retry = false}) async {
     final question = retry ? (_retryQuestion ?? '') : input.text.trim();
     if (question.isEmpty || busy) return;
@@ -1563,6 +1599,12 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       _retryQuestion = null;
       _retryBlockedByTools = false;
     });
+    aiDebugEvent(
+      requestId: turn.id,
+      mode: settings.permission.name,
+      reason: 'send',
+      phase: 'connecting',
+    );
     _persistCurrentConversation();
     _scrollDown();
     try {
@@ -1645,7 +1687,14 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           phase = '';
           _retryQuestion = question;
           _retryBlockedByTools = turn.toolSubmitted;
+          if (input.text.trim().isEmpty) input.text = question;
         });
+        aiDebugEvent(
+          requestId: turn.id,
+          mode: settings.permission.name,
+          reason: 'error',
+          phase: 'failed',
+        );
         _persistCurrentConversation();
       }
     } finally {
@@ -2172,17 +2221,24 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                             alignment: message.role == 'user'
                                 ? Alignment.centerRight
                                 : Alignment.centerLeft,
-                            child: Container(
-                              margin: const EdgeInsets.only(bottom: 10),
-                              padding: const EdgeInsets.all(11),
-                              constraints: const BoxConstraints(maxWidth: 620),
-                              decoration: BoxDecoration(
-                                color: message.role == 'user'
-                                    ? colors.primaryContainer
-                                    : colors.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(10),
+                            child: GestureDetector(
+                              onLongPress: message.role == 'user' && !busy
+                                  ? () => _editResend(message)
+                                  : null,
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.all(11),
+                                constraints: const BoxConstraints(
+                                  maxWidth: 620,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: message.role == 'user'
+                                      ? colors.primaryContainer
+                                      : colors.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: _messageBody(context, message),
                               ),
-                              child: _messageBody(context, message),
                             ),
                           ),
                           for (final command in _commandsFor(message))

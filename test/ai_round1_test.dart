@@ -40,12 +40,12 @@ void main() {
       ],
       'pwd': [
         AiApprovalKind.confirm,
-        AiApprovalKind.confirm,
+        AiApprovalKind.allow,
         AiApprovalKind.allow,
       ],
       'ls -la': [
         AiApprovalKind.confirm,
-        AiApprovalKind.confirm,
+        AiApprovalKind.allow,
         AiApprovalKind.allow,
       ],
       'uptime | head -n 1': [
@@ -80,7 +80,12 @@ void main() {
       'endpoint:root@example.com:22',
     );
     expect(
-      aiHostKeyFor(hostId: '', host: 'example.com', username: 'root', port: 2222),
+      aiHostKeyFor(
+        hostId: '',
+        host: 'example.com',
+        username: 'root',
+        port: 2222,
+      ),
       'endpoint:root@example.com:2222',
     );
     expect(
@@ -193,7 +198,9 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('T07 switching panes keeps drafts per connection', (tester) async {
+  testWidgets('T07 switching panes keeps drafts per connection', (
+    tester,
+  ) async {
     FlutterSecureStorage.setMockInitialValues({});
     tester.view.physicalSize = const Size(420, 760);
     tester.view.devicePixelRatio = 1;
@@ -286,7 +293,9 @@ void main() {
 }
 
 class _ScriptedAiService extends AiService {
-  final Future<AiReply> Function(Future<String?> Function(String command)? runTool)
+  final Future<AiReply> Function(
+    Future<String?> Function(String command)? runTool,
+  )
   onAsk;
   _ScriptedAiService({
     required super.settings,
