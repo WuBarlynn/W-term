@@ -225,10 +225,11 @@ class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
 
   Widget _entryCard(BuildContext context, BackgroundCommandEntry entry) {
     final colors = Theme.of(context).colorScheme;
-    final failed = entry.error != null;
+    final failed = entry.error != null && !entry.unknownExit && !entry.timedOut;
+    final unknown = entry.unknownExit || entry.timedOut;
     final statusColor = entry.running
         ? colors.tertiary
-        : failed
+        : failed || unknown
         ? colors.error
         : colors.primary;
     return Container(
@@ -262,11 +263,7 @@ class _BackgroundTerminalPanelState extends State<BackgroundTerminalPanel> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  entry.running
-                      ? '执行中…'
-                      : failed
-                      ? '执行失败'
-                      : '已完成',
+                  entry.statusLabel,
                   style: TextStyle(fontSize: 10, color: statusColor),
                 ),
               ),

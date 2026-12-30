@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -30,21 +31,22 @@ void main() {
     final hang = Completer<String>();
     var toolCalls = 0;
     final controller = AiRequestController();
-    final pending = AiService(
-      settings: AiSettings(
-        baseUrl: 'http://127.0.0.1:${server.port}/v1',
-        apiKey: 'fixture',
-      ),
-    ).askStream(
-      question: '状态？',
-      context: '',
-      request: controller,
-      runTool: (command) {
-        toolCalls++;
-        if (!started.isCompleted) started.complete();
-        return hang.future;
-      },
-    );
+    final pending =
+        AiService(
+          settings: AiSettings(
+            baseUrl: 'http://127.0.0.1:${server.port}/v1',
+            apiKey: 'fixture',
+          ),
+        ).askStream(
+          question: '状态？',
+          context: '',
+          request: controller,
+          runTool: (command) {
+            toolCalls++;
+            if (!started.isCompleted) started.complete();
+            return hang.future;
+          },
+        );
     await started.future;
     expect(toolCalls, 1);
     expect(httpCalls, 1);
@@ -84,5 +86,40 @@ void main() {
     ).askStream(question: 'hi', context: '');
     expect(reply.text, 'ok');
     expect(headers?.value('authorization'), isNull);
+  });
+
+  test('T13 probe uses the same auth rules and omits tools', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    Map<String, dynamic>? body;
+    HttpHeaders? headers;
+    server.listen((request) async {
+      headers = request.headers;
+      body =
+          jsonDecode(await utf8.decodeStream(request)) as Map<String, dynamic>;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'choices': [
+            {
+              'message': {'role': 'assistant', 'content': 'pong'},
+            },
+          ],
+        }),
+      );
+      await request.response.close();
+    });
+    await AiService(
+      settings: AiSettings(
+        baseUrl: 'http://127.0.0.1:${server.port}/v1',
+        apiKey: '',
+      ),
+    ).probe();
+    expect(headers?.value('authorization'), isNull);
+    expect(body?['tools'], isNull);
+    expect(body?['stream'], isFalse);
+    expect(body?['messages'], [
+      {'role': 'user', 'content': 'ping'},
+    ]);
   });
 }

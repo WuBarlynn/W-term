@@ -55,8 +55,10 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   late String activeId = 'default';
   bool profilesReady = false, saving = false, loadFailed = false;
   bool _editedDuringLoad = false;
+  bool testing = false;
   final drafts = <String, AiSettings>{};
   String? error;
+  String? probeMessage;
   int _loadGeneration = 0;
 
   @override
@@ -220,6 +222,35 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
     contextLines.dispose();
     timeout.dispose();
     super.dispose();
+  }
+
+  Future<void> _testConnection() async {
+    if (!_canEdit || testing) return;
+    final next = _current();
+    if (!next.baseUrl.startsWith('http://') &&
+        !next.baseUrl.startsWith('https://')) {
+      setState(() => error = '接口地址必须为 http/https URL');
+      return;
+    }
+    if (next.apiKey.trim().isEmpty && !aiAllowsEmptyApiKey(next.baseUrl)) {
+      setState(() => error = '请先填写 API Key，本机回环地址可留空');
+      return;
+    }
+    setState(() {
+      testing = true;
+      error = null;
+      probeMessage = null;
+    });
+    try {
+      await AiService(settings: next).probe();
+      if (mounted) {
+        setState(() => probeMessage = '测试连接成功，未附带终端、历史或工具');
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = userFacingError(e));
+    } finally {
+      if (mounted) setState(() => testing = false);
+    }
   }
 
   Future<void> save() async {
@@ -540,6 +571,14 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
+            if (probeMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  probeMessage!,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
           ],
         ),
       ),
@@ -551,6 +590,11 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
       ),
       if (loadFailed)
         TextButton(onPressed: _loadProfiles, child: const Text('重试')),
+      TextButton(
+        key: const ValueKey('ai-test-connection'),
+        onPressed: _canEdit && !testing ? _testConnection : null,
+        child: Text(testing ? '测试中…' : '测试连接'),
+      ),
       FilledButton(onPressed: _canEdit ? save : null, child: const Text('保存')),
     ],
   );
@@ -624,7 +668,11 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   final conversations = <AiConversation>[];
   String? activeConversationId;
   AiSettings settings = const AiSettings();
+  String profileName = '默认环境';
   bool loading = true, busy = false;
+  bool _titleExpanded = false;
+  String? _attachedFileName;
+  String? _attachedFileText;
   AiContextMode contextMode = AiContextMode.all;
   AiContextSnapshot? _pendingContext;
   String? _pendingQuestion;
@@ -665,7 +713,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     super.initState();
     inputFocus = FocusNode(onKeyEvent: _onInputKey);
     if (widget.historyStore != null) {
-      _historyRepo = AiHistoryRepository(widget.historyStore!);
+      _historyRepo = sharedAiHistoryRepository(widget.historyStore!);
     }
     scroll.addListener(_onScroll);
     aiHistoryRevision.addListener(_historyRevisionChanged);
@@ -689,7 +737,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
 
   Future<void> _load() async {
     try {
-      final saved = await widget.store.load();
+      final profiles = await widget.store.loadProfiles();
+      final saved = profiles.active?.settings ?? const AiSettings();
       var history = const <AiConversation>[];
       try {
         history =
@@ -706,7 +755,11 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       _appliedSettingsGeneration = _settingsGeneration;
       setState(() {
         settings = saved;
+        profileName = profiles.active?.name ?? '默认环境';
         loading = false;
+        if (profiles.activeMissing) {
+          error = '活动环境缺失，已回退到 $profileName，请检查 AI 设置';
+        }
         conversations
           ..clear()
           ..addAll(all);
@@ -717,8 +770,14 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         }
       });
       if (adopted && !historyReadFailed) _scheduleSave();
-    } catch (_) {
-      if (mounted) setState(() => loading = false);
+      unawaited(_offerLegacyPortlessClaim());
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          loading = false;
+          error = '无法读取 AI 设置，已保持每次询问，不会放宽权限：${userFacingError(e)}';
+        });
+      }
     }
   }
 
@@ -790,6 +849,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     if (!connectionChanged && !hostChanged && !endedChanged) return;
     _pendingContext = null;
     _pendingQuestion = null;
+    _attachedFileName = null;
+    _attachedFileText = null;
     drafts[oldWidget.session.connectionId] = input.text;
     _sessionGeneration++;
     _stop(reason: '目标连接已切换，本轮已停止');
@@ -822,7 +883,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   Future<bool> _reloadSettings() async {
     final generation = ++_settingsGeneration;
     try {
-      final saved = await widget.store.load();
+      final profiles = await widget.store.loadProfiles();
+      final saved = profiles.active?.settings ?? const AiSettings();
       if (!mounted || generation < _appliedSettingsGeneration) return false;
       if (generation != _settingsGeneration) return false;
       _appliedSettingsGeneration = generation;
@@ -834,6 +896,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           saved.baseUrl != settings.baseUrl || saved.model != settings.model;
       setState(() {
         settings = saved;
+        profileName = profiles.active?.name ?? '默认环境';
+        if (profiles.activeMissing) {
+          error = '活动环境缺失，已回退到 $profileName，请检查 AI 设置';
+        }
         if (previewInvalid) {
           _pendingContext = null;
           _pendingQuestion = null;
@@ -852,13 +918,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     }
   }
 
-  Future<bool> _ensureLatestSettings() async {
-    if (_appliedSettingsGeneration >= _settingsGeneration &&
-        _settingsGeneration > 0) {
-      return true;
-    }
-    return _reloadSettings();
-  }
+  Future<bool> _ensureLatestSettings() => _reloadSettings();
 
   Future<void> _reloadHistory() async {
     final store = widget.historyStore;
@@ -1181,8 +1241,8 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         content: Text(
           allHosts
               ? '将导出明文 JSON，包含全部主机的 ${visible.length} 个对话，可能含主机名和扩展字段。'
-              : '将导出明文 JSON，仅包含当前主机 $_hostLabel 的 ${visible.length} 个对话。'
-                    '其他主机的对话不会写入该文件。',
+              : '将导出明文 JSON，仅包含当前主机 $_hostLabel 的 ${visible.length} 个对话，'
+                    '可能含主机名和扩展字段。其他主机的对话不会写入该文件。',
         ),
         actions: [
           TextButton(
@@ -1429,19 +1489,113 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     return lines;
   }
 
-  AiContextSnapshot _captureContext() => buildAiContextSnapshot(
-    lines: switch (contextMode) {
-      AiContextMode.none => const [],
-      AiContextMode.selection =>
-        widget.session.selectedText.trim().isEmpty
-            ? const []
-            : [widget.session.selectedText],
-      AiContextMode.recent || AiContextMode.all => _terminalLines(),
-    },
-    mode: contextMode,
-    contextLines: settings.contextLines,
-    connectionId: widget.session.connectionId,
-  );
+  AiContextSnapshot _captureContext() {
+    final snapshot = buildAiContextSnapshot(
+      lines: switch (contextMode) {
+        AiContextMode.none => const [],
+        AiContextMode.selection =>
+          widget.session.selectedText.trim().isEmpty
+              ? const []
+              : [widget.session.selectedText],
+        AiContextMode.recent || AiContextMode.all => _terminalLines(),
+      },
+      mode: contextMode,
+      contextLines: settings.contextLines,
+      connectionId: widget.session.connectionId,
+    );
+    final fileText = _attachedFileText;
+    final fileName = _attachedFileName;
+    if (fileText == null || fileName == null || fileText.trim().isEmpty) {
+      return snapshot;
+    }
+    return attachAiFileToSnapshot(
+      snapshot,
+      fileName: fileName,
+      fileText: fileText,
+    );
+  }
+
+  Future<void> _attachLocalFile() async {
+    final source = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: '文本',
+          extensions: ['txt', 'log', 'md', 'json', 'yml', 'yaml', 'conf'],
+        ),
+      ],
+    );
+    if (source == null || !mounted) return;
+    try {
+      if (await source.length() > aiAttachedFileMaxBytes) {
+        _showMessage('附加文件不能超过 64 KiB');
+        return;
+      }
+      final text = utf8.decode(await source.readAsBytes());
+      prepareAiAttachedFile(name: source.name, content: text);
+      setState(() {
+        _attachedFileName = source.name;
+        _attachedFileText = text;
+        _pendingContext = null;
+        _pendingQuestion = null;
+      });
+      _showMessage('已附加 ${source.name}，发送前可预览');
+    } catch (e) {
+      _showMessage('无法附加文件：${userFacingError(e)}');
+    }
+  }
+
+  Future<void> _offerLegacyPortlessClaim() async {
+    if (widget.session.hostId.trim().isNotEmpty) return;
+    if (widget.session.port == 22) return;
+    final orphans = [
+      for (final conversation in conversations)
+        if (conversation.host == _legacyHostKey) conversation,
+    ];
+    if (orphans.isEmpty || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('发现旧无端口对话'),
+        content: Text(
+          '有 ${orphans.length} 个旧临时对话未记录端口。'
+          '当前连接是 $_hostLabel:${widget.session.port}。'
+          '确认后才会归属到当前连接，取消则继续保持未绑定。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('暂不归属'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('归属当前连接'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final next = [
+      for (final conversation in conversations)
+        conversation.host == _legacyHostKey
+            ? conversation.copyWith(host: _hostKey, hostName: _hostLabel)
+            : conversation,
+    ];
+    _replaceConversations(next);
+    _pendingReplaceAll = true;
+    _pendingUpsert = null;
+    _pendingDeleteId = null;
+    await _writeNow();
+    if (!mounted) return;
+    final visible = _visibleHistory();
+    setState(() {
+      if (visible.isNotEmpty && activeConversationId == null) {
+        activeConversationId = visible.first.id;
+        messages
+          ..clear()
+          ..addAll(visible.first.messages.map(_messageFromConversation));
+      }
+    });
+  }
 
   String _contextModeLabel(AiContextMode mode) => switch (mode) {
     AiContextMode.none => '不附带',
@@ -1466,8 +1620,9 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '目标 $_hostLabel · 环境 ${settings.model} · 来源 ${_contextModeLabel(snapshot.mode)} · ${snapshot.lineCount} 行'
-                '${snapshot.truncated ? ' · 已截断终端上下文' : ''}'
+                '目标 $_hostLabel · 环境 $profileName · ${settings.model} · 来源 ${_contextModeLabel(snapshot.mode)} · ${snapshot.lineCount} 行'
+                '${snapshot.truncated ? ' · 已截断上下文' : ''}'
+                '${snapshot.attachedFileName.isEmpty ? '' : ' · 附加 ${snapshot.attachedFileName}'}'
                 ' · 历史 ${messages.length} 条'
                 '${_pendingQuestion == null || _pendingQuestion!.isEmpty ? '' : ' · 问题：$_pendingQuestion'}'
                 '${settings.includeReasoning && !_stripHistoryReasoning ? ' · 含思考字段' : ' · 不含思考字段'}',
@@ -1627,6 +1782,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       request: request,
       permission: settings.permission,
       bubble: bubble,
+      startedAt: DateTime.now(),
     );
     _request = request;
     _turn = turn;
@@ -1662,6 +1818,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
       mode: settings.permission.name,
       reason: 'send',
       phase: 'connecting',
+      durationMs: 0,
     );
     _persistCurrentConversation();
     _scrollDown();
@@ -1732,11 +1889,25 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
         bubble.reasoningContent = reply.reasoningContent;
         phase = '';
       });
+      aiDebugEvent(
+        requestId: turn.id,
+        mode: settings.permission.name,
+        reason: 'ok',
+        phase: 'completed',
+        durationMs: DateTime.now().difference(turn.startedAt).inMilliseconds,
+      );
       _persistCurrentConversation();
     } on AiRequestCancelled {
       if (mounted && identical(_turn, turn)) {
         _markStopped(turn);
       }
+      aiDebugEvent(
+        requestId: turn.id,
+        mode: settings.permission.name,
+        reason: 'cancel',
+        phase: 'stopped',
+        durationMs: DateTime.now().difference(turn.startedAt).inMilliseconds,
+      );
     } catch (e) {
       if (mounted && _ownsTurn(turn)) {
         setState(() {
@@ -1752,6 +1923,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
           mode: settings.permission.name,
           reason: 'error',
           phase: 'failed',
+          durationMs: DateTime.now().difference(turn.startedAt).inMilliseconds,
         );
         _persistCurrentConversation();
       }
@@ -2101,15 +2273,23 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      Text(
-                        '$_hostLabel · ${settings.model} · $permissionLabel'
-                        '${phase.isEmpty ? '' : ' · $phase'}'
-                        '${backgroundBusy ? ' · 手动后台执行中' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: colors.onSurfaceVariant,
+                      GestureDetector(
+                        key: const ValueKey('ai-title-meta'),
+                        onTap: () =>
+                            setState(() => _titleExpanded = !_titleExpanded),
+                        child: Text(
+                          '$profileName · $_hostLabel · ${settings.model} · $permissionLabel'
+                          '${phase.isEmpty ? '' : ' · $phase'}'
+                          '${backgroundBusy ? ' · 手动后台执行中' : ''}'
+                          '${_attachedFileName == null ? '' : ' · 已附加 $_attachedFileName'}',
+                          maxLines: _titleExpanded ? 4 : 1,
+                          overflow: _titleExpanded
+                              ? TextOverflow.visible
+                              : TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: colors.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ],
@@ -2198,6 +2378,15 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       _followUpFromSelection();
                     } else if (value == 'follow-background') {
                       _followUpFromBackground();
+                    } else if (value == 'attach-file') {
+                      unawaited(_attachLocalFile());
+                    } else if (value == 'clear-file') {
+                      setState(() {
+                        _attachedFileName = null;
+                        _attachedFileText = null;
+                        _pendingContext = null;
+                        _pendingQuestion = null;
+                      });
                     } else if (value == 'delete') {
                       unawaited(_clearCurrentConversation());
                     }
@@ -2225,6 +2414,15 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
                       value: 'follow-background',
                       child: Text('用最近后台结果追问'),
                     ),
+                    const PopupMenuItem(
+                      value: 'attach-file',
+                      child: Text('附加本地文本文件'),
+                    ),
+                    if (_attachedFileName != null)
+                      PopupMenuItem(
+                        value: 'clear-file',
+                        child: Text('移除附加文件 $_attachedFileName'),
+                      ),
                     if (widget.onOpenBackground != null)
                       const PopupMenuItem(
                         value: 'background',
@@ -2507,6 +2705,7 @@ class _AiTurn {
   final TerminalSession session;
   final AiRequestController request;
   final AiPermission permission;
+  final DateTime startedAt;
   _AiMessage? bubble;
   bool toolSubmitted = false;
   _AiTurn({
@@ -2518,6 +2717,7 @@ class _AiTurn {
     required this.session,
     required this.request,
     required this.permission,
+    required this.startedAt,
     this.bubble,
   });
 }
