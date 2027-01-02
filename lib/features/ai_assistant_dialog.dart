@@ -645,6 +645,7 @@ class AiAssistantPanel extends StatefulWidget {
   final bool active;
   final AiStore store;
   final AiServiceFactory? serviceFactory;
+  final Future<XFile?> Function()? openHistoryFile;
   const AiAssistantPanel({
     super.key,
     required this.session,
@@ -654,6 +655,7 @@ class AiAssistantPanel extends StatefulWidget {
     this.active = true,
     this.store = const AiStore(),
     this.serviceFactory,
+    this.openHistoryFile,
   });
 
   @override
@@ -726,9 +728,21 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     if (input.value.composing.isValid) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    if ((key == LogicalKeyboardKey.enter ||
-            key == LogicalKeyboardKey.numpadEnter) &&
-        !HardwareKeyboard.instance.isShiftPressed) {
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (HardwareKeyboard.instance.isShiftPressed) {
+        final value = input.value;
+        final start = value.selection.start;
+        final end = value.selection.end;
+        if (start < 0 || end < 0) return KeyEventResult.handled;
+        final text = value.text.replaceRange(start, end, '\n');
+        input.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: start + 1),
+        );
+        drafts[_draftKey] = text;
+        return KeyEventResult.handled;
+      }
       unawaited(_send());
       return KeyEventResult.handled;
     }
@@ -1322,11 +1336,13 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   Future<List<AiConversation>?> _importHistory() async {
-    final source = await openFile(
-      acceptedTypeGroups: const [
-        XTypeGroup(label: 'AI 对话 JSON', extensions: ['json']),
-      ],
-    );
+    final source = widget.openHistoryFile != null
+        ? await widget.openHistoryFile!()
+        : await openFile(
+            acceptedTypeGroups: const [
+              XTypeGroup(label: 'AI 对话 JSON', extensions: ['json']),
+            ],
+          );
     if (source == null || !mounted) return null;
     try {
       if (await source.length() > 4 * 1024 * 1024) {
@@ -2015,7 +2031,7 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
     _approvalOpen = false;
     final navigator = Navigator.maybeOf(context, rootNavigator: true);
     if (navigator != null && navigator.canPop()) {
-      navigator.pop(false);
+      navigator.pop();
     }
   }
 
@@ -2177,29 +2193,10 @@ class _AiAssistantPanelState extends State<AiAssistantPanel> {
   }
 
   Future<void> _editCommand(_AiMessage message, String command) async {
-    final controller = TextEditingController(text: command);
     final next = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('编辑命令'),
-        content: TextField(
-          controller: controller,
-          maxLines: 6,
-          decoration: const InputDecoration(helperText: '修改后需要重新审批，不会沿用原来的批准'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+      builder: (context) => _EditCommandDialog(command: command),
     );
-    controller.dispose();
     if (next == null || next.isEmpty) return;
     setState(() {
       message.command = next;
@@ -3051,6 +3048,48 @@ class _AiHistoryDialogState extends State<_AiHistoryDialog> {
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
+}
+
+class _EditCommandDialog extends StatefulWidget {
+  final String command;
+  const _EditCommandDialog({required this.command});
+
+  @override
+  State<_EditCommandDialog> createState() => _EditCommandDialogState();
+}
+
+class _EditCommandDialogState extends State<_EditCommandDialog> {
+  late final TextEditingController controller = TextEditingController(
+    text: widget.command,
+  );
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('编辑命令'),
+      content: TextField(
+        controller: controller,
+        maxLines: 6,
+        decoration: const InputDecoration(helperText: '修改后需要重新审批，不会沿用原来的批准'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, controller.text.trim()),
+          child: const Text('保存'),
         ),
       ],
     );
