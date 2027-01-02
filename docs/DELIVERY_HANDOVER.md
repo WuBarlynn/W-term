@@ -2,11 +2,11 @@
 
 > 1.1.67 之后的任务请从 [Grok 交接入口](GROK_HANDOFF.md) 开始。首批处理内置 AI 自动审批、停止等待和跨连接操作归属。本文保留发布与平台交接记录。
 
-> 更新日期：2026-12-29
+> 更新日期：2027-01-02
 > 仓库：`WuBarlynn/W-term`（公开 MIT 项目）
 > 当前版本：**1.1.68 (201)**
 > 最新已发布 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67
-> 默认分支：`main`（1.1.68 待主分支 CI 通过后发布）
+> 默认分支：`main`（1.1.68 待主分支 CI 各 job `conclusion=success` 后发布）
 
 本文档用于冷启动交接。开始修改前，请同时阅读：
 
@@ -26,10 +26,10 @@
 |---|---|
 | 当前版本 | 1.1.68 (201) |
 | 当前 Release | [v1.1.67](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67) 仍为最近已发布版本；1.1.68 待主分支 CI 与标签构建 |
-| 主分支最终 CI | [51515924566](https://github.com/WuBarlynn/W-term/actions/runs/51515924566) 全绿（`efead81`） |
-| 标签工作流 | [51519387745](https://github.com/WuBarlynn/W-term/actions/runs/51519387745)：全部成功并由 publish 自动发布；CI 因缺少 macOS 签名 Secret 使用临时证书，DMG 已本地重签替换 |
-| Flutter 测试 | 全量 **535 项通过**，`flutter analyze` 无问题 |
-| Rust 核心 | 对话绑定字段校验；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh` 通过，基线 **133 passed / 20 ignored** |
+| 主分支最终 CI | [52659832326](https://github.com/WuBarlynn/W-term/actions/runs/52659832326)：`ec7797a` 上 validate、windows、android、linux x64/arm64 的 job `conclusion` 均为 `success`；apple-release 与 publish 在非标签推送中为 `skipped` |
+| 标签工作流 | 1.1.67 标签工作流 [51519387745](https://github.com/WuBarlynn/W-term/actions/runs/51519387745) 曾自动发布；CI 因缺少 macOS 签名 Secret 使用临时证书，DMG 已本地重签替换 |
+| Flutter 测试 | 全量 **596 项通过**，`flutter analyze` 无问题 |
+| Rust 核心 | 结构化命令结果；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh` 通过，基线 **134 passed / 21 ignored** |
 | 版本常量 | `pubspec.yaml` `1.1.68+201`，`lib/app/update_checker.dart` `appVersion='1.1.68'` / `appBuild='201'`，README/STATUS/审计/路线图同步 |
 | 平台产物 | macOS arm64/Intel DMG、未签名 iOS IPA、Windows Setup EXE/Portable ZIP、Android 通用 APK（固定签名）、Ubuntu 24.04 Linux x64/arm64 tar.gz |
 | 本地未跟踪文件 | `docs/DEEPSEEK_OPTIMIZATION_HANDOFF.md`、`docs/DEEPSEEK_REVIEW_1.1.63.md`、`docs/reviews/`、`ios/Podfile*`、`macos/Podfile*`（**不要提交**） |
@@ -37,7 +37,7 @@
 
 ### 最近版本
 
-- **1.1.68 (201)**：内置 AI 审批给出原因并在设置加载完成前禁止保存；停止立即交还输入；请求绑定发起连接，临时会话对话键包含端口。
+- **1.1.68 (201)**：内置 AI 审批给出原因并在设置加载完成前禁止保存；停止立即交还输入；请求绑定发起连接；追问、历史范围、上下文快照、结构化工具结果、侧栏隔离、自动同步写入和单文件下载失败提示一并落地。
 - **1.1.67 (200)**：AI 对话历史改为按主机绑定（`host`/`hostName`），面板、历史列表、自动选中、新建、导入与切换窗格都只使用当前主机的对话；旧版无绑定对话首次打开时归属当前主机，其他主机不再看到。
 - **1.1.66 (199)**：按 1.1.65 复核修复横屏键盘下的手机有效行数、窄分屏工具栏溢出、面板归属与首次收起、深链接新建语义、代理重试丢修改与安全容器类型校验，并修复 GitHub 同步在提交历史超过 64 条时的核对失败。
 - **1.1.65 (198)**：按 1.1.63 复核补齐手机第二行尺寸与分隔（横屏第一行 38、第二行 44，低对比分隔线，36–38 触控区）、降低标签拖动图标视觉权重，并新增 10 次聚焦/右栏开关循环回归。
@@ -323,7 +323,7 @@ WTERM_MACOS_ARCH=x86_64 bash scripts/package-macos-dmg.sh  # ...-intel.dmg
 - [ ] 已读 `docs/STATUS.md` 顶部（1.1.67/1.1.66/1.1.65……）与 `docs/CLOUDTERM_FEATURE_AUDIT.md`“仍未完成”。
 - [ ] `git status` 仅业务改动；未跟踪的 Podfile、xcconfig、`docs/reviews/`、`docs/DEEPSEEK_OPTIMIZATION_HANDOFF.md` 不被提交。
 - [ ] 版本常量三处同步；Release Notes 已创建；README/docs 已同步。
-- [ ] `flutter analyze`、`flutter test` 通过（当前 527 项）；Rust 改动时跑 fmt/clippy/test-core/vault bridge/codegen。
+- [ ] `flutter analyze`、`flutter test` 通过（当前 596 项）；Rust 改动时跑 fmt/clippy/test-core/vault bridge/codegen。
 - [ ] 主分支 CI 全绿后再打 `v*` 标签。
 - [ ] 标签构建或回退流程完成，9 项附件与校验值、签名/版本已复核，STATUS/HANDOVER/Release Notes 证据已更新并推送。
 - [ ] 未向终端添加自动命令/探针；未恢复普通右上角后台终端按钮；未提交任何密钥/真实数据；未启用被延期的云端范围。

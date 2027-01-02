@@ -1,6 +1,6 @@
 # W Term 1.1 系列后续开发方向
 
-> **1.1.67 后续计划**见[开发方案](DEVELOPMENT_PLAN_AFTER_1.1.67.md)与[测试验收手册](TEST_ACCEPTANCE_AFTER_1.1.67.md)。新接手的开发者请先读[交接入口](GROK_HANDOFF.md)。
+> **1.1.67 后续计划**见[开发方案](DEVELOPMENT_PLAN_AFTER_1.1.67.md)与[测试验收手册](TEST_ACCEPTANCE_AFTER_1.1.67.md)。新接手的开发者请先读[交接入口](GROK_HANDOFF.md)。1.1.68 已落地该计划中的代码项；真机、真实模型、性能实测和长期日用仍未验收。
 
 编写日期：2026-12-08
 审计基线：`1.0.79+132`
