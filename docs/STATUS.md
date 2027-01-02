@@ -12,7 +12,7 @@
 - 同步与下载：自动同步先写盘再改内存；桌面单文件下载在选定路径后才发布任务，失败留在全局入口。
 - 本机接口：回环地址允许空 API Key，且不发送空 Authorization 头。
 - 验证：Flutter 全量 **596 项**测试与 `flutter analyze` 通过；Rust **134 passed / 21 ignored**，fmt/clippy、`scripts/test-core.sh` 与 `scripts/test-vault-bridge.sh` 通过。真机 N04/N05/D3、真实模型与双设备同步未验收。
-- 发布：待主分支 CI 各 job 的 `conclusion` 为 `success` 后打 `v1.1.68` 标签。`cancelled`、`skipped`、`queued`、`in_progress` 不算通过。
+- 发布：主分支 CI [53284047002](https://github.com/WuBarlynn/W-term/actions/runs/53284047002) 上 `validate` / `windows` / `android` / Linux x64 / Linux arm64 的 job `conclusion` 均为 `success` 后打 `v1.1.68`。标签工作流 [53287204331](https://github.com/WuBarlynn/W-term/actions/runs/53287204331) 的 `validate`、`windows`、`android`、Linux x64/arm64、`apple-release`、`publish` 均为 `success`。`linux / publish` 因未传入 `release_tag` 为 `skipped`，Linux 包由顶层 `publish` 上传。Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.68 。重新下载后 `scripts/verify-release-artifacts.sh 1.1.68 201` 通过。macOS DMG 为 CI 临时证书。详见 `docs/GROK_HANDOFF_AFTER_PLAN.md`。
 
 ## 1.1.67 AI 对话按主机绑定（2026-12-24）
 

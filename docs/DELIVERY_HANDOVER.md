@@ -5,8 +5,8 @@
 > 更新日期：2027-01-02
 > 仓库：`WuBarlynn/W-term`（公开 MIT 项目）
 > 当前版本：**1.1.68 (201)**
-> 最新已发布 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67
-> 默认分支：`main`（1.1.68 待主分支 CI 各 job `conclusion=success` 后发布）
+> 最新已发布 Release：https://github.com/WuBarlynn/W-term/releases/tag/v1.1.68
+> 默认分支：`main`（`f9bc3435ae44db035651f840543ce1e439e14f69`，标签 `v1.1.68`）
 
 本文档用于冷启动交接。开始修改前，请同时阅读：
 
@@ -25,9 +25,9 @@
 | 项目 | 状态 |
 |---|---|
 | 当前版本 | 1.1.68 (201) |
-| 当前 Release | [v1.1.67](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.67) 仍为最近已发布版本；1.1.68 待主分支 CI 与标签构建 |
-| 主分支最终 CI | [52659832326](https://github.com/WuBarlynn/W-term/actions/runs/52659832326)：`ec7797a` 上 validate、windows、android、linux x64/arm64 的 job `conclusion` 均为 `success`；apple-release 与 publish 在非标签推送中为 `skipped` |
-| 标签工作流 | 1.1.67 标签工作流 [51519387745](https://github.com/WuBarlynn/W-term/actions/runs/51519387745) 曾自动发布；CI 因缺少 macOS 签名 Secret 使用临时证书，DMG 已本地重签替换 |
+| 当前 Release | [v1.1.68](https://github.com/WuBarlynn/W-term/releases/tag/v1.1.68) |
+| 主分支最终 CI | [53284047002](https://github.com/WuBarlynn/W-term/actions/runs/53284047002)：`f9bc343` 上 validate、windows、android、linux x64/arm64 的 job `conclusion` 均为 `success`；apple-release 与 publish 在非标签推送中为 `skipped` |
+| 标签工作流 | [53287204331](https://github.com/WuBarlynn/W-term/actions/runs/53287204331) 自动发布 v1.1.68；`publish` 的 `conclusion` 为 `success`。CI 因缺少 macOS 签名 Secret 使用临时证书。产物核验见 `docs/GROK_HANDOFF_AFTER_PLAN.md` |
 | Flutter 测试 | 全量 **596 项通过**，`flutter analyze` 无问题 |
 | Rust 核心 | 结构化命令结果；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`scripts/test-core.sh` 通过，基线 **134 passed / 21 ignored** |
 | 版本常量 | `pubspec.yaml` `1.1.68+201`，`lib/app/update_checker.dart` `appVersion='1.1.68'` / `appBuild='201'`，README/STATUS/审计/路线图同步 |
